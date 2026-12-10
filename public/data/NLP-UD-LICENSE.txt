@@ -1,0 +1,10 @@
+The segmentation tables nlp-zh.bin.gz and nlp-ja.bin.gz are trained on Universal
+Dependencies treebanks, which are licensed CC BY-SA 4.0:
+
+  UD Chinese-GSDSimp  https://github.com/UniversalDependencies/UD_Chinese-GSDSimp
+  UD Japanese-GSD     https://github.com/UniversalDependencies/UD_Japanese-GSD
+
+Copyright of those treebanks remains with their contributors. The tables are a
+derived work: 4-tag averaged-perceptron weights (B/I/E/S), not the sentences.
+Japanese tokens were converted to hiragana for training only; that conversion
+is not shipped. See tools/train_seq_tagger.py.

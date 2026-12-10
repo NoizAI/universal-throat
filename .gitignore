@@ -1,0 +1,37 @@
+node_modules
+dist
+out
+.DS_Store
+target/
+src/wasm/chimera.wasm
+
+# Audio & video media (never commit recordings or renders)
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+*.aac
+*.opus
+*.mp4
+*.webm
+*.mov
+*.avi
+*.mkv
+
+# Python caches & temporary artifacts
+__pycache__/
+*.py[cod]
+*.nbc
+*.nbi
+.venv/
+
+# Large local ML checkpoints / caches
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+
+# duet shows (?show=<id>) are made locally and are never published: often covers of songs we have no rights to
+public/shows/

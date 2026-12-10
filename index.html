@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Universal Throat — Vocal Physics Engine: first-principles speech and voice synthesis simulated from airway and vocal-fold physics." />
+    <meta name="theme-color" content="#000000" />
+    <title>Universal Throat — Vocal Physics Engine</title>
+    <link rel="icon" href="/favicon.svg?v=2" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
+    <style>
+      html,body{margin:0;background:#000;color:#f5efe9;font-family:"Archivo",system-ui,-apple-system,"Segoe UI",sans-serif}
+      .boot-splash{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;background:#000}
+      .boot-card{width:min(420px,100%);border:1px solid rgba(255,107,129,.28);padding:22px 24px;background:#060408}
+      .boot-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:14px}
+      .boot-title{font-weight:800;font-size:18px;letter-spacing:.12em;color:#f5efe9}
+      .boot-title span{color:#ff6b81}
+      .boot-pct{font-size:13px;font-variant-numeric:tabular-nums;color:#ff6b81;font-weight:600}
+      .boot-track{height:4px;background:rgba(255,107,129,.12);overflow:hidden;margin-bottom:12px}
+      .boot-fill{height:100%;width:4%;background:linear-gradient(90deg,#8b5cf6,#ff6b81,#ffb3c1);transition:width 120ms ease-out}
+      .boot-stage{margin:0;font-size:12px;letter-spacing:.04em;color:#cbb8be}
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div class="boot-splash" role="status" aria-live="polite">
+        <div class="boot-card">
+          <div class="boot-head">
+            <span class="boot-title">UNIVERSAL <span>THROAT</span></span>
+            <span class="boot-pct" id="boot-pct">4%</span>
+          </div>
+          <div class="boot-track"><div class="boot-fill" id="boot-fill"></div></div>
+          <p class="boot-stage" id="boot-stage">Starting vocal physics engine…</p>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
