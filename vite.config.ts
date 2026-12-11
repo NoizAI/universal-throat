@@ -143,6 +143,23 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (p) => p.replace(/^\/api\/voice-clone/, ""),
       },
+      "/v1": {
+        target: "http://127.0.0.1:8780",
+        changeOrigin: true,
+      },
+      "/api/health": {
+        target: "http://127.0.0.1:8780",
+        changeOrigin: true,
+        rewrite: () => "/health",
+      },
+      "/docs": {
+        target: "http://127.0.0.1:8780",
+        changeOrigin: true,
+      },
+      "/openapi.json": {
+        target: "http://127.0.0.1:8780",
+        changeOrigin: true,
+      },
     },
   },
   preview: {
@@ -160,6 +177,23 @@ export default defineConfig({
         target: "http://127.0.0.1:8767",
         changeOrigin: true,
         rewrite: (p) => p.replace(/^\/api\/voice-clone/, ""),
+      },
+      "/v1": {
+        target: "http://127.0.0.1:8780",
+        changeOrigin: true,
+      },
+      "/api/health": {
+        target: "http://127.0.0.1:8780",
+        changeOrigin: true,
+        rewrite: () => "/health",
+      },
+      "/docs": {
+        target: "http://127.0.0.1:8780",
+        changeOrigin: true,
+      },
+      "/openapi.json": {
+        target: "http://127.0.0.1:8780",
+        changeOrigin: true,
       },
     },
   },

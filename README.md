@@ -167,6 +167,37 @@ cargo run --release -p chimera-cli -- diagnose
 cargo run --release -p chimera --example bench
 ```
 
+### HTTP REST API Server (OpenAI-Compatible TTS, Voice Cloning, Singing, Beatbox & Bestiary)
+
+Build the native release binary once and launch the FastAPI server (`tools/api-server/server.py`, interactive Swagger UI at `/docs`):
+
+```bash
+cargo build --release -p chimera-cli
+python3 tools/api-server/server.py --host 0.0.0.0 --port 8780
+```
+
+| Endpoint | Description |
+| :--- | :--- |
+| `GET /health` | Engine, Conformer (`CHCF0002`), and voice-clone backend status |
+| `GET /v1/voices` | List base bodies (`male`/`female`/`child`), 5 sculpted presets, 6 studio clones (`ml`/`mf`/`mh`/`fi`/`fa`/`fc`), and custom clones |
+| `POST /v1/audio/speech` | OpenAI-compatible TTS (`EN`/`ZH`/`JA`/`TR`/`FI`/`IPA`, custom `.voice.json`, `wav`/`mp3`/`ogg`/`flac`) |
+| `POST /v1/voices/clone` | Invert 2–15 s audio into an 87-dim `.voice.json` profile and register a reusable `voice_id` |
+| `POST /v1/audio/sing` | Physical singing synthesis from lyrics + MIDI `[note, beats]` pairs |
+| `POST /v1/audio/beatbox` | Articulatory beatbox synthesis from presets or custom beat notation |
+| `POST /v1/audio/creature` | Cross-species synthesis (`songbird`, `seal`, `alligator`, `elephant`) |
+
+```bash
+# Text-to-speech (OpenAI-compatible format)
+curl -X POST http://127.0.0.1:8780/v1/audio/speech \
+  -H "Content-Type: application/json" \
+  -d '{"input":"Every sound comes from air and geometry.","voice":"fa"}' \
+  --output speech.wav
+
+# Pure-physical voice cloning (2–15 s reference audio -> 700 B anatomy profile + voice_id)
+curl -X POST http://127.0.0.1:8780/v1/voices/clone \
+  -F "file=@reference.wav" -F "mode=fast" -F "name=my_voice"
+```
+
 ### Optional Local GPU Services (Voice Cloning & Live Prosody)
 
 - **Pure-Physical Voice Cloning Server (`tools/voice-clone/server.py`)**: powers the `+ Clone` drawer in Speak Studio (`/api/voice-clone` on `127.0.0.1:8767`) for inverting reference WAV/MP3/mic recordings into portable `.voice.json` profiles.
@@ -182,6 +213,7 @@ cargo run --release -p chimera --example bench
 - `crates/chimera-plugin/` — Cross-platform CLAP, VST3, and AU DAW instrument plugin
 - `src/` — React studio UI, AudioWorklet processor, 3D BodyParts3D CT translucent anatomy, full-body nerve x-ray rig, and song engine
 - `public/` — Runtime dictionaries, bundled pure-Rust `.chcf.gz` / `.chgp.gz` / `.bin.gz` models, fonts, and BodyParts3D CT mesh
+- `tools/api-server/` — FastAPI HTTP REST server (OpenAI-compatible `/v1/audio/speech`, `/v1/voices/clone`, `/v1/audio/sing`, `/v1/audio/beatbox`, `/v1/audio/creature`, Swagger `/docs`)
 - `tools/voice-clone/` — Pure-physical 87-dim voice cloning pipeline, zero-shot synthetic encoder, and local HTTP server
 - `tools/prosody-server/` — Optional local GPU neural prosody server
 - `tests/` — Bun & WASM integration, ABI, rig, prosody, and UI test suites
