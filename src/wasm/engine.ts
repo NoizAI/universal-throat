@@ -8,7 +8,7 @@ import { call } from "./chimera.ts";
 import { CREATURE_VISUALS } from "../ui/creatureVisuals.ts";
 import type {
   ArticKey, ArticSpec, BeatPreset, BodyMix, BeatSound, BeatStep, CreatureDef, CreatureTelemetry, DemoSong, Gesture, HumanArtic, HumanBody,
-  HumanFrame, Intonation, Lang, Phrase, Plan, Segment, SkippedIpa, SungNote, Syllable, VoiceSource, VowelAffine, VowelRef,
+  HumanFrame, Intonation, Lang, Phrase, Plan, Segment, SkippedIpa, SungNote, Syllable, VoiceProfile, VoiceSource, VowelAffine, VowelRef,
 } from "./types.ts";
 
 export type * from "./types.ts";
@@ -80,6 +80,7 @@ export class EnglishG2P {
   private isNeuralG2pLoaded = false;
   private prosodyLoading: Promise<void> | null = null;
   private isProsodyLoaded = false;
+  private _cavityBytes: Uint8Array | null = null;
 
   get loaded(): boolean {
     return this.isLoaded;
@@ -87,6 +88,10 @@ export class EnglishG2P {
 
   get prosodyLoaded(): boolean {
     return this.isProsodyLoaded;
+  }
+
+  get cavityBytes(): Uint8Array | null {
+    return this._cavityBytes;
   }
 
   /** Load the gzipped dictionary ("word\tPHONES" lines) and, if hosted alongside it, the pure-Rust
@@ -147,11 +152,14 @@ export class EnglishG2P {
   setProsodyBytes(bytes: Uint8Array): void {
     call("enProsodyLoad", { b64: bytesToB64(bytes) });
     this.isProsodyLoaded = true;
+    const cavLen = call<number>("enCavityLen");
+    this._cavityBytes = cavLen > 0 && cavLen <= bytes.length ? bytes.slice(bytes.length - cavLen) : null;
   }
 
   clearProsody(): void {
     call("enProsodyClear");
     this.isProsodyLoaded = false;
+    this._cavityBytes = null;
     this.prosodyLoading = null;
   }
 
@@ -349,9 +357,11 @@ export interface PlanOptions {
   f0Decl?: number;
   /** Speaker vowel-to-consonant duration multiplier (0.75..1.35; default 1.0). */
   vowelDurScale?: number;
+  /** Speaker stressed-to-unstressed vowel duration contrast (0.75..1.35; default 1.0). */
+  stressedDurScale?: number;
   /** Speaker statement-final carrier breath taper (0.62..1.05; default 0.84, neural prosody). */
   endBreath?: number;
-  /** Speaker local F0 excursion gain around phrase declination (0.60..1.75; default 1.0, neural prosody). */
+  /** Speaker local F0 excursion gain around phrase declination (0.55..2.20; default 1.0, neural prosody). */
   f0Gain?: number;
   /** Speaker articulator speed multiplier (0.72..1.42; default 1.0). */
   articSpeed?: number;
@@ -379,6 +389,10 @@ export interface ExternalSegSpline {
   dOn: number[];
   dMid: number[];
   dOff: number[];
+  dOnExt?: number[];
+  dMidExt?: number[];
+  dOffExt?: number[];
+  allowConsonant?: boolean;
 }
 
 export interface ExternalProsodyOverride {
@@ -388,6 +402,9 @@ export interface ExternalProsodyOverride {
   segSplines?: ExternalSegSpline[];
   endBr?: number;
   hasQ?: boolean;
+  unaspiratedAbdScale?: number;
+  fricAbdScale?: number;
+  breathSpans?: [number, number, number][];
 }
 
 export function planPhrasesBase(
@@ -404,11 +421,13 @@ export function planPhrasesWithOverride(
   phrases: { segments: Segment[]; intonation?: Intonation; pause?: number; words?: string[] }[],
   options: PlanOptions,
   override: ExternalProsodyOverride,
+  emotion?: Emotion,
 ): Plan {
   return call("planPhrasesWithOverride", {
     phrases: phrases.map((p) => ({ segments: p.segments, intonation: p.intonation, pause: p.pause, words: p.words })),
     options,
     override,
+    ...(emotion && emotion !== "neutral" ? { emotion } : {}),
   });
 }
 
@@ -426,7 +445,7 @@ export function rephraseEnglishRaw(phrases: Phrase[], female: boolean): Phrase[]
 export async function planEnglishWithG384(
   text: string,
   phrasesRaw: Phrase[],
-  options: PlanOptions,
+  options: PlanOptions & { emotion?: Emotion },
   endpoint = "/api/prosody-g384",
 ): Promise<{ phrases: Phrase[]; plan: Plan; model: string } | null> {
   if (typeof fetch !== "function") return null;
@@ -480,7 +499,7 @@ export async function planEnglishWithG384(
     ? (options.endBreath !== undefined ? { ...pros.override, endBr: options.endBreath } : pros.override)
     : null;
   if (ov?.f0Knots && ov.f0Knots.length >= 4 && options.f0Gain !== undefined && Math.abs(options.f0Gain - 1) > 1e-4) {
-    const fg = Math.min(1.75, Math.max(0.6, options.f0Gain));
+    const fg = Math.min(2.2, Math.max(0.55, options.f0Gain));
     const ks = ov.f0Knots;
     const m = ks.length;
     let tMu = 0;
@@ -512,16 +531,145 @@ export async function planEnglishWithG384(
       }),
     };
   }
-  const plan = ov ? planPhrasesWithOverride(phrases, options, ov) : base1.plan;
+  const { emotion, ...planOpts } = options;
+  const plan = ov
+    ? planPhrasesWithOverride(phrases, planOpts, ov, emotion)
+    : emotion && emotion !== "neutral"
+      ? planPhrasesWithOverride(phrases, planOpts, {}, emotion)
+      : base1.plan;
   return { phrases, plan, model: pros.model ?? "g384" };
 }
 
-export function planPhrases(phrases: { segments: Segment[]; intonation?: Intonation; pause?: number; words?: string[] }[], options: PlanOptions): Plan {
+/**
+ * Dedicated Mandarin neural prosody & 8-ch vowel articulation controller (`tools/prosody-server/zh_server.py`)
+ * via `/api/prosody-zh`. Completely independent of English G384 (`prosody-g384`) and `prosody-en.chcf.gz`.
+ * Returns `null` cleanly when the local ZH prosody server is unavailable so callers fall back to `mandarinPhrases`.
+ */
+export async function planMandarinWithProsodyZh(
+  text: string,
+  options: PlanOptions,
+  endpoint = "/api/prosody-zh",
+  useDefaultBody = true,
+): Promise<{ phrases: Phrase[]; plan: Plan; model: string; profilePatch?: Partial<VoiceProfile>; bodyMix?: BodyMix } | null> {
+  if (typeof fetch !== "function") return null;
+  const female = options.body.female >= 0.5 || (options.f0 !== undefined && options.f0 > 145);
+  const f0 = options.f0 ?? (female ? 168.0 : 84.5);
+  const post = async <T>(path: string, body: unknown, timeoutMs = 6000): Promise<T | null> => {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      const res = await fetch(`${endpoint}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: ctl.signal,
+      });
+      if (!res.ok) return null;
+      return (await res.json()) as T;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const reph = await post<{ phrases: Phrase[]; f0Hz?: number; sylMeta?: unknown[]; hasQ?: boolean; bodyMix?: BodyMix }>("/rephrase", {
+    text,
+    female,
+    f0,
+  });
+  if (!reph || !Array.isArray(reph.phrases) || reph.phrases.length === 0) return null;
+
+  const phrases = reph.phrases;
+  const effBody = useDefaultBody && reph.bodyMix && options.body.child === 0 ? reph.bodyMix : options.body;
+  const zhOpts: PlanOptions = { ...options, body: effBody, englishSpeech: false, f0: reph.f0Hz ?? f0 };
+  const base = planPhrasesBase(phrases, zhOpts);
+  const pros = await post<{ applied: boolean; model?: string; override?: ExternalProsodyOverride; profilePatch?: Partial<VoiceProfile> }>("/prosody", {
+    text,
+    phrases,
+    planSegments: base.plan.segments,
+    sylMeta: reph.sylMeta,
+    f0Hz: reph.f0Hz ?? f0,
+    hasQ: reph.hasQ ?? false,
+    female,
+  });
+  if (!pros) return null;
+  const ov = pros.applied && pros.override ? pros.override : null;
+  const plan = ov ? planPhrasesWithOverride(phrases, zhOpts, ov) : base.plan;
+  return { phrases, plan, model: pros.model ?? "prosody-zh", profilePatch: pros.profilePatch, bodyMix: reph.bodyMix };
+}
+
+/**
+ * Dedicated Japanese neural prosody & 12-ch articulation controller (`tools/prosody-server/ja_server.py`)
+ * via `/api/prosody-ja`. Completely independent of English G384 (`prosody-g384`) and Mandarin (`prosody-zh`).
+ * Returns `null` cleanly when the local JA prosody server is unavailable so callers fall back to `japanesePhrases`.
+ */
+export async function planJapaneseWithProsodyJa(
+  text: string,
+  options: PlanOptions,
+  endpoint = "/api/prosody-ja",
+): Promise<{ phrases: Phrase[]; plan: Plan; model: string } | null> {
+  if (typeof fetch !== "function") return null;
+  const female = options.body.female >= 0.5 || (options.f0 !== undefined && options.f0 > 145);
+  const f0 = options.f0 ?? (female ? 168.0 : 84.5);
+  const post = async <T>(path: string, body: unknown, timeoutMs = 6000): Promise<T | null> => {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      const res = await fetch(`${endpoint}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: ctl.signal,
+      });
+      if (!res.ok) return null;
+      return (await res.json()) as T;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const reph = await post<{ phrases: Phrase[]; f0Hz?: number; segMeta?: unknown[]; hasQ?: boolean }>("/rephrase", {
+    text,
+    female,
+    f0,
+  });
+  if (!reph || !Array.isArray(reph.phrases) || reph.phrases.length === 0) return null;
+
+  const phrases = reph.phrases;
+  const jaOpts: PlanOptions = { ...options, englishSpeech: false, f0: reph.f0Hz ?? f0 };
+  const base = planPhrasesBase(phrases, jaOpts);
+  const pros = await post<{ applied: boolean; model?: string; override?: ExternalProsodyOverride }>("/prosody", {
+    text,
+    phrases,
+    planSegments: base.plan.segments,
+    segMeta: reph.segMeta,
+    f0Hz: reph.f0Hz ?? f0,
+    hasQ: reph.hasQ ?? false,
+    female,
+  });
+  if (!pros) return null;
+  const ov = pros.applied && pros.override ? pros.override : null;
+  const plan = ov ? planPhrasesWithOverride(phrases, jaOpts, ov) : base.plan;
+  return { phrases, plan, model: pros.model ?? "prosody-ja" };
+}
+
+export type Emotion = "neutral" | "happy" | "angry" | "sad" | "surprise";
+
+export function applyEmotion(profile: VoiceProfile | undefined, emotion: Emotion, isFemale: boolean): VoiceProfile {
+  return call("applyEmotion", { profile, emotion, isFemale });
+}
+
+export function planPhrases(phrases: { segments: Segment[]; intonation?: Intonation; pause?: number; words?: string[] }[], options: PlanOptions & { emotion?: Emotion }): Plan {
+  const { emotion, ...planOpts } = options;
   return call("planPhrases", {
     phrases: phrases.map((p) => ({ segments: p.segments, intonation: p.intonation, pause: p.pause, words: p.words })),
-    options,
-    ...(options.endBreath !== undefined ? { endBreath: options.endBreath } : {}),
-    ...(options.f0Gain !== undefined ? { f0Gain: options.f0Gain } : {}),
+    options: planOpts,
+    ...(planOpts.endBreath !== undefined ? { endBreath: planOpts.endBreath } : {}),
+    ...(planOpts.f0Gain !== undefined ? { f0Gain: planOpts.f0Gain } : {}),
+    ...(emotion && emotion !== "neutral" ? { emotion } : {}),
   });
 }
 

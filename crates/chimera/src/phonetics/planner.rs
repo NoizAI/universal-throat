@@ -536,6 +536,9 @@ pub struct PlanOptions {
     /// Speaker vowel-to-consonant duration multiplier (`1.0` = default, bit-identical).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vowel_dur_scale: Option<f64>,
+    /// Speaker stressed-to-unstressed vowel duration contrast (`1.0` = default, bit-identical).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stressed_dur_scale: Option<f64>,
     /// Speaker velar nasal coarticulation multiplier on vowels next to /m n ŋ/ (`1.0` = default, bit-identical).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub velum_coart: Option<f64>,
@@ -931,6 +934,7 @@ fn plan_timed_inner<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanO
     let space = o.vowel_space.filter(|_| spoken).unwrap_or(1.0);
     let affine = o.vowel_affine.filter(|a| spoken && !a.is_identity());
     let v_dur_scale = o.vowel_dur_scale.filter(|&s| spoken && s != 1.0);
+    let s_dur_scale = o.stressed_dur_scale.filter(|&s| spoken && s != 1.0);
     let schwa = if space != 1.0 || affine.is_some() { vowel_artic("ə", body) } else { None };
     // Multi-word spoken English. Isolated citation words have `word_end` only on the last segment.
     let connected_en = spoken && o.english_speech && segs.iter().enumerate().any(|(i, s)| s.word_end && i + 1 < segs.len());
@@ -1027,6 +1031,13 @@ fn plan_timed_inner<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanO
             }
             if let Some(ds) = v_dur_scale {
                 s.dur *= ds;
+            }
+            if let Some(ss) = s_dur_scale {
+                if s.stress.unwrap_or(0) > 0 {
+                    s.dur *= ss;
+                } else if s.stress == Some(0) {
+                    s.dur /= pow(ss, 0.45);
+                }
             }
             s.vowel = Some(v);
         } else {
@@ -3136,7 +3147,7 @@ fn push_spoken_contour(
     let reg = if exclaim { 1.035 } else { 1.0 };
     let fall_hz = f0
         * if exclaim {
-            0.78
+            0.85
         } else if stmt {
             STMT_FALL
         } else {
@@ -3419,6 +3430,16 @@ fn push_spoken_contour(
             if is_nuclear && !post && dur > 0.08 {
                 push(gestures, t0, t0 + 0.35 * dur, 0.05, 0.05, 1.0, target);
                 push(gestures, t0 + 0.55 * dur, t1, ramp, ramp, 1.0, fall_hz);
+                continue;
+            }
+            if !is_nuclear && span > 0.032 && s.pitch_role != 1 && s.pitch_role != 4 {
+                let hi = js_max(target, fall_hz);
+                let cf0 = cf0_scale(segs, i);
+                let g_mid = t0 + 0.35 * span;
+                let g_end = js_max(end_t, g_mid + 0.045);
+                push(gestures, t0, g_mid, js_max(ramp, 0.036), 0.040, 1.0, hi);
+                push_level(gestures, g_mid + 0.006, g_end, js_max(ramp, 0.045), fall_hz, cf0);
+                covered_until = g_end;
                 continue;
             }
             target = fall_hz;
@@ -4411,7 +4432,7 @@ pub fn plan_phrases(phrases: &[PhraseInput], o: &PlanOptions) -> Plan {
         }
         (b > a).then_some((a, b))
     };
-    let mut all = Plan { gestures: Vec::new(), segments: Vec::new(), end: o.t0 };
+    let mut all = Plan { gestures: Vec::new(), segments: Vec::new(), end: o.t0, src_spans: Vec::new() };
     let mut t = o.t0;
     let mut chain_origin = t;
     let mut reset = false;

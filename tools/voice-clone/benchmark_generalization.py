@@ -74,7 +74,7 @@ def calibrate_f0_fast(
     sub = fit_tgts[:8]
     cdir = tmp_dir / f"_f0_{time.time_ns()}"
     cdir.mkdir(parents=True, exist_ok=True)
-    jobs = [{"stem": f"c_{i}", "text": t.text, "body": sex, "profile": out} for i, t in enumerate(sub)]
+    jobs = [{"stem": f"c_{i}", "text": t.text, "body": out.get("base", sex), "profile": out} for i, t in enumerate(sub)]
     render_batch(chimera_bin, jobs, cdir, num_jobs=min(num_jobs, len(jobs)), conformer_path=conf_p)
     ratios = []
     for i, t in enumerate(sub):
@@ -405,9 +405,10 @@ def main() -> None:
             if m.startswith("fast_adapt") and spk not in adapt_panel:
                 continue
             for t in held_by_spk[spk]:
-                job: dict[str, Any] = {"stem": t.utt_id, "text": t.text, "body": sex}
-                if m != "default_chcf":
-                    job["profile"] = profs[m][spk]
+                prof_m = profs[m][spk] if m != "default_chcf" else None
+                job: dict[str, Any] = {"stem": t.utt_id, "text": t.text, "body": (prof_m.get("base", sex) if prof_m else sex)}
+                if prof_m is not None:
+                    job["profile"] = prof_m
                 jobs.append(job)
         if jobs:
             render_batch(args.chimera_bin, jobs, audio_dir / m, num_jobs=args.jobs, conformer_path=conf_p)

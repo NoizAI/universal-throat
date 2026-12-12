@@ -114,7 +114,7 @@ macro_rules! define_voice_profile {
 }
 
 /// Number of scalar engine parameters packed into the WASM value area for `engine_set_voice_profile`.
-pub const VOICE_PROFILE_WASM_LEN: usize = 87;
+pub const VOICE_PROFILE_WASM_LEN: usize = 105;
 
 define_voice_profile! {
     engine: [
@@ -217,6 +217,26 @@ define_voice_profile! {
         // ---- Chassis v8: female & expressive dynamic range unlocks (slots 85..86) ----
         (85, tail_oq,           -0.32,    0.20),
         (86, oq_dyn,             0.40,    2.40),
+        // ---- Chassis v9: decoupled fold geometry, deep chest excitation & dynamic vowel tract (slots 87..98) ----
+        (87, fold_length_scale,  0.50,    1.65),
+        (88, fold_open_phase_bias, -0.18, 0.18),
+        (89, glottal_return_asym, -0.58,  0.40),
+        (90, subglottal_couple, -0.40,    1.00),
+        (91, chest_tilt,        -0.60,    0.80),
+        (92, chest_subharm,      0.0,     0.45),
+        (93, dyn_jaw_cos1,      -0.35,    0.35),
+        (94, dyn_jaw_cos2,      -0.35,    0.35),
+        (95, dyn_jaw_cos3,      -0.35,    0.35),
+        (96, dyn_tbx_cos1,      -0.35,    0.35),
+        (97, dyn_tbx_cos2,      -0.35,    0.35),
+        (98, dyn_open_damp,     -0.65,    1.50),
+        // ---- Chassis v10 (SIM-o): aspiration resonance, voiced turbulence, 4.8k directivity, torso chest Hz, sonorant shade, glottic slit (slots 99..104) ----
+        (99,  aspiration_hz,       900.0,  4800.0),
+        (100, voiced_noise_scale,  0.25,     2.20),
+        (101, directivity_db,     -6.0,      6.0),
+        (102, chest_freq_hz,     110.0,   340.0),
+        (103, sonorant_shade_scale, 0.0,     1.80),
+        (104, glottal_slit_scale,  0.50,     1.80),
     ],
     planner: [
         (f0_hz,            60.0,  340.0),
@@ -235,8 +255,9 @@ define_voice_profile! {
         (rhotic_curl,       0.55,   1.45),
         (f0_decl,           0.04,   0.36),
         (vowel_dur_scale,   0.75,   1.35),
+        (stressed_dur_scale, 0.75,  1.35),
         (end_breath,        0.62,   1.05),
-        (f0_gain,           0.60,   1.75),
+        (f0_gain,           0.55,   2.20),
         (artic_speed,       0.72,   1.42),
         (overlap,           0.75,   1.30),
         (velum_coart,       0.00,   2.20),
@@ -371,4 +392,239 @@ impl VoiceProfile {
 
     /// Names of all built-in presets.
     pub const PRESET_NAMES: &'static [&'static str] = &["baritone", "crisp_tenor", "warm_alto", "breathy_soprano", "nasal_narrator"];
+
+    /// Overlay physiological emotion & expressivity adjustments onto this profile (Neutral leaves `self` unchanged).
+    pub fn apply_emotion(&self, emotion: Emotion, is_female: bool) -> Self {
+        let Some(spec) = emotion.spec() else {
+            return self.clone();
+        };
+        let mut out = self.clone();
+        let tens0 = out.tension.unwrap_or(if is_female { 0.45 } else { 0.43 });
+        let bri0 = out.brightness.unwrap_or(if is_female { 0.21 } else { 0.24 });
+        let epi0 = out.epilarynx.unwrap_or(if is_female { 0.72 } else { 0.86 });
+        let f0_gain0 = out.f0_gain.unwrap_or(1.0);
+        let rate0 = out.rate.unwrap_or(1.0);
+        let base_f0 = out.f0_hz.unwrap_or(if is_female { 168.0 } else { 84.5 });
+
+        out.rate = Some(clamp(rate0 * spec.rate_scale, 0.50, 1.80));
+        out.f0_hz = Some(clamp(base_f0 * spec.f0_mul, 45.0, 420.0));
+        out.f0_gain = Some(clamp(f0_gain0 * spec.f0_gain_scale, 0.55, 2.20));
+        out.vowel_dur_scale = Some(spec.vowel_dur_scale);
+        out.f0_decl = Some(spec.f0_decl);
+        out.accent = Some(spec.accent);
+        out.breath_dyn = Some(spec.breath_dyn);
+        out.breath_span = Some(spec.breath_span);
+        out.end_breath = Some(spec.end_breath);
+        out.pressure = Some(spec.pressure);
+        out.tension = Some(clamp(tens0 + spec.tension_delta, 0.20, 0.85));
+        out.oq_delta = Some(clamp(out.oq_delta.unwrap_or(0.0) + spec.oq_delta, -0.18, 0.18));
+        out.brightness = Some(clamp(bri0 + spec.brightness_delta, 0.10, 0.75));
+        out.return_fillet_ms = Some(spec.return_fillet_ms);
+        out.zipper_wedge_ms = Some(spec.zipper_wedge_ms);
+        out.glottal_return_asym = Some(spec.glottal_return_asym);
+        out.breathiness = Some(spec.breathiness);
+        out.open_aspiration = Some(spec.open_aspiration);
+        out.roughness = Some(spec.roughness);
+        out.epilarynx = Some(clamp(epi0 * spec.epilarynx_scale, 0.30, 1.15));
+        out.larynx_offset = Some(clamp(out.larynx_offset.unwrap_or(0.0) + spec.larynx_offset, -0.60, 0.60));
+        out.jaw_offset = Some(clamp(out.jaw_offset.unwrap_or(0.0) + spec.jaw_offset, -0.20, 0.25));
+        out.lip_prot_offset = Some(clamp(out.lip_prot_offset.unwrap_or(0.0) + spec.lip_prot_offset, -0.25, 0.35));
+        out.vowel_lip_round = Some(clamp(out.vowel_lip_round.unwrap_or(1.0) * spec.lip_round, 0.50, 1.50));
+        out.artic_speed = Some(spec.artic_speed);
+        out.vowel_space = Some(spec.vowel_space);
+        out.f0_per_cm = Some(spec.f0_per_cm);
+        out
+    }
+}
+
+/// Pure-physical spoken English emotion overlays calibrated against UTMOST (`eMOS` / `V/A/D` / `CAT`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Emotion {
+    #[default]
+    Neutral,
+    Happy,
+    Angry,
+    Sad,
+    Surprise,
+}
+
+#[derive(Clone, Copy)]
+struct EmotionSpec {
+    rate_scale: f64,
+    vowel_dur_scale: f64,
+    f0_mul: f64,
+    f0_gain_scale: f64,
+    f0_decl: f64,
+    accent: f64,
+    breath_dyn: f64,
+    breath_span: f64,
+    end_breath: f64,
+    pressure: f64,
+    tension_delta: f64,
+    oq_delta: f64,
+    brightness_delta: f64,
+    return_fillet_ms: f64,
+    zipper_wedge_ms: f64,
+    glottal_return_asym: f64,
+    breathiness: f64,
+    open_aspiration: f64,
+    roughness: f64,
+    epilarynx_scale: f64,
+    larynx_offset: f64,
+    jaw_offset: f64,
+    lip_prot_offset: f64,
+    lip_round: f64,
+    artic_speed: f64,
+    vowel_space: f64,
+    f0_per_cm: f64,
+}
+
+impl Emotion {
+    /// Supported spoken emotion names.
+    pub const NAMES: &'static [&'static str] = &["neutral", "happy", "angry", "sad", "surprise"];
+
+    /// Parse case-insensitively (`"neutral"`, `"happy"`, `"angry"`, `"sad"`, `"surprise"`).
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "neutral" => Some(Self::Neutral),
+            "happy" => Some(Self::Happy),
+            "angry" => Some(Self::Angry),
+            "sad" => Some(Self::Sad),
+            "surprise" => Some(Self::Surprise),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Neutral => "neutral",
+            Self::Happy => "happy",
+            Self::Angry => "angry",
+            Self::Sad => "sad",
+            Self::Surprise => "surprise",
+        }
+    }
+
+    const fn spec(self) -> Option<EmotionSpec> {
+        match self {
+            Self::Neutral => None,
+            Self::Happy => Some(EmotionSpec {
+                rate_scale: 1.267,
+                vowel_dur_scale: 0.861,
+                f0_mul: 1.328,
+                f0_gain_scale: 1.413,
+                f0_decl: 0.040,
+                accent: 0.440,
+                breath_dyn: 0.060,
+                breath_span: 1.294,
+                end_breath: 0.907,
+                pressure: 7.387,
+                tension_delta: -0.064,
+                oq_delta: 0.100,
+                brightness_delta: -0.058,
+                return_fillet_ms: 0.170,
+                zipper_wedge_ms: 0.382,
+                glottal_return_asym: -0.107,
+                breathiness: 0.132,
+                open_aspiration: 0.139,
+                roughness: 0.0,
+                epilarynx_scale: 1.153,
+                larynx_offset: 0.260,
+                jaw_offset: -0.011,
+                lip_prot_offset: -0.119,
+                lip_round: 0.814,
+                artic_speed: 1.212,
+                vowel_space: 1.044,
+                f0_per_cm: 0.908,
+            }),
+            Self::Angry => Some(EmotionSpec {
+                rate_scale: 1.267,
+                vowel_dur_scale: 0.962,
+                f0_mul: 1.123,
+                f0_gain_scale: 1.366,
+                f0_decl: 0.205,
+                accent: 0.422,
+                breath_dyn: 0.202,
+                breath_span: 0.917,
+                end_breath: 0.920,
+                pressure: 7.808,
+                tension_delta: 0.138,
+                oq_delta: 0.040,
+                brightness_delta: 0.199,
+                return_fillet_ms: 0.055,
+                zipper_wedge_ms: 0.160,
+                glottal_return_asym: 0.226,
+                breathiness: 0.056,
+                open_aspiration: 0.050,
+                roughness: 0.023,
+                epilarynx_scale: 1.167,
+                larynx_offset: -0.082,
+                jaw_offset: 0.094,
+                lip_prot_offset: -0.094,
+                lip_round: 1.016,
+                artic_speed: 1.056,
+                vowel_space: 1.220,
+                f0_per_cm: 0.931,
+            }),
+            Self::Sad => Some(EmotionSpec {
+                rate_scale: 0.781,
+                vowel_dur_scale: 0.929,
+                f0_mul: 1.040,
+                f0_gain_scale: 0.620,
+                f0_decl: 0.287,
+                accent: 0.140,
+                breath_dyn: 0.094,
+                breath_span: 0.896,
+                end_breath: 0.691,
+                pressure: 5.525,
+                tension_delta: -0.125,
+                oq_delta: 0.094,
+                brightness_delta: -0.061,
+                return_fillet_ms: 0.155,
+                zipper_wedge_ms: 0.394,
+                glottal_return_asym: -0.442,
+                breathiness: 0.150,
+                open_aspiration: 0.178,
+                roughness: 0.002,
+                epilarynx_scale: 0.632,
+                larynx_offset: -0.101,
+                jaw_offset: -0.039,
+                lip_prot_offset: 0.073,
+                lip_round: 0.915,
+                artic_speed: 0.929,
+                vowel_space: 0.926,
+                f0_per_cm: 0.208,
+            }),
+            Self::Surprise => Some(EmotionSpec {
+                rate_scale: 1.266,
+                vowel_dur_scale: 1.055,
+                f0_mul: 1.347,
+                f0_gain_scale: 1.372,
+                f0_decl: 0.233,
+                accent: 0.440,
+                breath_dyn: 0.047,
+                breath_span: 0.865,
+                end_breath: 0.999,
+                pressure: 8.526,
+                tension_delta: -0.088,
+                oq_delta: 0.084,
+                brightness_delta: 0.200,
+                return_fillet_ms: 0.058,
+                zipper_wedge_ms: 0.211,
+                glottal_return_asym: -0.418,
+                breathiness: 0.064,
+                open_aspiration: 0.795,
+                roughness: 0.0,
+                epilarynx_scale: 0.724,
+                larynx_offset: 0.084,
+                jaw_offset: -0.013,
+                lip_prot_offset: -0.007,
+                lip_round: 0.997,
+                artic_speed: 1.167,
+                vowel_space: 1.005,
+                f0_per_cm: 0.944,
+            }),
+        }
+    }
 }

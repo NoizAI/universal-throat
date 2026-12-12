@@ -139,6 +139,7 @@ export class AudioEngine {
     this.latest = null;
     this.latestCreature = null;
     this.lastPlan = null;
+    this.cavityWeightsSent = null;
     this.builtAt = this.loadAt = performance.now();
     this.slowLoad = 0;
     if (old) void old.close().catch(() => {});
@@ -470,6 +471,8 @@ export class AudioEngine {
     this.scheduleFlush();
   }
 
+  private cavityWeightsSent: Uint8Array | null = null;
+
   /**
    * Spoken-English voice profile (CLI `say_phrases`). Off restores the constructor voice.
    * Queued artic/source land first, so a start-up `sendState` cannot overwrite breathiness or epilarynx.
@@ -477,6 +480,15 @@ export class AudioEngine {
   setSpokenEnglish(on: boolean): void {
     this.flushPending();
     this.send({ type: "spokenEnglish", on });
+  }
+
+  /** Load or clear optional CHCV0001 causal WOLA acoustic cavity weights on the audio worklet. */
+  setCavityWeights(bytes: Uint8Array | null): void {
+    if (inPlugin) return;
+    if (bytes === this.cavityWeightsSent) return;
+    this.cavityWeightsSent = bytes;
+    this.flushPending();
+    this.send({ type: "cavityWeights", bytes });
   }
 
   /** Apply live spoken-English tuning variables (chink, OQ, Psub→F0, sheen, damping, walls, turbulence). */

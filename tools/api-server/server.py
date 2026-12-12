@@ -103,36 +103,40 @@ MIME_BY_FORMAT = {
 
 
 def load_studio_presets_from_ts(ts_path: Path) -> dict[str, dict[str, Any]]:
-    """Extract the 6 built-in studio cloned profiles from src/ui/voicePresets.ts with zero Node deps."""
+    """Extract built-in studio cloned profiles + curated Mandarin profiles from src/ui/voicePresets.ts with zero Node deps."""
     if not ts_path.exists():
         return {}
     text = ts_path.read_text(encoding="utf-8")
-    m = re.search(r"export const CLONED_VOICE_PRESETS[^=]*=\s*(\[[\s\S]*?\n\]);", text)
-    if not m:
-        return {}
-    raw = m.group(1)
-    # Strip line comments, quote unquoted JS object keys, and remove trailing commas
-    raw = re.sub(r"//[^\n]*", "", raw)
-    raw = re.sub(r'([{\[,]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:', r'\1"\2":', raw)
-    raw = re.sub(r",\s*([}\]])", r"\1", raw)
-    try:
-        items = json.loads(raw)
-    except Exception:
-        return {}
     out: dict[str, dict[str, Any]] = {}
-    for it in items:
-        vid = str(it.get("id", "")).strip().lower()
-        if not vid or not isinstance(it.get("profile"), dict):
+    for const_name, source_tag in (
+        ("CLONED_VOICE_PRESETS", "builtin_clone"),
+        ("MANDARIN_VOICE_PRESETS", "builtin_zh"),
+    ):
+        m = re.search(rf"export const {const_name}[^=]*=\s*(\[[\s\S]*?\n\]);", text)
+        if not m:
             continue
-        out[vid] = {
-            "id": vid,
-            "label": str(it.get("label", vid)),
-            "body": str(it.get("body", "male")),
-            "f0Hz": it.get("f0Hz"),
-            "accent": it.get("accent"),
-            "profile": it["profile"],
-            "source": "builtin_clone",
-        }
+        raw = m.group(1)
+        # Strip line comments, quote unquoted JS object keys, and remove trailing commas
+        raw = re.sub(r"//[^\n]*", "", raw)
+        raw = re.sub(r'([{\[,]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:', r'\1"\2":', raw)
+        raw = re.sub(r",\s*([}\]])", r"\1", raw)
+        try:
+            items = json.loads(raw)
+        except Exception:
+            continue
+        for it in items:
+            vid = str(it.get("id", "")).strip().lower()
+            if not vid or not isinstance(it.get("profile"), dict):
+                continue
+            out[vid] = {
+                "id": vid,
+                "label": str(it.get("label", vid)),
+                "body": str(it.get("body", "male")),
+                "f0Hz": it.get("f0Hz"),
+                "accent": it.get("accent"),
+                "profile": it["profile"],
+                "source": source_tag,
+            }
     return out
 
 
@@ -162,10 +166,10 @@ def detect_language(text: str, requested: str) -> str:
     lang = (requested or "auto").strip().lower()
     if lang in ("en", "zh", "ja", "tr", "fi", "ipa"):
         return lang
-    if any("\u4e00" <= ch <= "\u9fff" for ch in text):
-        return "zh"
     if any(("\u3040" <= ch <= "\u30ff") for ch in text) and not any(ch.isascii() and ch.isalpha() for ch in text):
         return "ja"
+    if any("\u4e00" <= ch <= "\u9fff" for ch in text):
+        return "zh"
     return "en"
 
 
@@ -257,17 +261,212 @@ class PersistentEngineDaemon:
         f0_hz: float | None,
         out_dir: Path,
         stem: str,
+        emotion: str | None = None,
     ) -> Path:
-        # Base READING_RATE in engine is 0.86; scale cleanly with user speed
+        # Base READING_RATE in engine is 0.91; scale cleanly with user speed.
+        # Omit explicit plan-level `rate` when an emotion runs at default speed=1.0 so the
+        # emotion's physiological speaking rate applies cleanly.
+        emo_active = emotion is not None and emotion != "neutral"
         plan_item: dict[str, Any] = {
             "id": "req",
             "text": text,
             "body": body_mix,
-            "rate": round(0.86 * max(0.5, min(1.8, speed)), 4),
         }
+        if abs(speed - 1.0) > 1e-3 or not emo_active:
+            plan_item["rate"] = round(0.91 * max(0.5, min(1.8, speed)), 4)
         if f0_hz is not None and f0_hz > 40.0:
             plan_item["f0_hz"] = float(f0_hz)
         job: dict[str, Any] = {"stem": stem, "plan_id": "req"}
+        if profile is not None:
+            job["profile"] = profile
+        if emo_active:
+            job["emotion"] = emotion
+        with self.lock:
+            r1 = self._rpc({"cmd": "plan", "plans": [plan_item]})
+            if not r1.get("ok"):
+                raise RuntimeError(f"plan failed: {r1.get('error')}")
+            r2 = self._rpc({"cmd": "render", "out_dir": str(out_dir), "jobs": [job]})
+            if not r2.get("ok"):
+                raise RuntimeError(f"render failed: {r2.get('error')}")
+        wav_path = out_dir / f"{stem}.wav"
+        if not wav_path.exists():
+            raise RuntimeError("daemon reported ok but WAV output is missing")
+        return wav_path
+
+    def render_mandarin(
+        self,
+        text: str,
+        body_mix: dict[str, float],
+        profile: dict[str, Any] | str | None,
+        speed: float,
+        f0_hz: float | None,
+        zh_prosody_url: str,
+        out_dir: Path,
+        stem: str,
+    ) -> Path:
+        female = float(body_mix.get("female", 0.0)) >= 0.5 or (f0_hz is not None and f0_hz > 145.0)
+        f0_req = float(f0_hz) if (f0_hz is not None and f0_hz > 40.0) else (
+            float(profile["f0Hz"]) if (isinstance(profile, dict) and profile.get("f0Hz")) else (168.0 if female else 84.5)
+        )
+        base_url = zh_prosody_url.rstrip("/")
+
+        def post_zh(path: str, payload: dict[str, Any]) -> dict[str, Any]:
+            req_obj = urllib.request.Request(
+                f"{base_url}{path}",
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req_obj, timeout=10) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+
+        reph = post_zh("/rephrase", {"text": text, "female": female, "f0": f0_req})
+        phrases = reph.get("phrases") or []
+        if not phrases:
+            raise RuntimeError("Prosody-ZH returned empty phrases")
+        zh_f0 = float(reph.get("f0Hz") or f0_req)
+        zh_rate = round(max(0.65, min(1.5, speed)), 4)
+        eff_body = body_mix
+        if profile is None and isinstance(reph.get("bodyMix"), dict):
+            eff_body = {
+                "female": float(reph["bodyMix"].get("female", body_mix.get("female", 0.0))),
+                "child": float(reph["bodyMix"].get("child", body_mix.get("child", 0.0))),
+            }
+
+        with self.lock:
+            pinfo = self._rpc({
+                "cmd": "plan_info",
+                "plans": [{
+                    "text": text,
+                    "body": eff_body,
+                    "f0_hz": zh_f0,
+                    "rate": zh_rate,
+                    "english_speech": False,
+                    "phrases": phrases,
+                }],
+            })
+            if not pinfo.get("ok") or not pinfo.get("items"):
+                raise RuntimeError(f"plan_info failed: {pinfo.get('error')}")
+            plan_segs = pinfo["items"][0]["segments"]
+
+        pros = post_zh("/prosody", {
+            "text": text,
+            "phrases": phrases,
+            "planSegments": plan_segs,
+            "sylMeta": reph.get("sylMeta"),
+            "f0Hz": zh_f0,
+            "hasQ": bool(reph.get("hasQ", False)),
+            "female": female,
+        })
+        plan_item: dict[str, Any] = {
+            "id": "req_zh",
+            "text": text,
+            "body": eff_body,
+            "f0_hz": zh_f0,
+            "rate": zh_rate,
+            "english_speech": False,
+            "spoken_voice": True,
+            "phrases": phrases,
+        }
+        if pros.get("applied") and isinstance(pros.get("override"), dict):
+            plan_item["override"] = pros["override"]
+
+        job: dict[str, Any] = {"stem": stem, "plan_id": "req_zh"}
+        prof_patch = pros.get("profilePatch") if isinstance(pros.get("profilePatch"), dict) else None
+        if profile is not None:
+            if isinstance(profile, dict) and prof_patch:
+                merged = dict(prof_patch)
+                merged.update({k: v for k, v in profile.items() if v is not None})
+                job["profile"] = merged
+            else:
+                job["profile"] = profile
+        elif prof_patch:
+            job["profile"] = prof_patch
+        with self.lock:
+            r1 = self._rpc({"cmd": "plan", "plans": [plan_item]})
+            if not r1.get("ok"):
+                raise RuntimeError(f"plan failed: {r1.get('error')}")
+            r2 = self._rpc({"cmd": "render", "out_dir": str(out_dir), "jobs": [job]})
+            if not r2.get("ok"):
+                raise RuntimeError(f"render failed: {r2.get('error')}")
+        wav_path = out_dir / f"{stem}.wav"
+        if not wav_path.exists():
+            raise RuntimeError("daemon reported ok but WAV output is missing")
+        return wav_path
+
+    def render_japanese(
+        self,
+        text: str,
+        body_mix: dict[str, float],
+        profile: dict[str, Any] | str | None,
+        speed: float,
+        f0_hz: float | None,
+        ja_prosody_url: str,
+        out_dir: Path,
+        stem: str,
+    ) -> Path:
+        female = float(body_mix.get("female", 0.0)) >= 0.5 or (f0_hz is not None and f0_hz > 145.0)
+        f0_req = float(f0_hz) if (f0_hz is not None and f0_hz > 40.0) else (
+            float(profile["f0Hz"]) if (isinstance(profile, dict) and profile.get("f0Hz")) else (168.0 if female else 84.5)
+        )
+        base_url = ja_prosody_url.rstrip("/")
+
+        def post_ja(path: str, payload: dict[str, Any]) -> dict[str, Any]:
+            req_obj = urllib.request.Request(
+                f"{base_url}{path}",
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req_obj, timeout=10) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+
+        reph = post_ja("/rephrase", {"text": text, "female": female, "f0": f0_req})
+        phrases = reph.get("phrases") or []
+        if not phrases:
+            raise RuntimeError("Prosody-JA returned empty phrases")
+        ja_f0 = float(reph.get("f0Hz") or f0_req)
+        ja_rate = round(max(0.65, min(1.5, speed)), 4)
+
+        with self.lock:
+            pinfo = self._rpc({
+                "cmd": "plan_info",
+                "plans": [{
+                    "text": text,
+                    "body": body_mix,
+                    "f0_hz": ja_f0,
+                    "rate": ja_rate,
+                    "english_speech": False,
+                    "phrases": phrases,
+                }],
+            })
+            if not pinfo.get("ok") or not pinfo.get("items"):
+                raise RuntimeError(f"plan_info failed: {pinfo.get('error')}")
+            plan_segs = pinfo["items"][0]["segments"]
+
+        pros = post_ja("/prosody", {
+            "text": text,
+            "phrases": phrases,
+            "planSegments": plan_segs,
+            "segMeta": reph.get("segMeta"),
+            "f0Hz": ja_f0,
+            "hasQ": bool(reph.get("hasQ", False)),
+            "female": female,
+        })
+        plan_item: dict[str, Any] = {
+            "id": "req_ja",
+            "text": text,
+            "body": body_mix,
+            "f0_hz": ja_f0,
+            "rate": ja_rate,
+            "english_speech": False,
+            "spoken_voice": True,
+            "phrases": phrases,
+        }
+        if pros.get("applied") and isinstance(pros.get("override"), dict):
+            plan_item["override"] = pros["override"]
+
+        job: dict[str, Any] = {"stem": stem, "plan_id": "req_ja"}
         if profile is not None:
             job["profile"] = profile
         with self.lock:
@@ -314,7 +513,11 @@ class SpeechRequest(BaseModel):
     )
     profile: dict[str, Any] | None = Field(
         default=None,
-        description="Optional inline 87-dim pure-physical VoiceProfile JSON overriding `voice`.",
+        description="Optional inline 105-dim pure-physical VoiceProfile JSON overriding `voice`.",
+    )
+    emotion: Literal["neutral", "happy", "angry", "sad", "surprise"] | None = Field(
+        default=None,
+        description="Optional pure-physical spoken English emotion overlay (`neutral`, `happy`, `angry`, `sad`, `surprise`).",
     )
 
 
@@ -367,6 +570,8 @@ def create_app(
     bin_path: Path = DEFAULT_BIN,
     conformer_path: Path | None = DEFAULT_CONFORMER,
     clone_url: str = "http://127.0.0.1:8767",
+    zh_prosody_url: str = "http://127.0.0.1:8768",
+    ja_prosody_url: str = "http://127.0.0.1:8769",
     voice_store: Path = DEFAULT_VOICE_STORE,
     daemon_jobs: int = 4,
 ) -> FastAPI:
@@ -440,6 +645,20 @@ def create_app(
         except Exception as e:
             return {"ok": False, "ready": False, "error": str(e)}
 
+    def check_zh_prosody_backend() -> dict[str, Any]:
+        try:
+            with urllib.request.urlopen(f"{zh_prosody_url.rstrip('/')}/health", timeout=1.5) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def check_ja_prosody_backend() -> dict[str, Any]:
+        try:
+            with urllib.request.urlopen(f"{ja_prosody_url.rstrip('/')}/health", timeout=1.5) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
     @app.get("/", include_in_schema=False)
     def root(request: Request) -> Response:
         if "application/json" in request.headers.get("accept", ""):
@@ -473,6 +692,8 @@ def create_app(
             "sample_rate": 48000,
             "daemon_alive": daemon.proc is not None and daemon.proc.poll() is None,
             "conformer_loaded": daemon.conformer_path is not None,
+            "prosody_zh_backend": check_zh_prosody_backend(),
+            "prosody_ja_backend": check_ja_prosody_backend(),
             "voice_clone_backend": clone_status,
             "counts": {
                 "base_bodies": len(BODY_MIX_MAP),
@@ -659,9 +880,48 @@ def create_app(
                         f0_hz=req.f0_hz,
                         out_dir=tmp_dir,
                         stem="speech",
+                        emotion=req.emotion,
                     )
                 except Exception as e:
                     raise HTTPException(status_code=500, detail=str(e))
+            elif lang == "zh" and req.response_format != "wav_float":
+                try:
+                    wav_path = daemon.render_mandarin(
+                        text=req.input,
+                        body_mix=body_mix,
+                        profile=profile_obj,
+                        speed=req.speed,
+                        f0_hz=req.f0_hz,
+                        zh_prosody_url=zh_prosody_url,
+                        out_dir=tmp_dir,
+                        stem="speech",
+                    )
+                except Exception:
+                    out_stem = str(tmp_dir / "speech")
+                    cmd = [str(bin_path), "render", "text", out_stem, req.input, body_name]
+                    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(REPO), timeout=60)
+                    if proc.returncode != 0:
+                        raise HTTPException(status_code=500, detail=f"Engine render failed: {(proc.stderr or proc.stdout).strip()[:400]}")
+                    wav_path = tmp_dir / "speech.wav"
+            elif lang == "ja" and req.response_format != "wav_float":
+                try:
+                    wav_path = daemon.render_japanese(
+                        text=req.input,
+                        body_mix=body_mix,
+                        profile=profile_obj,
+                        speed=req.speed,
+                        f0_hz=req.f0_hz,
+                        ja_prosody_url=ja_prosody_url,
+                        out_dir=tmp_dir,
+                        stem="speech",
+                    )
+                except Exception:
+                    out_stem = str(tmp_dir / "speech")
+                    cmd = [str(bin_path), "render", "text", out_stem, req.input, body_name]
+                    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(REPO), timeout=60)
+                    if proc.returncode != 0:
+                        raise HTTPException(status_code=500, detail=f"Engine render failed: {(proc.stderr or proc.stdout).strip()[:400]}")
+                    wav_path = tmp_dir / "speech.wav"
             else:
                 out_stem = str(tmp_dir / "speech")
                 cmd = [str(bin_path)]
@@ -827,6 +1087,8 @@ def main() -> None:
     parser.add_argument("--bin", default=str(DEFAULT_BIN), help="Path to release chimera CLI binary")
     parser.add_argument("--conformer", default=str(DEFAULT_CONFORMER), help="Path to prosody-en.chcf.gz")
     parser.add_argument("--clone-url", default=os.environ.get("UT_CLONE_URL", "http://127.0.0.1:8767"))
+    parser.add_argument("--zh-prosody-url", default=os.environ.get("UT_PROSODY_ZH_URL", "http://127.0.0.1:8768"))
+    parser.add_argument("--ja-prosody-url", default=os.environ.get("UT_PROSODY_JA_URL", "http://127.0.0.1:8769"))
     parser.add_argument("--voice-store", default=str(DEFAULT_VOICE_STORE))
     parser.add_argument("--jobs", type=int, default=4, help="Render threads inside persistent daemon")
     args = parser.parse_args()
@@ -837,6 +1099,8 @@ def main() -> None:
         bin_path=Path(args.bin),
         conformer_path=Path(args.conformer) if args.conformer else None,
         clone_url=args.clone_url,
+        zh_prosody_url=args.zh_prosody_url,
+        ja_prosody_url=args.ja_prosody_url,
         voice_store=Path(args.voice_store),
         daemon_jobs=args.jobs,
     )

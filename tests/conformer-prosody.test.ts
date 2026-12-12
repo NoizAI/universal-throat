@@ -27,6 +27,9 @@ describe("pure-Rust CHCF0002 C256 neural prosody & phrasing in WASM", () => {
 
     g2p.setProsodyBytes(CHCF);
     expect(g2p.prosodyLoaded).toBe(true);
+    expect(g2p.cavityBytes).not.toBeNull();
+    expect(g2p.cavityBytes!.length).toBeGreaterThan(200_000);
+    expect(new TextDecoder().decode(g2p.cavityBytes!.slice(0, 8))).toBe("CHCV0001");
 
     const t0 = performance.now();
     const neuralPlan = planPhrases(phrases, opts);
@@ -63,11 +66,12 @@ describe("pure-Rust CHCF0002 C256 neural prosody & phrasing in WASM", () => {
     const nonEnPlan = planPhrases(phrases, { ...opts, englishSpeech: false });
     expect(nonEnPlan.gestures.some((g) => g.label === "ctrl-f0")).toBe(false);
 
-    // Rising questions, exclamations, and short utterances (<=3 words) stay on rule-based contours
+    // Rising/alternative questions and short utterances (<=3 words) stay on rule-based contours,
+    // while Exclamations receive CHCF0002 expressivity prosody.
     const qPlan = planPhrases(g2p.toPhrases("Did they go to the store today?"), opts);
     expect(qPlan.gestures.some((g) => g.label === "ctrl-f0")).toBe(false);
     const exclPlan = planPhrases(g2p.toPhrases("What a great day to go!"), opts);
-    expect(exclPlan.gestures.some((g) => g.label === "ctrl-f0")).toBe(false);
+    expect(exclPlan.gestures.some((g) => g.label === "ctrl-f0")).toBe(true);
     const shortPlan = planPhrases(g2p.toPhrases("Hello world."), opts);
     expect(shortPlan.gestures.some((g) => g.label === "ctrl-f0")).toBe(false);
 

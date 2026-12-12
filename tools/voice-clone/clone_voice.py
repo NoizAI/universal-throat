@@ -1015,9 +1015,9 @@ def clone_speaker(
                         c_ec2 = np.mean([s["ecapa2_emb_cm"] for s in chunk], axis=0)
                         c_ec2 = c_ec2 / (np.linalg.norm(c_ec2) + 1e-12)
                         ec2_cen_cm = float(np.dot(c_ec2, tgt_ec2_cen))
-                        cen_loss = 2.40 * (0.74 * (1.0 - cen_cm) + 0.26 * (1.0 - cen_raw)) + 3.60 * (1.0 - ec2_cen_cm)
+                        cen_loss = 3.60 * (0.74 * (1.0 - cen_cm) + 0.26 * (1.0 - cen_raw)) + 11.50 * (1.0 - ec2_cen_cm)
                     else:
-                        cen_loss = 3.60 * (0.74 * (1.0 - cen_cm) + 0.26 * (1.0 - cen_raw))
+                        cen_loss = 4.60 * (0.74 * (1.0 - cen_cm) + 0.26 * (1.0 - cen_raw))
                     # Physical anatomical pharynx/oral length ratio, stability caps & Sobolev tract smoothness
                     prof_ci = cand_profiles[ci]
                     ph_v = float(prof_ci.get("pharynxScale", 1.0))
@@ -1148,8 +1148,9 @@ def clone_speaker(
                     best_ci = int(np.argmin(fitness))
                     es.tell(sub_zs, fitness)
                     if gen == 0 and best_ci > 0 and fitness[best_ci] + 0.50 < fitness[0]:
-                        # Warm-start seed outscored z_anchor substantially: re-center CMA-ES mean there
-                        es = CMAES(zs[best_ci][active_idx], sigma0=sig, popsize=popsize, seed=stage_seed + 17)
+                        # Warm-start seed outscored z_anchor substantially: re-center both z_anchor & CMA-ES mean there
+                        z_anchor = zs[best_ci].copy()
+                        es = CMAES(z_anchor[active_idx], sigma0=sig, popsize=popsize, seed=stage_seed + 17)
                     if fitness[best_ci] < local_best_f:
                         local_best_f = float(fitness[best_ci])
                         local_best_z = zs[best_ci].copy()
@@ -1320,16 +1321,18 @@ def select_pareto_profile(
     conf_p = conformer_path if (conformer_path is not None and conformer_path.exists()) else None
     grid = (
         (1.00, 1.00, 1.00, 1.00),
-        (1.00, 1.00, 0.80, 0.70),
-        (1.00, 0.98, 0.60, 0.48),
-        (1.00, 0.96, 0.45, 0.30),
-        (1.00, 0.94, 0.30, 0.15),
-        (1.00, 0.98, 0.25, 0.00),
-        (1.00, 0.92, 0.10, 0.00),
-        (0.95, 0.92, 0.40, 0.25),
-        (0.95, 0.90, 0.20, 0.05),
-        (0.92, 0.86, 0.05, 0.00),
-        (0.86, 0.80, 0.00, 0.00),
+        (1.00, 1.00, 0.70, 0.55),
+        (1.00, 0.98, 0.45, 0.30),
+        (1.00, 1.00, 0.35, 0.25),
+        (0.94, 0.92, 0.30, 0.20),
+        (1.00, 0.96, 0.25, 0.12),
+        (1.00, 1.00, 0.00, 0.00),
+        (0.96, 0.96, 0.00, 0.00),
+        (0.92, 0.90, 0.15, 0.05),
+        (0.88, 0.86, 0.25, 0.15),
+        (0.90, 0.90, 0.00, 0.00),
+        (0.84, 0.82, 0.00, 0.00),
+        (0.76, 0.74, 0.00, 0.00),
     )
     f0_val = float(raw_prof.get("f0Hz", 168.0 if sex == "female" else 84.5))
     accent_val = float(raw_prof.get("accent", 0.22))
@@ -1411,14 +1414,14 @@ def select_pareto_profile(
                 ec2_val = float(np.mean([s["ecapa2_cos_cm"] for s in ch]))
                 sv_val = float(np.mean([s["sv_cos_cm"] for s in ch]))
                 mel_val = float(np.mean([s["dtw_mel_l1_db"] for s in ch]))
-                id_obj = ec2_val + 0.45 * sv_val - 0.04 * max(0.0, mel_val - 10.6)
+                id_obj = 1.60 * ec2_val + 0.45 * sv_val - 0.04 * max(0.0, mel_val - 10.6)
                 rows.append((ci, u_val, ec2_val, sv_val, mel_val, id_obj))
 
             feasible = [r for r in rows if r[1] >= target_utmos - 0.005]
             if feasible:
                 pick = max(feasible, key=lambda r: r[5])
             else:
-                pick = max(rows, key=lambda r: r[1] + 0.28 * r[5])
+                pick = max(rows, key=lambda r: r[1] + 0.48 * r[5])
             best = dict(cands[pick[0]])
             tr, hc, wl, sr = grid[pick[0]]
             if verbose:

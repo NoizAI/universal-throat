@@ -5,7 +5,7 @@
  */
 import type { Gesture } from "./types.ts";
 
-export const LAYOUT_VERSION = 1;
+export const LAYOUT_VERSION = 2;
 export const GESTURE_RECORD = 272;
 
 /** Control keys in the engine's order: the 17 articulators, then the source channels. */

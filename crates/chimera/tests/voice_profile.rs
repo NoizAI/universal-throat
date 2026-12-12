@@ -10,7 +10,7 @@ use chimera::anatomy::human::{ArticKey, ArticPatch, BODY_FEMALE, BODY_MALE, Body
 use chimera::phonetics::ipa::tokenize_ipa;
 use chimera::phonetics::planner::{PlanOptions, plan_utterance};
 use chimera::voice::human_voice::{HumanVoice, SourcePatch, oversample_for};
-use chimera::voice::profile::{VOICE_PROFILE_WASM_LEN, VoiceProfile};
+use chimera::voice::profile::{Emotion, VOICE_PROFILE_WASM_LEN, VoiceProfile};
 
 fn render_voiced(voice: &mut HumanVoice, dur_s: f64, block: usize) -> Vec<f32> {
     let segs = tokenize_ipa("ˈɑsɑ");
@@ -289,6 +289,12 @@ fn presets_and_wasm_slice_roundtrip() {
     buf[84] = 0.88;
     buf[85] = -0.22;
     buf[86] = 1.65;
+    buf[99] = 2150.0;
+    buf[100] = 1.45;
+    buf[101] = -2.2;
+    buf[102] = 165.0;
+    buf[103] = 0.72;
+    buf[104] = 1.24;
     let p = VoiceProfile::from_wasm_slice(&buf);
     assert_eq!(p.pharynx_scale, Some(1.12));
     assert_eq!(p.oral_scale, Some(0.94));
@@ -338,6 +344,12 @@ fn presets_and_wasm_slice_roundtrip() {
     assert_eq!(p.sibilant_band_scale, Some(0.88));
     assert_eq!(p.tail_oq, Some(-0.22));
     assert_eq!(p.oq_dyn, Some(1.65));
+    assert_eq!(p.aspiration_hz, Some(2150.0));
+    assert_eq!(p.voiced_noise_scale, Some(1.45));
+    assert_eq!(p.directivity_db, Some(-2.2));
+    assert_eq!(p.chest_freq_hz, Some(165.0));
+    assert_eq!(p.sonorant_shade_scale, Some(0.72));
+    assert_eq!(p.glottal_slit_scale, Some(1.24));
     assert_eq!(p.oral_wall_r, None);
 }
 
@@ -1114,7 +1126,19 @@ fn chassis_v8_female_dynamic_range_and_stability() {
         neut.set_spoken_english(spoken);
         neut.apply_voice_profile(&VoiceProfile {
             tail_oq: Some(0.0),
-            oq_dyn: Some(1.0),
+            oq_dyn: Some(if spoken { 1.32 } else { 1.0 }),
+            fold_length_scale: Some(1.0),
+            fold_open_phase_bias: Some(if spoken { 0.01 } else { 0.0 }),
+            glottal_return_asym: Some(if spoken { -0.07513 } else { 0.0 }),
+            subglottal_couple: Some(if spoken { -0.14971 } else { 0.0 }),
+            chest_tilt: Some(if spoken { 0.14 } else { 0.0 }),
+            chest_subharm: Some(0.0),
+            dyn_jaw_cos1: Some(0.0),
+            dyn_jaw_cos2: Some(0.0),
+            dyn_jaw_cos3: Some(0.0),
+            dyn_tbx_cos1: Some(0.0),
+            dyn_tbx_cos2: Some(0.0),
+            dyn_open_damp: Some(0.0),
             ..Default::default()
         });
         assert_eq!(render_voiced(&mut base, 0.20, 128), render_voiced(&mut neut, 0.20, 128));
@@ -1191,6 +1215,151 @@ fn chassis_v8_female_dynamic_range_and_stability() {
 }
 
 #[test]
+fn chassis_v9_p0_p1_p2_controls_stability_clear_and_effect() {
+    assert_eq!(VOICE_PROFILE_WASM_LEN, 105);
+
+    // 1. WASM slot roundtrip for slots 87..98
+    let mut buf = vec![f64::NAN; VOICE_PROFILE_WASM_LEN];
+    buf[87] = 1.18;
+    buf[88] = -0.07;
+    buf[89] = 0.25;
+    buf[90] = 0.65;
+    buf[91] = -0.38;
+    buf[92] = 0.22;
+    buf[93] = 0.18;
+    buf[94] = -0.14;
+    buf[95] = 0.12;
+    buf[96] = -0.16;
+    buf[97] = 0.15;
+    buf[98] = 0.85;
+    let v9 = VoiceProfile::from_wasm_slice(&buf);
+    assert_eq!(v9.fold_length_scale, Some(1.18));
+    assert_eq!(v9.fold_open_phase_bias, Some(-0.07));
+    assert_eq!(v9.glottal_return_asym, Some(0.25));
+    assert_eq!(v9.subglottal_couple, Some(0.65));
+    assert_eq!(v9.chest_tilt, Some(-0.38));
+    assert_eq!(v9.chest_subharm, Some(0.22));
+    assert_eq!(v9.dyn_jaw_cos1, Some(0.18));
+    assert_eq!(v9.dyn_jaw_cos2, Some(-0.14));
+    assert_eq!(v9.dyn_jaw_cos3, Some(0.12));
+    assert_eq!(v9.dyn_tbx_cos1, Some(-0.16));
+    assert_eq!(v9.dyn_tbx_cos2, Some(0.15));
+    assert_eq!(v9.dyn_open_damp, Some(0.85));
+
+    // 2. clear_voice_profile restores exact bit-identical spoken baseline, and block-size invariance holds
+    let sculpted = VoiceProfile {
+        fold_length_scale: Some(1.22),
+        fold_open_phase_bias: Some(-0.08),
+        glottal_return_asym: Some(0.28),
+        subglottal_couple: Some(0.70),
+        chest_tilt: Some(-0.42),
+        chest_subharm: Some(0.25),
+        dyn_jaw_cos1: Some(0.22),
+        dyn_jaw_cos2: Some(-0.18),
+        dyn_jaw_cos3: Some(0.14),
+        dyn_tbx_cos1: Some(-0.20),
+        dyn_tbx_cos2: Some(0.16),
+        dyn_open_damp: Some(0.95),
+        ..Default::default()
+    };
+    let mut base = HumanVoice::new(48000.0, BODY_FEMALE, 2);
+    let mut v = HumanVoice::new(48000.0, BODY_FEMALE, 2);
+    let mut b_blk = HumanVoice::new(48000.0, BODY_FEMALE, 2);
+    base.set_spoken_english(true);
+    v.set_spoken_english(true);
+    b_blk.set_spoken_english(true);
+    v.apply_voice_profile(&sculpted);
+    b_blk.apply_voice_profile(&sculpted);
+    assert_eq!(
+        render_voiced(&mut v, 0.28, 128),
+        render_voiced(&mut b_blk, 0.28, 19),
+        "Chassis v9 sculpted profile must remain block-size invariant"
+    );
+
+    let mut clean_a = HumanVoice::new(48000.0, BODY_FEMALE, 2);
+    clean_a.set_spoken_english(true);
+    let mut clean_b = HumanVoice::new(48000.0, BODY_FEMALE, 2);
+    clean_b.set_spoken_english(true);
+    clean_b.apply_voice_profile(&sculpted);
+    clean_b.clear_voice_profile();
+    assert_eq!(
+        render_voiced(&mut clean_a, 0.30, 128),
+        render_voiced(&mut clean_b, 0.30, 128),
+        "clear_voice_profile() must restore bit-identical baseline after Chassis v9"
+    );
+
+    // 3. Acoustic responsiveness & extreme sample-rate stability (16–96 kHz)
+    let mut m_base = HumanVoice::new(48000.0, BODY_MALE, 2);
+    m_base.set_spoken_english(true);
+    m_base.set_source(&SourcePatch { f0: Some(85.0), ..Default::default() });
+    let ym_base = render_voiced(&mut m_base, 0.25, 128);
+
+    let mut m_chest = HumanVoice::new(48000.0, BODY_MALE, 2);
+    m_chest.set_spoken_english(true);
+    m_chest.apply_voice_profile(&VoiceProfile {
+        f0_hz: Some(85.0),
+        glottal_return_asym: Some(0.30),
+        subglottal_couple: Some(0.75),
+        chest_tilt: Some(-0.45),
+        chest_subharm: Some(0.25),
+        dyn_jaw_cos1: Some(0.25),
+        dyn_open_damp: Some(1.10),
+        ..Default::default()
+    });
+    let ym_chest = render_voiced(&mut m_chest, 0.25, 128);
+    let max_diff = ym_base.iter().zip(&ym_chest).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+    assert!(max_diff > 0.02, "Chassis v9 chest + dyn tract should audibly reshape male phonation (diff={max_diff})");
+
+    for &fs in &[16000.0, 24000.0, 48000.0, 96000.0] {
+        let os = oversample_for(fs);
+        for body in [BODY_MALE, BODY_FEMALE] {
+            for ext in [
+                VoiceProfile {
+                    fold_length_scale: Some(0.50),
+                    fold_open_phase_bias: Some(-0.18),
+                    glottal_return_asym: Some(-0.58),
+                    subglottal_couple: Some(-0.40),
+                    chest_tilt: Some(-0.60),
+                    chest_subharm: Some(0.0),
+                    dyn_jaw_cos1: Some(-0.35),
+                    dyn_jaw_cos2: Some(-0.35),
+                    dyn_jaw_cos3: Some(-0.35),
+                    dyn_tbx_cos1: Some(-0.35),
+                    dyn_tbx_cos2: Some(-0.35),
+                    dyn_open_damp: Some(-0.65),
+                    ..Default::default()
+                },
+                VoiceProfile {
+                    fold_length_scale: Some(1.65),
+                    fold_open_phase_bias: Some(0.18),
+                    glottal_return_asym: Some(0.40),
+                    subglottal_couple: Some(1.00),
+                    chest_tilt: Some(0.80),
+                    chest_subharm: Some(0.45),
+                    dyn_jaw_cos1: Some(0.35),
+                    dyn_jaw_cos2: Some(0.35),
+                    dyn_jaw_cos3: Some(0.35),
+                    dyn_tbx_cos1: Some(0.35),
+                    dyn_tbx_cos2: Some(0.35),
+                    dyn_open_damp: Some(1.50),
+                    ..Default::default()
+                },
+            ] {
+                let mut hv = HumanVoice::new(fs, body, os);
+                hv.set_spoken_english(true);
+                hv.apply_voice_profile(&ext);
+                let y = render_voiced(&mut hv, 0.25, 128);
+                assert!(
+                    y.iter().all(|s| s.is_finite() && s.abs() <= 1.05),
+                    "extreme v9 blew up at fs={fs} ({})",
+                    body.name
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn explicit_neutral_spoken_profile_is_bit_identical_to_spoken_baseline() {
     for (body, male) in [(BODY_MALE, true), (BODY_FEMALE, false)] {
         let mut base = HumanVoice::new(48000.0, body, 2);
@@ -1211,36 +1380,38 @@ fn explicit_neutral_spoken_profile_is_bit_identical_to_spoken_baseline() {
             thermal_loss_scale: Some(1.0),
             thermal_hz: Some(2800.0),
             lip_radiation: Some(1.35),
-            lip_baffle: Some(0.62),
+            lip_baffle: Some(0.46),
             trachea_rad: Some(0.18),
             larynx_offset: Some(0.0),
-            epilarynx: Some(if male { 0.76 } else { 0.60 }),
+            epilarynx: Some(if male { 0.8397 } else { 0.69069 }),
             root_offset: Some(0.0),
             velum_bias: Some(0.0),
             jaw_offset: Some(0.0),
             lip_prot_offset: Some(0.0),
-            tension: Some(0.5),
-            brightness: Some(0.25),
+            tension: Some(if male { 0.45217 } else { 0.40766 }),
+            brightness: Some(if male { 0.25648 } else { 0.25561 }),
             breathiness: Some(0.08),
             roughness: Some(0.0),
             oq_delta: Some(0.0),
             chink_scale: Some(0.0),
-            zipper_wedge_ms: Some(0.24),
+            zipper_wedge_ms: Some(if male { 0.22639 } else { 0.27284 }),
             return_fillet_ms: Some(0.095),
             skew2: Some(if male { 0.649 } else { 0.66 }),
             mucosal_lag: Some(if male { 0.02 } else { 0.01 }),
             sheen_scale: Some(0.40),
             tail_creak: Some(0.28),
-            mucosa_r: Some(1.0),
+            mucosa_r: Some(0.62),
             mucosa_hz: Some(650.0),
-            oral_mucosa: Some(0.0),
-            pharynx_area_scale: Some(1.0),
+            oral_mucosa: Some(0.32),
+            pharynx_area_scale: Some(if male { 0.76 } else { 0.78 }),
             oral_area_scale: Some(1.0),
-            oral_area_taper: Some(0.0),
-            lip_area_scale: Some(1.0),
-            dp_couple: Some(0.65),
-            onset_couple: Some(0.60),
-            f0_per_cm: Some(0.45),
+            oral_area_taper: Some(-0.24),
+            lip_area_scale: Some(1.20),
+            tract_cos1: Some(if male { 0.16 } else { 0.10 }),
+            tract_cos2: Some(if male { 0.20 } else { 0.18 }),
+            dp_couple: Some(0.46),
+            onset_couple: Some(0.22),
+            f0_per_cm: Some(0.52455),
             fossa_scale: Some(1.0),
             fossa_area_scale: Some(1.0),
             fossa_asym: Some(1.0),
@@ -1258,19 +1429,152 @@ fn explicit_neutral_spoken_profile_is_bit_identical_to_spoken_baseline() {
             open_aspiration: Some(0.0),
             open_asp_low: Some(0.0),
             sheen_band_scale: Some(1.0),
-            f0_tilt_couple: Some(0.0),
+            f0_tilt_couple: Some(-0.06687),
             return_jitter: Some(0.0),
             open_skew: Some(1.50),
             voice_pole_hz: Some(45.0),
             phrase_rough: Some(0.15),
-            artic_zeta: Some(1.15),
+            artic_zeta: Some(1.10),
             tail_oq: Some(0.0),
-            oq_dyn: Some(1.0),
+            oq_dyn: Some(1.32),
+            fold_length_scale: Some(1.0),
+            fold_open_phase_bias: Some(0.01),
+            glottal_return_asym: Some(-0.07513),
+            subglottal_couple: Some(-0.14971),
+            chest_tilt: Some(if male { -0.34 } else { 0.14 }),
+            chest_subharm: Some(0.0),
+            dyn_jaw_cos1: Some(0.0),
+            dyn_jaw_cos2: Some(0.0),
+            dyn_jaw_cos3: Some(0.0),
+            dyn_tbx_cos1: Some(0.0),
+            dyn_tbx_cos2: Some(0.0),
+            dyn_open_damp: Some(0.0),
+            aspiration_hz: Some(if male { 1700.0 } else { 2500.0 }),
+            voiced_noise_scale: Some(1.0),
+            directivity_db: Some(if male { 2.15 } else { 0.65 }),
+            chest_freq_hz: Some(200.0),
+            sonorant_shade_scale: Some(1.0),
+            glottal_slit_scale: Some(1.0),
             ..Default::default()
         };
         prof_v.apply_voice_profile(&neutral);
         let ya = render_voiced(&mut base, 0.30, 128);
         let yb = render_voiced(&mut prof_v, 0.30, 128);
         assert_eq!(ya, yb, "explicit neutral spoken profile diverged for {}", body.name);
+    }
+}
+
+#[test]
+fn v10_simo_extensions_hold_across_sample_rates_and_reset_cleanly() {
+    use chimera::voice::human_voice::oversample_for;
+    for &fs in &[16000.0, 24000.0, 48000.0, 96000.0] {
+        let os = oversample_for(fs);
+        for body in [BODY_MALE, BODY_FEMALE] {
+            for ext in [
+                VoiceProfile {
+                    aspiration_hz: Some(900.0),
+                    voiced_noise_scale: Some(0.25),
+                    directivity_db: Some(-6.0),
+                    chest_freq_hz: Some(110.0),
+                    sonorant_shade_scale: Some(0.0),
+                    glottal_slit_scale: Some(0.50),
+                    ..Default::default()
+                },
+                VoiceProfile {
+                    aspiration_hz: Some(4800.0),
+                    voiced_noise_scale: Some(2.20),
+                    directivity_db: Some(6.0),
+                    chest_freq_hz: Some(340.0),
+                    sonorant_shade_scale: Some(1.80),
+                    glottal_slit_scale: Some(1.80),
+                    ..Default::default()
+                },
+            ] {
+                let mut hv = HumanVoice::new(fs, body, os);
+                hv.set_spoken_english(true);
+                hv.apply_voice_profile(&ext);
+                let y = render_voiced(&mut hv, 0.25, 128);
+                assert!(
+                    y.iter().all(|s| s.is_finite() && s.abs() <= 1.05),
+                    "extreme v10 blew up at fs={fs} ({})",
+                    body.name
+                );
+            }
+        }
+    }
+    let mut base = HumanVoice::new(48000.0, BODY_MALE, 2);
+    base.set_spoken_english(true);
+    let mut dirty = HumanVoice::new(48000.0, BODY_MALE, 2);
+    dirty.set_spoken_english(true);
+    dirty.apply_voice_profile(&VoiceProfile {
+        aspiration_hz: Some(3600.0),
+        voiced_noise_scale: Some(1.8),
+        directivity_db: Some(4.0),
+        chest_freq_hz: Some(140.0),
+        sonorant_shade_scale: Some(0.2),
+        glottal_slit_scale: Some(1.5),
+        ..Default::default()
+    });
+    let _ = render_voiced(&mut dirty, 0.15, 128);
+    let mut clean = HumanVoice::new(48000.0, BODY_MALE, 2);
+    clean.set_spoken_english(true);
+    clean.apply_voice_profile(&VoiceProfile {
+        aspiration_hz: Some(3600.0),
+        voiced_noise_scale: Some(1.8),
+        directivity_db: Some(4.0),
+        chest_freq_hz: Some(140.0),
+        sonorant_shade_scale: Some(0.2),
+        glottal_slit_scale: Some(1.5),
+        ..Default::default()
+    });
+    clean.clear_voice_profile();
+    let y0 = render_voiced(&mut base, 0.25, 128);
+    let y1 = render_voiced(&mut clean, 0.25, 128);
+    assert_eq!(y0, y1, "clear_voice_profile did not restore exact spoken baseline for v10 slots");
+
+    use chimera::phonetics::ipa::tokenize_ipa;
+    use chimera::phonetics::planner::{PlanOptions, plan_utterance};
+    let segs = tokenize_ipa("ˈbɑːbə");
+    let def_plan = plan_utterance(&segs, &PlanOptions { body: BodyMix::MALE, t0: 0.05, f0: Some(110.0), english_speech: true, ..Default::default() });
+    let id_plan = plan_utterance(&segs, &PlanOptions { body: BodyMix::MALE, t0: 0.05, f0: Some(110.0), english_speech: true, stressed_dur_scale: Some(1.0), ..Default::default() });
+    assert_eq!(def_plan.gestures.len(), id_plan.gestures.len());
+    assert_eq!(def_plan.end, id_plan.end);
+    let stretched = plan_utterance(&segs, &PlanOptions { body: BodyMix::MALE, t0: 0.05, f0: Some(110.0), english_speech: true, stressed_dur_scale: Some(1.25), ..Default::default() });
+    assert_ne!(def_plan.end, stretched.end);
+}
+
+#[test]
+fn emotion_overlays_parse_preserve_neutral_and_apply_physically() {
+    assert_eq!(Emotion::NAMES, &["neutral", "happy", "angry", "sad", "surprise"]);
+    assert_eq!(Emotion::parse(" Happy "), Some(Emotion::Happy));
+    assert_eq!(Emotion::parse("unknown"), None);
+
+    let base = VoiceProfile::default();
+    assert_eq!(base.apply_emotion(Emotion::Neutral, false), base);
+
+    let happy = base.apply_emotion(Emotion::Happy, true);
+    let angry = base.apply_emotion(Emotion::Angry, false);
+    let sad = base.apply_emotion(Emotion::Sad, false);
+    let surprise = base.apply_emotion(Emotion::Surprise, true);
+
+    assert!(happy.f0_hz.unwrap() > 168.0 * 1.25 && happy.vowel_lip_round.unwrap() < 0.9);
+    assert!(angry.pressure.unwrap() > 7.5 && angry.glottal_return_asym.unwrap() > 0.15);
+    assert!(sad.rate.unwrap() < 0.85 && sad.epilarynx.unwrap() < 0.65);
+    assert!(surprise.open_aspiration.unwrap() > 0.7 && surprise.f0_hz.unwrap() > 168.0 * 1.25);
+
+    for sr in [16000.0, 48000.0] {
+        for (emo, mix, is_female) in [
+            (Emotion::Happy, BODY_FEMALE, true),
+            (Emotion::Angry, BODY_MALE, false),
+            (Emotion::Sad, BODY_MALE, false),
+            (Emotion::Surprise, BODY_FEMALE, true),
+        ] {
+            let mut v = HumanVoice::new(sr, mix, oversample_for(sr));
+            v.set_spoken_english(true);
+            v.apply_voice_profile(&VoiceProfile::default().apply_emotion(emo, is_female));
+            let y = render_voiced(&mut v, 0.25, 128);
+            assert!(y.iter().all(|s| s.is_finite()), "{emo:?} produced non-finite output at {sr} Hz");
+            assert!(y.iter().any(|s| s.abs() > 1e-4), "{emo:?} produced silence at {sr} Hz");
+        }
     }
 }

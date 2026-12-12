@@ -15,8 +15,10 @@ use crate::control::score::{Gesture, GestureScore};
 use crate::creatures::types::CreatureDef;
 use crate::creatures::voice::{CreatureTelemetry, CreatureVoice};
 use crate::phonetics::beatbox::{BeatStep, MAX_SOUND_GESTURES};
+use crate::voice::cavity::CavityWeights;
 use crate::voice::human_voice::{HumanVoice, SourcePatch, SpeechTuningPatch, VoiceTelemetry, oversample_for};
 use crate::voice::profile::VoiceProfile;
+use std::sync::Arc;
 
 /// Samples per sub-block: the browser's render quantum, kept for every host.
 pub const SUB_BLOCK: usize = 128;
@@ -57,13 +59,15 @@ pub struct Engine {
     beat: BeatPlayer,
     /// a creature playing instead of the human voice (whose clock then stands still)
     creature: Option<CreatureVoice>,
+    /// optional spoken-English causal WOLA acoustic cavity weights (carried across body switches)
+    cavity_weights: Option<Arc<CavityWeights>>,
 }
 
 impl Engine {
     pub fn new(sample_rate: f64) -> Engine {
         crate::init();
         let body = BodyMix::MALE;
-        Engine { sample_rate, body, voice: Self::make_voice(sample_rate, body), gate_level: 0.0, pos: 0, scratch: Vec::with_capacity(MAX_SCHEDULE), beat: BeatPlayer::new(), creature: None }
+        Engine { sample_rate, body, voice: Self::make_voice(sample_rate, body), gate_level: 0.0, pos: 0, scratch: Vec::with_capacity(MAX_SCHEDULE), beat: BeatPlayer::new(), creature: None, cavity_weights: None }
     }
 
     fn make_voice(fs: f64, body: BodyMix) -> HumanVoice {
@@ -89,7 +93,16 @@ impl Engine {
     pub fn set_body(&mut self, body: impl Into<BodyMix>) -> VoiceInfo {
         let body: BodyMix = body.into();
         let mut next = Self::make_voice(self.sample_rate, BodyMix::new(body.female, body.child));
+        if let Some(w) = self.cavity_weights.clone() {
+            next.set_cavity_weights(Some(w));
+        }
         self.install_voice(&mut next, body)
+    }
+
+    /// Load or clear spoken-English causal WOLA acoustic cavity weights on the live human voice.
+    pub fn set_cavity_weights(&mut self, weights: Option<Arc<CavityWeights>>) {
+        self.cavity_weights = weights.clone();
+        self.voice.set_cavity_weights(weights);
     }
 
     /// A voice ready for [`Engine::install_voice`] on an audio thread. Allocates, so build it

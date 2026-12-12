@@ -27,12 +27,21 @@ import torch.nn.functional as F
 
 from param_space import (
     CLEAN_GLOTTAL_KEYS,
+    F1_EXT_BOUNDS,
+    F1_EXT_DIM,
+    F1_EXT_SCALES,
     LASER_ALL_KEYS,
     MUFFLE_RISK_KEYS,
     PROSODY_KEYS,
     TRACT_KEYS,
     V5_AFFINE_KEYS,
     V5_COSINE_KEYS,
+    V9_EXT_BOUNDS,
+    V9_EXT_DIM,
+    V9_EXT_SCALES,
+    V10_EXT_BOUNDS,
+    V10_EXT_DIM,
+    V10_EXT_SCALES,
     WALL_DAMP_KEYS,
     all_specs,
     default_u,
@@ -216,6 +225,44 @@ class PhysicalVoiceEncoder(nn.Module):
         return torch.sigmoid(self.out_head(h))
 
 
+IN_DIM_V14 = 256 + FEAT_DIM_V8  # 1215
+PS_DIM_V14 = 16
+PS_MAX_SHIFT_V14 = 0.28
+WIDE4_SCALES_V14 = np.array([0.10, 0.09, 0.34, 0.50], dtype=np.float32)
+
+
+class WildPhysicalEncoderV14(nn.Module):
+    """Inverse 1215D SIM-o-native encoder -> normalized `(u_108, bm_2, wide4_norm_4, v9_14, f1_12, v10_8, ps_16)`."""
+
+    def __init__(
+        self,
+        in_dim: int = IN_DIM_V14,
+        u_dim: int = 108,
+        delta_dim: int = 2 + 4 + V9_EXT_DIM + F1_EXT_DIM + V10_EXT_DIM + PS_DIM_V14,
+        hidden: int = 896,
+        n_blocks: int = 5,
+        dropout: float = 0.16,
+    ):
+        super().__init__()
+        self.u_dim = u_dim
+        self.delta_dim = delta_dim
+        self.in_proj = nn.Sequential(nn.Linear(in_dim + 1, hidden), nn.LayerNorm(hidden), nn.SiLU())
+        self.blocks = nn.Sequential(*[ResBlock(hidden, dropout=dropout) for _ in range(n_blocks)])
+        self.norm = nn.LayerNorm(hidden)
+        self.u_head = nn.Linear(hidden, u_dim)
+        self.bm_head = nn.Linear(hidden, 2)
+        self.ext_head = nn.Linear(hidden, delta_dim - 2)
+
+    def forward(self, x: torch.Tensor, is_female: torch.Tensor) -> dict[str, torch.Tensor]:
+        h = torch.cat([x, is_female.unsqueeze(-1)], dim=-1)
+        h = F.silu(self.norm(self.blocks(self.in_proj(h))))
+        u = torch.sigmoid(self.u_head(h))
+        bm_raw = torch.sigmoid(self.bm_head(h))
+        bm = torch.stack([bm_raw[:, 0], 0.25 * bm_raw[:, 1]], dim=-1)
+        ext = torch.tanh(self.ext_head(h))
+        return {"u": u, "bm": bm, "ext": ext}
+
+
 class DifferentiableForwardSurrogate(nn.Module):
     """Differentiable forward acoustic emulator: (u in [0,1]^D, is_female) -> acoustic & neural targets."""
 
@@ -260,6 +307,26 @@ class DifferentiableForwardSurrogate(nn.Module):
 
 
 _MODEL_CACHE: dict[str, Any] = {}
+
+
+def _load_encoder_v14_cached(ckpt_path: str | Path, dev: torch.device) -> tuple[WildPhysicalEncoderV14, dict[str, Any]]:
+    key = f"enc14::{Path(ckpt_path).resolve()}::{dev}"
+    mt = Path(ckpt_path).stat().st_mtime
+    hit = _MODEL_CACHE.get(key)
+    if hit is not None and abs(hit[0] - mt) < 1.0:
+        return hit[1], hit[2]
+    ckpt = torch.load(str(ckpt_path), map_location=dev, weights_only=False)
+    model = WildPhysicalEncoderV14(
+        in_dim=int(ckpt["in_dim"]),
+        u_dim=int(ckpt["u_dim"]),
+        delta_dim=int(ckpt["delta_dim"]),
+        hidden=int(ckpt.get("hidden", 896)),
+        n_blocks=int(ckpt.get("n_blocks", 5)),
+        dropout=0.0,
+    ).to(dev).eval()
+    model.load_state_dict(ckpt["state_dict"])
+    _MODEL_CACHE[key] = (mt, model, ckpt)
+    return model, ckpt
 
 
 def _load_encoder_cached(ckpt_path: str | Path, dev: torch.device) -> tuple[PhysicalVoiceEncoder, dict[str, Any]]:
@@ -381,6 +448,71 @@ def predict_profile_from_targets(
     return u_to_profile(u_pred, sex, include_f0=True, accent=accent_use, name=name)
 
 
+@torch.inference_mode()
+def predict_v14_from_targets(
+    ckpt_path: str | Path,
+    targets: list[TargetCache],
+    *,
+    sex_override: str | None = None,
+    device: str | None = None,
+) -> tuple[np.ndarray, Any, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
+    """Predict full 164D Chassis v10 seed `(u_108, bm, w4_4, v9_14, f1_12, v10_8, ps_16)` via SIM-o Encoder v14."""
+    p = Path(ckpt_path)
+    if not p.exists() or not targets:
+        return None
+    simo_vecs = [t.sim_o_emb_raw if t.sim_o_emb_raw is not None else t.sim_o_emb_cm for t in targets]
+    valid_so = [np.asarray(v, dtype=np.float32) for v in simo_vecs if v is not None]
+    if not valid_so:
+        return None
+    so_avg = np.mean(np.stack(valid_so, axis=0), axis=0).astype(np.float32)
+    so_avg /= max(float(np.linalg.norm(so_avg)), 1e-8)
+
+    dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    model, ckpt = _load_encoder_v14_cached(p, dev)
+    mean = np.asarray(ckpt["feat_mean"], dtype=np.float32)
+    std = np.asarray(ckpt["feat_std"], dtype=np.float32)
+    sex = sex_override
+    if sex is None:
+        votes = [t.praat["sex"] for t in targets]
+        sex = "female" if votes.count("female") > len(votes) / 2 else "male"
+
+    feat8 = _targets_avg_feature(targets)
+    x_raw = np.concatenate([so_avg, feat8], axis=0)[: int(ckpt["in_dim"])][None, :]
+    x_norm = (x_raw - mean[None, :]) / np.maximum(std[None, :], 1e-4)
+    out = model(torch.from_numpy(x_norm).to(dev), torch.tensor([1.0 if sex == "female" else 0.0], dtype=torch.float32, device=dev))
+
+    u_pred = out["u"][0].cpu().numpy().astype(np.float64)
+    specs = all_specs(sex, include_f0=True)
+    u_def = default_u(sex, include_f0=True)
+    for i, s in enumerate(specs):
+        if i > 0 and s.key not in LASER_ALL_KEYS:
+            u_pred[i] = u_def[i]
+    f0_cal, _, _ = _calibrated_f0_and_accent(targets, sex)
+    u_pred[0] = specs[0].encode(f0_cal)
+
+    bm_raw = out["bm"][0].cpu().numpy()
+    fw, cw = float(bm_raw[0]), float(bm_raw[1])
+    if sex == "male":
+        fw = float(np.clip(fw, 0.0, 0.05 if f0_cal < 105.0 else 0.22))
+        bm_o: Any = "male" if fw < 0.02 else {"female": round(fw, 3), "child": 0.0}
+    else:
+        cw = round(float(np.clip(cw, 0.0, 0.14 if f0_cal >= 205.0 else 0.08)), 3)
+        fw_floor = 0.85 if f0_cal >= 205.0 else 0.90
+        fw = round(float(np.clip(fw, max(fw_floor, 0.93 - cw), 1.0 - cw)), 3)
+        bm_o = "female" if (abs(fw - 1.0) < 0.02 and cw < 0.02) else {"female": fw, "child": cw}
+
+    ext = out["ext"][0].cpu().numpy().astype(np.float64)
+    w4_sc = np.asarray(ckpt.get("wide4_scales", WIDE4_SCALES_V14.tolist()), dtype=np.float64)
+    w4_lo = np.array([-0.06, -0.06, -0.34, -0.15], dtype=np.float64)
+    w4_hi = np.array([0.10, 0.09, 0.14, 0.50], dtype=np.float64)
+    w4 = np.clip(ext[0:4] * w4_sc, w4_lo, w4_hi)
+    v9 = np.clip(ext[4:18] * V9_EXT_SCALES.astype(np.float64), [b[0] for b in V9_EXT_BOUNDS], [b[1] for b in V9_EXT_BOUNDS])
+    f1 = np.clip(ext[18:30] * F1_EXT_SCALES.astype(np.float64), [b[0] for b in F1_EXT_BOUNDS], [b[1] for b in F1_EXT_BOUNDS])
+    v10 = np.clip(ext[30:38] * V10_EXT_SCALES.astype(np.float64), [b[0] for b in V10_EXT_BOUNDS], [b[1] for b in V10_EXT_BOUNDS])
+    ps16 = np.clip(ext[38:54] * PS_MAX_SHIFT_V14, -PS_MAX_SHIFT_V14, PS_MAX_SHIFT_V14)
+    return u_pred, bm_o, w4, v9, f1, v10, ps16
+
+
 V9_FROZEN_KEYS: frozenset[str] = frozenset(
     {
         "vowelDurScale", "articZeta", "articSpeed", "overlap", "endBreath", "breathDyn", "breathSpan",
@@ -391,79 +523,79 @@ V9_FROZEN_KEYS: frozenset[str] = frozenset(
 )
 
 V9_GUARD_CAPS: tuple[tuple[str, float, float], ...] = (
-    ("constrictionNoiseScale", 1.16, 2.6),
-    ("teethNoiseScale", 1.18, 2.4),
-    ("glottalNoiseScale", 1.16, 2.4),
-    ("oralMucosa", 0.06, 4.0),
-    ("zipperWedgeMs", 0.285, 3.6),
-    ("returnFilletMs", 0.12, 3.6),
-    ("openAspiration", 0.28, 3.8),
-    ("lipBaffle", 0.72, 4.0),
-    ("lipRadiation", 1.50, 2.8),
-    ("thermalLossScale", 1.15, 2.8),
-    ("pharynxWallR", 1.20, 2.6),
-    ("oralWallR", 1.20, 2.6),
-    ("wallMassScale", 1.13, 2.6),
-    ("mucosaR", 1.20, 3.0),
-    ("tracheaRad", 0.225, 2.8),
-    ("tracheaScale", 1.10, 2.8),
-    ("tracheaAreaScale", 1.18, 2.4),
-    ("valleculaScale", 1.35, 2.4),
-    ("sphenoidScale", 1.40, 2.6),
-    ("fossaScale", 1.25, 2.4),
-    ("fossaAreaScale", 1.24, 2.6),
-    ("pharynxAreaScale", 1.15, 2.4),
-    ("oralAreaScale", 1.15, 2.4),
-    ("lipAreaScale", 1.15, 2.4),
-    ("vowelTbXx", 1.07, 3.4),
-    ("vowelTbYy", 1.07, 3.4),
-    ("vowelSpace", 1.07, 3.4),
-    ("vowelLipRound", 1.10, 2.8),
-    ("vowelJawScale", 1.07, 3.2),
-    ("larynxOffset", 0.12, 2.8),
-    ("rootOffset", 0.12, 2.8),
-    ("f0Gain", 1.12, 3.4),
-    ("tension", 0.62, 3.6),
-    ("phraseRough", 0.20, 2.8),
+    ("constrictionNoiseScale", 1.18, 2.5),
+    ("teethNoiseScale", 1.20, 2.4),
+    ("glottalNoiseScale", 1.18, 2.4),
+    ("oralMucosa", 0.18, 3.4),
+    ("zipperWedgeMs", 0.30, 3.4),
+    ("returnFilletMs", 0.13, 3.4),
+    ("openAspiration", 0.65, 3.0),
+    ("lipBaffle", 0.92, 3.2),
+    ("lipRadiation", 1.54, 2.6),
+    ("thermalLossScale", 1.18, 2.6),
+    ("pharynxWallR", 1.24, 2.5),
+    ("oralWallR", 1.24, 2.5),
+    ("wallMassScale", 1.15, 2.5),
+    ("mucosaR", 1.24, 2.8),
+    ("tracheaRad", 0.23, 2.6),
+    ("tracheaScale", 1.14, 2.4),
+    ("tracheaAreaScale", 1.28, 2.0),
+    ("valleculaScale", 1.65, 2.0),
+    ("sphenoidScale", 1.55, 2.2),
+    ("fossaScale", 1.28, 2.0),
+    ("fossaAreaScale", 1.62, 2.0),
+    ("pharynxAreaScale", 1.16, 2.2),
+    ("oralAreaScale", 1.16, 2.2),
+    ("lipAreaScale", 1.16, 2.2),
+    ("vowelTbXx", 1.08, 3.2),
+    ("vowelTbYy", 1.08, 3.2),
+    ("vowelSpace", 1.08, 3.2),
+    ("vowelLipRound", 1.12, 2.6),
+    ("vowelJawScale", 1.08, 3.0),
+    ("larynxOffset", 0.14, 2.6),
+    ("rootOffset", 0.14, 2.6),
+    ("f0Gain", 1.22, 2.8),
+    ("tension", 0.64, 3.4),
+    ("phraseRough", 0.22, 2.6),
 )
 
 V9_FLOOR_GUARDS: tuple[tuple[str, float, float], ...] = (
-    ("vowelTbXx", 0.93, 3.4),
-    ("vowelTbYy", 0.93, 3.4),
-    ("vowelSpace", 0.93, 3.4),
-    ("vowelLipRound", 0.90, 2.8),
-    ("vowelJawScale", 0.93, 3.2),
-    ("larynxOffset", -0.12, 2.8),
-    ("rootOffset", -0.12, 2.8),
-    ("mucosaR", 0.82, 3.0),
-    ("tracheaRad", 0.135, 3.2),
-    ("tracheaScale", 0.90, 2.8),
-    ("tracheaAreaScale", 0.82, 2.4),
-    ("valleculaScale", 0.62, 2.6),
-    ("sphenoidScale", 0.55, 2.8),
-    ("fossaScale", 0.75, 2.4),
-    ("fossaAreaScale", 0.80, 2.6),
-    ("pharynxAreaScale", 0.85, 2.4),
-    ("oralAreaScale", 0.85, 2.4),
-    ("lipAreaScale", 0.85, 2.4),
-    ("thermalLossScale", 0.86, 3.0),
-    ("pharynxWallR", 0.85, 3.0),
-    ("oralWallR", 0.85, 3.0),
-    ("wallMassScale", 0.87, 3.0),
-    ("lipBaffle", 0.48, 3.0),
-    ("lipRadiation", 1.16, 2.6),
-    ("f0Gain", 0.86, 3.2),
-    ("tension", 0.39, 3.4),
-    ("sheenScale", 0.34, 3.2),
+    ("vowelTbXx", 0.92, 3.2),
+    ("vowelTbYy", 0.92, 3.2),
+    ("vowelSpace", 0.92, 3.2),
+    ("vowelLipRound", 0.88, 2.6),
+    ("vowelJawScale", 0.92, 3.0),
+    ("larynxOffset", -0.14, 2.6),
+    ("rootOffset", -0.14, 2.6),
+    ("mucosaR", 0.80, 2.8),
+    ("tracheaRad", 0.13, 3.0),
+    ("tracheaScale", 0.86, 2.4),
+    ("tracheaAreaScale", 0.68, 2.0),
+    ("valleculaScale", 0.50, 2.2),
+    ("sphenoidScale", 0.34, 2.2),
+    ("fossaScale", 0.74, 2.0),
+    ("fossaAreaScale", 0.65, 2.0),
+    ("pharynxAreaScale", 0.84, 2.2),
+    ("oralAreaScale", 0.84, 2.2),
+    ("lipAreaScale", 0.84, 2.2),
+    ("thermalLossScale", 0.85, 2.8),
+    ("pharynxWallR", 0.84, 2.8),
+    ("oralWallR", 0.84, 2.8),
+    ("wallMassScale", 0.86, 2.8),
+    ("lipBaffle", 0.46, 2.8),
+    ("lipRadiation", 1.14, 2.4),
+    ("f0Gain", 0.84, 3.0),
+    ("tension", 0.38, 3.2),
+    ("sheenScale", 0.26, 2.8),
 )
 
-V9_RATIO_PEN_W = 35.0
-V9_LEN_DEADZONE = 0.055
-V9_LEN_IN_W = 10.0
-V9_LEN_OUT_W = 110.0
-V9_COS_BASE = 0.08
-V9_COS_SLOPE = 0.09
-V9_COS_DIFF = 0.14
+V9_RATIO_PEN_W = 30.0
+V9_LEN_DEADZONE = 0.075
+V9_LEN_IN_W = 8.0
+V9_LEN_OUT_W = 85.0
+V9_COS_BASE = 0.032
+V9_COS_SLOPE = 0.05
+V9_COS_DIFF = 0.06
 
 
 def v9_prior_weight(key: str, sex: str, *, default_w: float = 1.4) -> float:
@@ -661,8 +793,8 @@ def surrogate_optimize_profile(
             ec2_dis = torch.zeros_like(cos_sv)
             utmos_pess = utmos_stack[0]
 
-        l_sv = 2.60 * (1.0 - cos_sv)
-        l_ec2 = (4.20 * (1.0 - cos_ec2)) if has_ec2 else torch.zeros_like(l_sv)
+        l_sv = 3.40 * (1.0 - cos_sv)
+        l_ec2 = (7.20 * (1.0 - cos_ec2)) if has_ec2 else torch.zeros_like(l_sv)
         l_mel = 1.25 * (mel_mean - tgt_mel).abs().mean(dim=-1)
         l_lpc = 1.65 * (lpc_mean - tgt_lpc).abs().mean(dim=-1)
         l_band = 0.90 * (band_mean - tgt_bands).abs().mean(dim=-1)

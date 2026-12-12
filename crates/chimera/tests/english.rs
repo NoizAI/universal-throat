@@ -4222,3 +4222,24 @@ fn short_vowel_before_v_scales_labiodental_anticipation() {
     assert!(lead_riv < lead_ev - 0.005, "expected shorter v-slit lead after short ɪ ({lead_riv:.4}) than ɛ ({lead_ev:.4})");
     assert!(lead_riv >= 0.012, "expected non-zero lead on river /v/, got {lead_riv:.4}");
 }
+
+#[test]
+fn bare_possessive_alternative_and_exclamation_f0_bridge() {
+    use chimera::control::score::ControlKey;
+    use chimera::phonetics::planner::{PhraseInput, PlanOptions, plan_phrases};
+
+    let g = g2p();
+    let alt_phrases = g.to_phrases("Is that yours or mine?");
+    assert!(alt_phrases.len() >= 2);
+    assert_eq!(alt_phrases[alt_phrases.len() - 2].intonation, Intonation::Continuation, "expected Continuation before 'or'");
+    assert_eq!(alt_phrases.last().unwrap().intonation, Intonation::Alternative, "expected Alternative on final bare pronoun choice");
+
+    let ex_phrases = g.to_phrases("Well, well, look who finally arrived at the party!");
+    let opts = PlanOptions { body: "male".into(), t0: 0.05, english_speech: true, rate: Some(0.91), ..Default::default() };
+    let inputs: Vec<PhraseInput> = ex_phrases
+        .into_iter()
+        .map(|p| PhraseInput { segments: p.segments, intonation: Some(p.intonation), pause: Some(p.pause) })
+        .collect();
+    let plan = plan_phrases(&inputs, &opts);
+    assert!(plan.gestures.iter().filter(|g| g.targets.get(ControlKey::F0).is_some()).count() >= 6, "expected multi-step bridged F0 gestures in exclamation");
+}

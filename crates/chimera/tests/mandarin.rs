@@ -282,3 +282,18 @@ fn the_demo_song_reads_one_syllable_per_note() {
     let at = |c: &str| ipa(s.iter().find(|x| x.text == c).unwrap());
     assert_eq!((at("涯"), at("角"), at("落")), ("ia".into(), "tɕ˭iaʊ̠".into(), "lu̠ɔ".into()));
 }
+
+#[test]
+fn er_prefix_words_stay_syllabic() {
+    let mut l = lex();
+    l.load("病\tbing4\n残\tcan2\n童\ttong2\n流\tliu2\n浪\tlang4\n");
+    let s = Mandarin(&l).word("病残儿童流浪儿童");
+    let texts: Vec<&str> = s.iter().map(|x| x.text.as_str()).collect();
+    assert_eq!(texts, ["病", "残", "儿", "童", "流", "浪", "儿", "童"]);
+    assert_eq!(s[2].nucleus.ipa, "əɝ");
+    assert_eq!(s[6].nucleus.ipa, "əɝ");
+    // genuine word-final erhua stays rhotacized
+    let eh = Mandarin(&l).word("哪儿");
+    assert_eq!(eh.len(), 1);
+    assert_eq!(eh[0].text, "哪儿");
+}

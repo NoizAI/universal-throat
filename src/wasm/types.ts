@@ -249,6 +249,24 @@ export interface VoiceProfile {
   sibilantBandScale?: number;
   tailOq?: number;
   oqDyn?: number;
+  foldLengthScale?: number;
+  foldOpenPhaseBias?: number;
+  glottalReturnAsym?: number;
+  subglottalCouple?: number;
+  chestTilt?: number;
+  chestSubharm?: number;
+  dynJawCos1?: number;
+  dynJawCos2?: number;
+  dynJawCos3?: number;
+  dynTbxCos1?: number;
+  dynTbxCos2?: number;
+  dynOpenDamp?: number;
+  aspirationHz?: number;
+  voicedNoiseScale?: number;
+  directivityDb?: number;
+  chestFreqHz?: number;
+  sonorantShadeScale?: number;
+  glottalSlitScale?: number;
   phoneShift?: Record<string, Record<string, number>>;
   vowelTbXx?: number;
   vowelTbYy?: number;
@@ -267,6 +285,7 @@ export interface VoiceProfile {
   rhoticCurl?: number;
   f0Decl?: number;
   vowelDurScale?: number;
+  stressedDurScale?: number;
   endBreath?: number;
   f0Gain?: number;
   articSpeed?: number;
@@ -310,6 +329,9 @@ export const VOICE_PROFILE_KEYS: readonly string[] = [
   "oralMucosa", "teethNoiseScale", "constrictionNoiseScale",
   "fossaAsym", "tracheaAreaScale", "openSkew", "voicePoleHz", "phraseRough", "articZeta", "sibilantBandScale",
   "tailOq", "oqDyn",
+  "foldLengthScale", "foldOpenPhaseBias", "glottalReturnAsym", "subglottalCouple", "chestTilt", "chestSubharm",
+  "dynJawCos1", "dynJawCos2", "dynJawCos3", "dynTbxCos1", "dynTbxCos2", "dynOpenDamp",
+  "aspirationHz", "voicedNoiseScale", "directivityDb", "chestFreqHz", "sonorantShadeScale", "glottalSlitScale",
 ];
 
 export interface VoiceTelemetry {

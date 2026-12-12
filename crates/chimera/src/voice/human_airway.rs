@@ -178,7 +178,8 @@ const SPOKEN_FEMALE_GLOTTAL_SLIT: f64 = 0.80;
 const SPOKEN_TRACHEA_RAD: f64 = 0.18;
 /// Real 3D finite spherical-head lip radiation inertance factor (Levine & Schwinger 1948 /
 /// Caussé et al. 1984: unflanged/finite-head mouth end-correction is ~0.62× infinite rigid wall).
-const SPOKEN_LIP_BAFFLE: f64 = 0.62;
+const SPOKEN_LIP_BAFFLE: f64 = 0.50;
+const SPOKEN_LIP_AREA_SCALE: f64 = 1.20;
 /// Non-radiated pharyngeal mucosal resonator (~650 Hz, Q = 0.9, R = 18000 dyn·s/cm³):
 /// gently damps 500–1000 Hz F1 boom while keeping 2–4 kHz clarity and leaving singing bit-identical.
 const SPOKEN_MUCOSA_HZ: f64 = 650.0;
@@ -272,6 +273,18 @@ pub struct HumanAirway {
     /// Precomputed per-section log-area weights (pharynx pre-weighted by `w_epi`; zero alloc in `commit`).
     profile_tract_cos_ph: Vec<f64>,
     profile_tract_cos_or: Vec<f64>,
+    /// Precomputed vowel-dependent dynamic cosine basis (cos(πu), cos(2πu), cos(3πu)) built at init.
+    dyn_cos_ph: Vec<[f64; 3]>,
+    dyn_cos_or: Vec<[f64; 3]>,
+    profile_dyn_tract_on: bool,
+    profile_dyn_jaw: [f64; 3],
+    profile_dyn_tbx: [f64; 2],
+    profile_dyn_open_damp: f64,
+    spoken_bio: bool,
+    profile_fold_scale: f64,
+    profile_glottal_slit_scale: f64,
+    profile_aspiration_hz: Option<f64>,
+    profile_voiced_noise_scale: f64,
     /// True once any `set_profile_*` override has touched this airway (so `reset_profile_scales` is a fast no-op otherwise).
     profile_active: bool,
     profile_thermal_scale: f64,
@@ -427,6 +440,19 @@ impl HumanAirway {
         // Closed-phase sheen injects into the epilarynx, gated by the glottal port. Gain stays 0
         // until spoken English asks for it.
         net.configure_sheen(pharynx.branch(1), glottis_port);
+        let n_tot_dyn = (n_ph + n_or).max(1) as f64;
+        let d_ph_dyn = n_ph.saturating_sub(1).max(1) as f64;
+        let mut dyn_cos_ph = Vec::with_capacity(n_ph);
+        for i in 0..n_ph {
+            let u = (i as f64 + 0.5) / n_tot_dyn;
+            let w_epi = smooth(0.02, 0.14, i as f64 / d_ph_dyn);
+            dyn_cos_ph.push([w_epi * cos(PI * u), w_epi * cos(2.0 * PI * u), w_epi * cos(3.0 * PI * u)]);
+        }
+        let mut dyn_cos_or = Vec::with_capacity(n_or);
+        for i in 0..n_or {
+            let u = ((n_ph + i) as f64 + 0.5) / n_tot_dyn;
+            dyn_cos_or.push([cos(PI * u), cos(2.0 * PI * u), cos(3.0 * PI * u)]);
+        }
         HumanAirway {
             net,
             tract,
@@ -490,6 +516,17 @@ impl HumanAirway {
             profile_tract_cos_on: false,
             profile_tract_cos_ph: vec![0.0; n_ph],
             profile_tract_cos_or: vec![0.0; n_or],
+            dyn_cos_ph,
+            dyn_cos_or,
+            profile_dyn_tract_on: false,
+            profile_dyn_jaw: [0.0; 3],
+            profile_dyn_tbx: [0.0; 2],
+            profile_dyn_open_damp: 0.0,
+            spoken_bio: false,
+            profile_fold_scale: 1.0,
+            profile_glottal_slit_scale: 1.0,
+            profile_aspiration_hz: None,
+            profile_voiced_noise_scale: 1.0,
             profile_active: false,
             profile_thermal_scale: 1.0,
             profile_thermal_hz: SPOKEN_THERMAL_HZ,
@@ -585,6 +622,7 @@ impl HumanAirway {
     /// and trachea/chest-wall low-frequency radiation. `false` restores the exact constructor airway
     /// with zero allocation so singing, beatbox, and creatures stay bit-identical.
     pub fn set_spoken_biomimetic(&mut self, on: bool) {
+        self.spoken_bio = on;
         let k2 = self.body.scale * self.body.scale;
         if on {
             self.net.set_branch_active(self.vallecula_port, true);
@@ -595,6 +633,7 @@ impl HumanAirway {
             self.net.set_tube_wall_radiation(self.trachea, SPOKEN_TRACHEA_RAD);
             self.net.set_flanagan_rad_out(true);
             self.net.set_lip_radiation_baffle(SPOKEN_LIP_BAFFLE);
+            self.profile_lip_area_scale = SPOKEN_LIP_AREA_SCALE;
             let w = 2.0 * PI * SPOKEN_MUCOSA_HZ;
             let m = SPOKEN_MUCOSA_Q * SPOKEN_MUCOSA_R / w;
             let k = m * w * w;
@@ -611,6 +650,7 @@ impl HumanAirway {
             }
         } else {
             self.spoken_fossa_scale = 1.0;
+            self.profile_lip_area_scale = 1.0;
             self.net.set_branch_active(self.vallecula_port, false);
             self.net.set_branch_active(self.sphenoid_port, false);
             self.net.set_thermal_loss(0.0, 0.0, &[]);
@@ -622,17 +662,99 @@ impl HumanAirway {
                 self.net.set_tube_length(self.fossa, self.fossa_len_base);
             }
         }
+        self.apply_glottis_port_geometry();
+    }
+
+    fn apply_glottis_port_geometry(&mut self) {
         // Anatomical thinner & shorter female/child vocal folds while spoken (Titze 1989);
         // male (`open_phase` near 0) and `set_spoken_english(false)` keep the constructor duct & slit.
-        let len0 = 0.30 * self.body.scale;
-        let slit0 = 1.4 * self.body.scale;
-        if on && self.body.open_phase >= 0.02 {
-            self.net.set_port_length(self.glottis_port, SPOKEN_FEMALE_GLOTTAL_LEN * self.body.scale);
-            self.net.set_port_slit(self.glottis_port, slit0 * SPOKEN_FEMALE_GLOTTAL_SLIT);
-        } else {
-            self.net.set_port_length(self.glottis_port, len0);
-            self.net.set_port_slit(self.glottis_port, slit0);
+        let female = self.body.open_phase >= 0.02;
+        let mut len = if self.spoken_bio && female { SPOKEN_FEMALE_GLOTTAL_LEN } else { 0.30 } * self.body.scale;
+        let mut slit = (1.4 * self.body.scale) * if self.spoken_bio && female { SPOKEN_FEMALE_GLOTTAL_SLIT } else { 1.0 };
+        if self.profile_fold_scale != 1.0 {
+            len *= self.profile_fold_scale;
+            slit *= self.profile_fold_scale;
         }
+        if self.profile_glottal_slit_scale != 1.0 {
+            slit *= self.profile_glottal_slit_scale;
+        }
+        self.net.set_port_length(self.glottis_port, len);
+        self.net.set_port_slit(self.glottis_port, slit);
+    }
+
+    /// Zero-allocation speaker-profile vocal-fold aerodynamic length/slit multiplier (`0.50..1.65`).
+    pub fn set_profile_fold_scale(&mut self, scale: Option<f64>) {
+        if let Some(s) = scale {
+            self.profile_active = true;
+            self.profile_fold_scale = s.clamp(0.50, 1.65);
+            self.apply_glottis_port_geometry();
+        }
+    }
+
+    /// Zero-allocation speaker-profile glottal slit width multiplier (`0.50..1.80`), independent of fold length.
+    pub fn set_profile_glottal_slit_scale(&mut self, scale: Option<f64>) {
+        if let Some(s) = scale {
+            self.profile_active = true;
+            self.profile_glottal_slit_scale = s.clamp(0.50, 1.80);
+            self.apply_glottis_port_geometry();
+        }
+    }
+
+    /// Zero-allocation speaker-profile glottal aspiration bandpass center override (`900..4800` Hz).
+    pub fn set_profile_aspiration_hz(&mut self, hz: Option<f64>) {
+        if let Some(f) = hz {
+            self.profile_active = true;
+            self.profile_aspiration_hz = Some(f.clamp(900.0, 4800.0));
+        }
+    }
+
+    /// Zero-allocation speaker-profile voiced fricative/constriction turbulence multiplier (`0.25..2.20`).
+    pub fn set_profile_voiced_noise_scale(&mut self, scale: Option<f64>) {
+        if let Some(s) = scale {
+            self.profile_active = true;
+            self.profile_voiced_noise_scale = s.clamp(0.25, 2.20);
+        }
+    }
+
+    /// Zero-allocation dynamic vowel-dependent vocal-tract cosine & bandwidth overrides.
+    pub fn set_profile_dyn_tract(
+        &mut self,
+        jaw_c1: Option<f64>,
+        jaw_c2: Option<f64>,
+        jaw_c3: Option<f64>,
+        tbx_c1: Option<f64>,
+        tbx_c2: Option<f64>,
+        open_damp: Option<f64>,
+    ) {
+        if jaw_c1.is_none() && jaw_c2.is_none() && jaw_c3.is_none() && tbx_c1.is_none() && tbx_c2.is_none() && open_damp.is_none() {
+            return;
+        }
+        self.profile_active = true;
+        if let Some(v) = jaw_c1 {
+            self.profile_dyn_jaw[0] = v.clamp(-0.35, 0.35);
+        }
+        if let Some(v) = jaw_c2 {
+            self.profile_dyn_jaw[1] = v.clamp(-0.35, 0.35);
+        }
+        if let Some(v) = jaw_c3 {
+            self.profile_dyn_jaw[2] = v.clamp(-0.35, 0.35);
+        }
+        if let Some(v) = tbx_c1 {
+            self.profile_dyn_tbx[0] = v.clamp(-0.35, 0.35);
+        }
+        if let Some(v) = tbx_c2 {
+            self.profile_dyn_tbx[1] = v.clamp(-0.35, 0.35);
+        }
+        if let Some(v) = open_damp {
+            self.profile_dyn_open_damp = v.clamp(-0.65, 1.50);
+            if self.profile_dyn_open_damp == 0.0 {
+                self.net.set_tube_viscous(self.pharynx, 1.0);
+                self.net.set_tube_viscous(self.oral, 1.0);
+            }
+        }
+        self.profile_dyn_tract_on = self.profile_dyn_jaw.iter().any(|&x| x != 0.0)
+            || self.profile_dyn_tbx.iter().any(|&x| x != 0.0)
+            || self.profile_dyn_open_damp != 0.0;
     }
 
     /// Zero-allocation speaker-profile acoustic tract & nasal-coupling overrides.
@@ -912,7 +1034,7 @@ impl HumanAirway {
         self.profile_pharynx_area_scale = 1.0;
         self.profile_oral_area_scale = 1.0;
         self.profile_oral_area_taper = 0.0;
-        self.profile_lip_area_scale = 1.0;
+        self.profile_lip_area_scale = if self.spoken_bio { SPOKEN_LIP_AREA_SCALE } else { 1.0 };
         self.profile_mucosa_r = 1.0;
         self.profile_mucosa_hz = SPOKEN_MUCOSA_HZ;
         self.profile_oral_mucosa = 0.0;
@@ -925,6 +1047,17 @@ impl HumanAirway {
         self.profile_tract_cos_on = false;
         self.profile_tract_cos_ph.fill(0.0);
         self.profile_tract_cos_or.fill(0.0);
+        self.profile_dyn_tract_on = false;
+        self.profile_dyn_jaw = [0.0; 3];
+        self.profile_dyn_tbx = [0.0; 2];
+        self.profile_dyn_open_damp = 0.0;
+        self.net.set_tube_viscous(self.pharynx, 1.0);
+        self.net.set_tube_viscous(self.oral, 1.0);
+        self.profile_fold_scale = 1.0;
+        self.profile_glottal_slit_scale = 1.0;
+        self.profile_aspiration_hz = None;
+        self.profile_voiced_noise_scale = 1.0;
+        self.apply_glottis_port_geometry();
         self.profile_thermal_scale = 1.0;
         self.profile_thermal_hz = SPOKEN_THERMAL_HZ;
         self.profile_lip_baffle = 1.0;
@@ -1065,6 +1198,61 @@ impl HumanAirway {
                 }
             }
         }
+        // Dynamic vowel-dependent vocal-tract shape (jaw/tb_x -> cos1..3) and open-vowel viscous
+        // damping modulation (B1..B3), gated to voiced open vowels so consonants stay exact.
+        if self.profile_dyn_tract_on {
+            let k2 = self.body.scale * self.body.scale;
+            let lo = 0.16 * k2;
+            let hi = 0.55 * k2;
+            let voice_w = if self.spoken_noise {
+                smooth(0.15, 0.55, self.glottal_voicing)
+            } else {
+                1.0
+            };
+            let cons_guard = (1.0 - smooth(0.15, 0.55, a.labiodental))
+                * (1.0 - smooth(0.20, 0.60, a.lateral))
+                * (1.0 - smooth(8.15, 8.60, a.tt_y))
+                * smooth(0.18, 0.42, a.lip_ap);
+            let w_all = voice_w * cons_guard;
+            if w_all > 0.0 {
+                let d_jaw = clamp((a.jaw - 0.60) / 0.55, -1.0, 1.5);
+                let d_tbx = clamp((a.tb_x - 2.90) / 1.10, -1.2, 1.2);
+                let c1 = self.profile_dyn_jaw[0] * d_jaw + self.profile_dyn_tbx[0] * d_tbx;
+                let c2 = self.profile_dyn_jaw[1] * d_jaw + self.profile_dyn_tbx[1] * d_tbx;
+                let c3 = self.profile_dyn_jaw[2] * d_jaw;
+                if c1 != 0.0 || c2 != 0.0 || c3 != 0.0 {
+                    for i in 0..self.n_ph {
+                        let b = self.dyn_cos_ph[i];
+                        let log_s = clamp(c1 * b[0] + c2 * b[1] + c3 * b[2], -0.48, 0.48) * w_all;
+                        if log_s != 0.0 {
+                            let w_a = smooth(lo, hi, self.ph_areas[i]);
+                            let w_m = smooth(lo, hi, self.ph_min[i]);
+                            self.ph_areas[i] *= exp(log_s * w_a);
+                            self.ph_min[i] = js_min(self.ph_areas[i], self.ph_min[i] * exp(log_s * w_m));
+                        }
+                    }
+                    for i in 0..self.n_or {
+                        let b = self.dyn_cos_or[i];
+                        let log_s = clamp(c1 * b[0] + c2 * b[1] + c3 * b[2], -0.48, 0.48) * w_all;
+                        if log_s != 0.0 {
+                            let w_a = smooth(lo, hi, self.or_areas[i]);
+                            let w_m = smooth(lo, hi, self.or_min[i]);
+                            self.or_areas[i] *= exp(log_s * w_a);
+                            self.or_min[i] = js_min(self.or_areas[i], self.or_min[i] * exp(log_s * w_m));
+                        }
+                    }
+                }
+                if self.profile_dyn_open_damp != 0.0 {
+                    let open01 = clamp(0.5 + 0.5 * d_jaw, 0.0, 1.25);
+                    let vf = clamp(1.0 + self.profile_dyn_open_damp * open01 * w_all, 0.35, 3.20);
+                    self.net.set_tube_viscous(self.pharynx, vf);
+                    self.net.set_tube_viscous(self.oral, vf);
+                }
+            } else if self.profile_dyn_open_damp != 0.0 {
+                self.net.set_tube_viscous(self.pharynx, 1.0);
+                self.net.set_tube_viscous(self.oral, 1.0);
+            }
+        }
         if dt > 0.0
             && let Some(base) = &self.base
         {
@@ -1196,7 +1384,8 @@ impl HumanAirway {
         // 2500 Hz × 2 gain passes the click test, UTMOS and phone recognition (experiment 108).
         // The male body's /h/ falls to 1700 Hz (experiment 115), leaving female/child at 2500 Hz.
         let male = ((self.body.scale - 0.9) / 0.1).clamp(0.0, 1.0);
-        let aspiration_hz = ASPIRATION_HZ + (MALE_ASPIRATION_HZ - ASPIRATION_HZ) * male;
+        let default_aspiration_hz = ASPIRATION_HZ + (MALE_ASPIRATION_HZ - ASPIRATION_HZ) * male;
+        let aspiration_hz = self.profile_aspiration_hz.unwrap_or(default_aspiration_hz);
         list.push(NoiseSpec::new(self.glottis_port, self.branch_of(self.pharynx, 1), self.branch_of(self.trachea, self.trachea.n as isize - 2), g.glottis).band(aspiration_hz, 300.0));
         // narrowest open point in pharynx+oral (global position index p over concatenated tubes)
         let (n_ph, n_or) = (self.n_ph, self.n_or);
@@ -1227,7 +1416,12 @@ impl HumanAirway {
             let vibrating = smooth(0.28, 0.58, self.glottal_voicing);
             let adducted = 1.0 - smooth(0.12 * k2, 0.22 * k2, self.glottal_abduction);
             let narrow = if oral_min.is_finite() { smooth(0.02 * k2, 0.07 * k2, oral_min) * (1.0 - smooth(0.85 * k2, 1.5 * k2, oral_min)) } else { 0.0 };
-            1.0 - SPOKEN_VOICED_NOISE_CUT * vibrating * adducted * narrow
+            let vf = vibrating * adducted * narrow;
+            if self.profile_voiced_noise_scale == 1.0 {
+                1.0 - SPOKEN_VOICED_NOISE_CUT * vf
+            } else {
+                clamp((1.0 - SPOKEN_VOICED_NOISE_CUT * vf) * (1.0 + (self.profile_voiced_noise_scale - 1.0) * vf), 0.10, 1.25)
+            }
         } else {
             1.0
         };

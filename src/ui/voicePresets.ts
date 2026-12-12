@@ -1,15 +1,16 @@
 /**
- * Optional pure-physical cloned speaker presets (Chassis v8: 87-slot VoiceProfile +
- * 16-mode epilarynx-unlocked cosine tract + asymmetric double piriform fossa + subglottal trachea area +
- * LF openSkew + voicePoleHz + phraseRough + oqDyn/tailOq phrase-tail glottal convergence +
- * vowelSpace & breathDyn/breathSpan dynamic pressure contour + 2x2 vowel-space affine, initialized by
- * zero-real-audio 3-Member Surrogate v8 + Encoder v8 and refined on 48 kHz TSP studio voices:
- * unified `cloned_bal` set across 36 unseen sentences: ECAPA2 0.3230 / 6-Spk ID 97.2% (35/36),
- * WavLM-SV 0.8103 / ID 80.6%, DTW Mel 10.67 dB, UTMOS 3.571, Whisper WER 9.76%)
+ * Optional pure-physical cloned speaker presets (Chassis v9-phys: 87-slot VoiceProfile aligned to the
+ * 75d1088 physical baseline + continuous F0-coupled BodyMix + 16-mode Sobolev-smoothed cosine tract +
+ * asymmetric piriform fossa + subglottal trachea + LF openSkew 1.50 + Holmberg modal OQ + CT high-F0 OQ,
+ * initialized by zero-real-audio 3-Member Surrogate v9 + Encoder v9 and refined on 48 kHz TSP studio voices:
+ * unified `cloned_bal` set across 36 unseen sentences under pure-Rust CHCF0002: UTMOS 3.918 (F 3.903 / M 3.933),
+ * ECAPA2 0.2258 / 6-Spk ID 72.2%, WavLM-SV 0.7712 / ID 72.2%, DTW Mel 10.76 dB, Whisper WER 7.41%;
+ * `cloned_max`: ECAPA2 0.2623 / ID 77.8%, WavLM-SV 0.7798 / ID 80.6%, Mel 10.65 dB, UTMOS 3.883)
  * while keeping default voices bit-identical.
  */
-import type { VoiceProfile, VowelAffine } from "../wasm/types.ts";
+import type { BodyMix, VoiceProfile, VowelAffine } from "../wasm/types.ts";
 import type { BodyName } from "../worklet/protocol.ts";
+import { nearestBody, PRESETS } from "./body.ts";
 
 export interface CloneDiagnostics {
   sex?: "male" | "female";
@@ -96,6 +97,8 @@ export function applyVoiceTweaks(base: VoiceProfile, tweaks: VoiceTweaks): Voice
 export interface VoicePresetItem {
   id: string;
   label: string;
+  labelEn?: string;
+  lang?: "en" | "zh";
   body: BodyName;
   f0Hz: number;
   accent: number;
@@ -107,11 +110,26 @@ export interface VoicePresetItem {
   diag?: CloneDiagnostics;
 }
 
+/** Resolve the continuous BodyMix for a voice preset (honoring `profile.base` BodyMix when present). */
+export function presetBodyMix(preset: Pick<VoicePresetItem, "body" | "profile">): BodyMix {
+  const base = preset.profile?.base;
+  if (base && typeof base === "object") {
+    const f = typeof base.female === "number" && Number.isFinite(base.female) ? clamp(base.female, 0, 1) : 0;
+    const c = typeof base.child === "number" && Number.isFinite(base.child) ? clamp(base.child, 0, 1) : 0;
+    return { female: f, child: c };
+  }
+  if (base === "male" || base === "female" || base === "child") {
+    return PRESETS[base];
+  }
+  return PRESETS[preset.body];
+}
+
 export interface ProfilePlanExtras {
   vowelAffine?: VowelAffine;
   phoneShift?: Record<string, Record<string, number>>;
   f0Decl?: number;
   vowelDurScale?: number;
+  stressedDurScale?: number;
   endBreath?: number;
   f0Gain?: number;
   articSpeed?: number;
@@ -149,8 +167,9 @@ export function profilePlanExtras(p: VoiceProfile): ProfilePlanExtras {
   if (p.phoneShift && Object.keys(p.phoneShift).length > 0) out.phoneShift = p.phoneShift;
   const f0Decl = finite(p.f0Decl, 0.04, 0.36);
   const vowelDurScale = finite(p.vowelDurScale, 0.75, 1.35);
+  const stressedDurScale = finite(p.stressedDurScale, 0.75, 1.35);
   const endBreath = finite(p.endBreath, 0.62, 1.05);
-  const f0Gain = finite(p.f0Gain, 0.6, 1.75);
+  const f0Gain = finite(p.f0Gain, 0.55, 2.2);
   const articSpeed = finite(p.articSpeed, 0.72, 1.42);
   const overlap = finite(p.overlap, 0.75, 1.3);
   const velumCoart = finite(p.velumCoart, 0.0, 2.2);
@@ -159,6 +178,7 @@ export function profilePlanExtras(p: VoiceProfile): ProfilePlanExtras {
   const breathSpan = finite(p.breathSpan, 0.55, 2.2);
   if (f0Decl !== undefined) out.f0Decl = f0Decl;
   if (vowelDurScale !== undefined) out.vowelDurScale = vowelDurScale;
+  if (stressedDurScale !== undefined) out.stressedDurScale = stressedDurScale;
   if (endBreath !== undefined) out.endBreath = endBreath;
   if (f0Gain !== undefined) out.f0Gain = f0Gain;
   if (articSpeed !== undefined) out.articSpeed = articSpeed;
@@ -173,200 +193,312 @@ export function profilePlanExtras(p: VoiceProfile): ProfilePlanExtras {
 export const CLONED_VOICE_PRESETS: readonly VoicePresetItem[] = [
   {
     id: "ml",
-    label: "ML · Deep Baritone ~83 Hz",
+    label: "ML \u00b7 Deep Baritone ~83 Hz",
     body: "male",
-    f0Hz: 89.52,
+    f0Hz: 84.82,
     accent: 0.22,
     profile: {
-      base: "male", name: "ML_Deep Baritone (~83 Hz)", f0Hz: 89.52, accent: 0.22, pharynxScale: 1.15,
-      oralScale: 1.03155, tracheaScale: 1.08801, nasalScale: 1.09203, valleculaScale: 1.74657,
-      nasalCoupling: 1.26389, pharynxWallR: 0.82212, oralWallR: 0.83781, wallMassScale: 1.22802,
-      thermalLossScale: 1.08849, lipRadiation: 1.13157, tracheaRad: 0.20598, larynxOffset: 0.09067,
-      epilarynx: 0.71081, rootOffset: -0.05841, velumBias: 0.0, tension: 0.64935, brightness: 0.23607,
-      breathiness: 0.09792, roughness: 0.0, oqDelta: -0.04895, chinkScale: 0.17719, zipperWedgeMs: 0.14253,
-      returnFilletMs: 0.07184, skew2: 0.74796, sheenScale: 0.90649, tailCreak: 0.16407, mucosaR: 1.09136,
-      mucosaHz: 889.0075, pharynxAreaScale: 0.91208, oralAreaScale: 1.0849, lipAreaScale: 1.17594, dpCouple: 0.95661,
-      onsetCouple: 0.60563, f0PerCm: 0.60308, sphenoidScale: 0.2351, jawOffset: 0.0, lipProtOffset: 0.0,
-      mucosalLag: 0.0134, oralAreaTaper: 0.12752, tbXOffset: 0.0, tbYOffset: 0.0, fossaScale: 0.93281,
-      fossaAreaScale: 1.86677, jitterFloor: 2e-05, shimmerFloor: 0.02162, glottalNoiseScale: 0.96135,
-      posteriorGap: 0.04476, sourceDrift: 0.04587, effortSharp: 0.50116, effortOq: -0.13118, openAspiration: 1.42279,
-      sheenBandScale: 0.93921, f0TiltCouple: 0.32288, returnJitter: 0.16169, tractCos1: 0.00822, tractCos2: 0.09045,
-      tractCos3: -0.01664, tractCos4: 0.02092, tractCos5: -0.16441, tractCos6: 0.16857, tractCos7: 0.21667,
-      tractCos8: -0.16905, lipBaffle: 0.99856, thermalHz: 2866.36604, openAspLow: 0.18748, vowelTbXx: 1.26362,
-      vowelTbYy: 0.78729, vowelTbXy: -0.01453, vowelTbYx: -0.09935, vowelTbXShift: -0.05096, vowelTbYShift: -0.17152,
-      vowelJawScale: 0.93943, vowelJawShift: 0.0, vowelLipRound: 0.98504, vowelRootShift: 0.0, rhoticCurl: 1.05181,
-      f0Decl: 0.24678, vowelDurScale: 0.99429, endBreath: 0.9104, f0Gain: 1.49208, tractCos9: -0.01411,
-      tractCos10: 0.03458, tractCos11: -0.0019, tractCos12: 0.03207, tractCos13: -0.03592, tractCos14: 0.06125,
-      tractCos15: 0.11691, tractCos16: -0.10439, oralMucosa: 0.47178, teethNoiseScale: 1.01398,
-      constrictionNoiseScale: 1.02734, fossaAsym: 0.94058, tracheaAreaScale: 0.65722, openSkew: 0.96606,
-      voicePoleHz: 55.49048, phraseRough: 0.08763, articZeta: 1.28803, sibilantBandScale: 0.96145,
-      articSpeed: 1.04855, overlap: 0.94476, velumCoart: 1.00365, tailOq: -0.17506, oqDyn: 1.25476,
-      vowelSpace: 1.0655, breathDyn: 0.10384, breathSpan: 1.39808,
+      base: "male", name: "ML_Deep Baritone (~83 Hz)", f0Hz: 84.82, accent: 0.22, pharynxScale: 1.09158,
+      oralScale: 1.0282, tracheaScale: 0.99328, nasalScale: 1.09145, valleculaScale: 0.75619,
+      nasalCoupling: 1.11155, pharynxWallR: 1.0, oralWallR: 1.0, wallMassScale: 1.0, thermalLossScale: 1.0,
+      lipRadiation: 1.35, tracheaRad: 0.18, larynxOffset: 0.0, epilarynx: 0.76, rootOffset: 0.0, velumBias: 0.0,
+      tension: 0.5, brightness: 0.25, breathiness: 0.08, roughness: 0.0, oqDelta: 0.0, chinkScale: 0.0,
+      zipperWedgeMs: 0.24, returnFilletMs: 0.095, skew2: 0.649, sheenScale: 0.4, tailCreak: 0.28, mucosaR: 1.0,
+      mucosaHz: 650.0, pharynxAreaScale: 0.88816, oralAreaScale: 1.03153, lipAreaScale: 0.99467, dpCouple: 0.65,
+      onsetCouple: 0.6, f0PerCm: 0.45, sphenoidScale: 1.23783, jawOffset: 0.0, lipProtOffset: 0.0,
+      mucosalLag: 0.02, oralAreaTaper: 0.04575, tbXOffset: 0.0, tbYOffset: 0.0, fossaScale: 1.14354,
+      fossaAreaScale: 1.44303, jitterFloor: 0.0, shimmerFloor: 0.0, glottalNoiseScale: 1.0, posteriorGap: 0.0,
+      sourceDrift: 0.0, effortSharp: 0.4, effortOq: -0.25, openAspiration: 0.0, sheenBandScale: 1.0,
+      f0TiltCouple: 0.0, returnJitter: 0.0, tractCos1: -0.13462, tractCos2: 0.10918, tractCos3: -0.11258,
+      tractCos4: -0.03203, tractCos5: -0.0097, tractCos6: -0.09001, tractCos7: 0.08766, tractCos8: -0.04083,
+      lipBaffle: 0.51999, thermalHz: 2800.0, openAspLow: 0.0, vowelTbXx: 0.99388, vowelTbYy: 0.95947,
+      vowelTbXy: 0.0, vowelTbYx: 0.0, vowelTbXShift: 0.0, vowelTbYShift: 0.0, vowelJawScale: 1.02755,
+      vowelJawShift: 0.0, vowelLipRound: 1.05559, vowelRootShift: 0.0, rhoticCurl: 0.97397, f0Decl: 0.195,
+      vowelDurScale: 1.0, endBreath: 0.84, f0Gain: 1.0, tractCos9: -0.06739, tractCos10: -0.03048,
+      tractCos11: 0.02841, tractCos12: 0.01479, tractCos13: -0.01478, tractCos14: -0.04103, tractCos15: -0.08175,
+      tractCos16: -0.06844, oralMucosa: 0.0, teethNoiseScale: 1.0, constrictionNoiseScale: 1.0,
+      fossaAsym: 0.97599, tracheaAreaScale: 0.83704, openSkew: 1.5, voicePoleHz: 45.0, phraseRough: 0.15,
+      articZeta: 1.15, sibilantBandScale: 1.0, articSpeed: 1.0, overlap: 1.0, velumCoart: 0.88174, tailOq: 0.0,
+      oqDyn: 1.0, vowelSpace: 1.0, breathDyn: 0.0, breathSpan: 1.0,
     },
   },
   {
     id: "mf",
-    label: "MF · Warm Male ~114 Hz",
+    label: "MF \u00b7 Warm Male ~114 Hz",
     body: "male",
-    f0Hz: 126.44,
+    f0Hz: 117.29,
     accent: 0.22,
     profile: {
-      base: "male", name: "MF_Warm Dark Male (~114 Hz)", f0Hz: 126.44, accent: 0.22, pharynxScale: 0.95453,
-      oralScale: 1.03529, tracheaScale: 1.08121, nasalScale: 1.06926, valleculaScale: 0.6347, nasalCoupling: 1.31217,
-      pharynxWallR: 1.20706, oralWallR: 1.50279, wallMassScale: 1.27628, thermalLossScale: 0.87876,
-      lipRadiation: 1.60952, tracheaRad: 0.19514, larynxOffset: 0.06274, epilarynx: 0.80862, rootOffset: -0.02814,
-      velumBias: 0.0, tension: 0.66916, brightness: 0.21733, breathiness: 0.09502, roughness: 0.0, oqDelta: -0.07787,
-      chinkScale: 0.07397, zipperWedgeMs: 0.17329, returnFilletMs: 0.0847, skew2: 0.76082, sheenScale: 0.76803,
-      tailCreak: 0.41468, mucosaR: 0.78819, mucosaHz: 637.5827, pharynxAreaScale: 0.92252, oralAreaScale: 0.97805,
-      lipAreaScale: 0.92055, dpCouple: 0.6425, onsetCouple: 1.03256, f0PerCm: 0.54156, sphenoidScale: 1.73107,
-      jawOffset: 0.0, lipProtOffset: 0.0, mucosalLag: -0.01273, oralAreaTaper: 0.15267, tbXOffset: 0.0,
-      tbYOffset: 0.0, fossaScale: 1.21058, fossaAreaScale: 0.60909, jitterFloor: 0.00456, shimmerFloor: 0.0,
-      glottalNoiseScale: 1.0705, posteriorGap: 0.0179, sourceDrift: 0.02938, effortSharp: 0.59619,
-      effortOq: -0.14953, openAspiration: 1.6695, sheenBandScale: 1.10303, f0TiltCouple: -0.30195,
-      returnJitter: 0.06514, tractCos1: 0.14171, tractCos2: 0.06478, tractCos3: 0.11699, tractCos4: 0.197,
-      tractCos5: -0.14817, tractCos6: 0.11072, tractCos7: -0.18063, tractCos8: -0.15562, lipBaffle: 0.62919,
-      thermalHz: 1398.28198, openAspLow: 0.06909, vowelTbXx: 0.79789, vowelTbYy: 0.8716, vowelTbXy: -0.17235,
-      vowelTbYx: -0.10349, vowelTbXShift: -0.07626, vowelTbYShift: -0.16313, vowelJawScale: 0.96539,
-      vowelJawShift: 0.0, vowelLipRound: 1.09704, vowelRootShift: 0.0, rhoticCurl: 0.87976, f0Decl: 0.28504,
-      vowelDurScale: 0.98896, endBreath: 0.86945, f0Gain: 1.43041, tractCos9: 0.12617, tractCos10: -0.13214,
-      tractCos11: 0.13134, tractCos12: -0.21865, tractCos13: -0.08675, tractCos14: -0.03463, tractCos15: 0.10184,
-      tractCos16: -0.05659, oralMucosa: 0.02583, teethNoiseScale: 0.81981, constrictionNoiseScale: 1.1997,
-      fossaAsym: 0.81875, tracheaAreaScale: 0.71941, openSkew: 0.75426, voicePoleHz: 33.54666, phraseRough: 0.18158,
-      articZeta: 1.22681, sibilantBandScale: 0.9043, articSpeed: 0.90543, overlap: 0.90474, velumCoart: 0.66299,
-      tailOq: -0.13814, oqDyn: 1.15676, vowelSpace: 1.14846, breathDyn: 0.07895, breathSpan: 1.39255,
+      base: { female: 0.179, child: 0.0 }, name: "MF_Warm Dark Male (~114 Hz)", f0Hz: 117.29, accent: 0.22,
+      pharynxScale: 1.05113, oralScale: 1.07445, tracheaScale: 0.99874, nasalScale: 1.14269,
+      valleculaScale: 0.85193, nasalCoupling: 1.29445, pharynxWallR: 1.0, oralWallR: 1.0, wallMassScale: 1.0,
+      thermalLossScale: 1.0, lipRadiation: 1.35, tracheaRad: 0.18, larynxOffset: 0.0, epilarynx: 0.76,
+      rootOffset: 0.0, velumBias: 0.0, tension: 0.5, brightness: 0.25, breathiness: 0.08, roughness: 0.0,
+      oqDelta: 0.0, chinkScale: 0.0, zipperWedgeMs: 0.24, returnFilletMs: 0.095, skew2: 0.649, sheenScale: 0.4,
+      tailCreak: 0.28, mucosaR: 1.0, mucosaHz: 650.0, pharynxAreaScale: 1.05387, oralAreaScale: 0.98332,
+      lipAreaScale: 1.02078, dpCouple: 0.65, onsetCouple: 0.6, f0PerCm: 0.45, sphenoidScale: 0.58371,
+      jawOffset: 0.0, lipProtOffset: 0.0, mucosalLag: 0.02, oralAreaTaper: 0.02733, tbXOffset: 0.0,
+      tbYOffset: 0.0, fossaScale: 1.15363, fossaAreaScale: 1.22755, jitterFloor: 0.0, shimmerFloor: 0.0,
+      glottalNoiseScale: 1.0, posteriorGap: 0.0, sourceDrift: 0.0, effortSharp: 0.4, effortOq: -0.25,
+      openAspiration: 0.0, sheenBandScale: 1.0, f0TiltCouple: 0.0, returnJitter: 0.0, tractCos1: 0.11455,
+      tractCos2: 0.10423, tractCos3: 0.12127, tractCos4: 0.09485, tractCos5: -0.11327, tractCos6: 0.12992,
+      tractCos7: -0.051, tractCos8: -0.1168, lipBaffle: 0.49674, thermalHz: 2800.0, openAspLow: 0.0,
+      vowelTbXx: 0.93194, vowelTbYy: 0.96989, vowelTbXy: 0.0, vowelTbYx: 0.0, vowelTbXShift: 0.0,
+      vowelTbYShift: 0.0, vowelJawScale: 1.00795, vowelJawShift: 0.0, vowelLipRound: 0.9487, vowelRootShift: 0.0,
+      rhoticCurl: 1.0161, f0Decl: 0.195, vowelDurScale: 1.0, endBreath: 0.84, f0Gain: 1.0, tractCos9: 0.05241,
+      tractCos10: 0.05823, tractCos11: 0.00996, tractCos12: -0.03886, tractCos13: -0.07496, tractCos14: 0.0021,
+      tractCos15: 0.03932, tractCos16: 0.02171, oralMucosa: 0.0, teethNoiseScale: 1.0,
+      constrictionNoiseScale: 1.0, fossaAsym: 1.12257, tracheaAreaScale: 0.98582, openSkew: 1.5,
+      voicePoleHz: 45.0, phraseRough: 0.15, articZeta: 1.15, sibilantBandScale: 1.0, articSpeed: 1.0,
+      overlap: 1.0, velumCoart: 0.75986, tailOq: 0.0, oqDyn: 1.0, vowelSpace: 1.0, breathDyn: 0.0,
+      breathSpan: 1.0,
     },
   },
   {
     id: "mh",
-    label: "MH · Bright Tenor ~137 Hz",
+    label: "MH \u00b7 Bright Tenor ~137 Hz",
     body: "male",
-    f0Hz: 137.58,
+    f0Hz: 134.94,
     accent: 0.22,
     profile: {
-      base: "male", name: "MH_Bright Tenor (~137 Hz)", f0Hz: 137.58, accent: 0.22, pharynxScale: 1.03827,
-      oralScale: 0.94233, tracheaScale: 1.21033, nasalScale: 0.85072, valleculaScale: 1.42316,
-      nasalCoupling: 1.31695, pharynxWallR: 0.67405, oralWallR: 0.92492, wallMassScale: 1.24046,
-      thermalLossScale: 1.20583, lipRadiation: 1.44635, tracheaRad: 0.18012, larynxOffset: -0.05235,
-      epilarynx: 0.77921, rootOffset: -0.12358, velumBias: 0.0, tension: 0.60947, brightness: 0.22058,
-      breathiness: 0.09357, roughness: 0.0, oqDelta: 0.0475, chinkScale: 0.0, zipperWedgeMs: 0.22245,
-      returnFilletMs: 0.07172, skew2: 0.69686, sheenScale: 0.96277, tailCreak: 0.31152, mucosaR: 1.22105,
-      mucosaHz: 670.73801, pharynxAreaScale: 0.86914, oralAreaScale: 0.92047, lipAreaScale: 1.03512,
-      dpCouple: 0.7558, onsetCouple: 0.94263, f0PerCm: 0.27925, sphenoidScale: 0.83855, jawOffset: 0.0,
-      lipProtOffset: 0.0, mucosalLag: 0.01008, oralAreaTaper: 0.03805, tbXOffset: 0.0, tbYOffset: 0.0,
-      fossaScale: 0.83701, fossaAreaScale: 1.50364, jitterFloor: 0.00243, shimmerFloor: 0.0137,
-      glottalNoiseScale: 1.06907, posteriorGap: 0.00505, sourceDrift: 0.02528, effortSharp: 0.41238,
-      effortOq: 0.03289, openAspiration: 1.3383, sheenBandScale: 1.22062, f0TiltCouple: 0.02591,
-      returnJitter: 0.04825, tractCos1: -0.08457, tractCos2: -0.09826, tractCos3: -0.03606, tractCos4: 0.0271,
-      tractCos5: -0.20327, tractCos6: 0.14312, tractCos7: -0.011, tractCos8: 0.00912, lipBaffle: 0.71451,
-      thermalHz: 1656.20741, openAspLow: 0.31799, vowelTbXx: 0.93745, vowelTbYy: 0.90675, vowelTbXy: -0.00753,
-      vowelTbYx: 0.10266, vowelTbXShift: -0.19583, vowelTbYShift: -0.16171, vowelJawScale: 1.17751,
-      vowelJawShift: 0.0, vowelLipRound: 1.12583, vowelRootShift: 0.0, rhoticCurl: 0.69988, f0Decl: 0.26813,
-      vowelDurScale: 0.90368, endBreath: 0.94405, f0Gain: 1.08133, tractCos9: 0.22807, tractCos10: -0.04077,
-      tractCos11: 0.07518, tractCos12: -0.0543, tractCos13: -0.04835, tractCos14: 0.03324, tractCos15: -0.03532,
-      tractCos16: -0.02996, oralMucosa: 0.39199, teethNoiseScale: 1.02672, constrictionNoiseScale: 1.13576,
-      fossaAsym: 0.98158, tracheaAreaScale: 1.09291, openSkew: 1.22958, voicePoleHz: 43.22221, phraseRough: 0.21614,
-      articZeta: 1.19903, sibilantBandScale: 1.16014, articSpeed: 0.91412, overlap: 0.94481, velumCoart: 1.38977,
-      tailOq: -0.11551, oqDyn: 1.01706, vowelSpace: 0.9993, breathDyn: 0.02998, breathSpan: 1.36523,
+      base: { female: 0.428, child: 0.0 }, name: "MH_Bright Tenor (~137 Hz)", f0Hz: 134.94, accent: 0.22,
+      pharynxScale: 1.11447, oralScale: 1.12993, tracheaScale: 1.17538, nasalScale: 0.83433,
+      valleculaScale: 1.15463, nasalCoupling: 1.25885, pharynxWallR: 1.08506, oralWallR: 1.00852,
+      wallMassScale: 1.05027, thermalLossScale: 0.96715, lipRadiation: 1.42366, tracheaRad: 0.17417,
+      larynxOffset: -0.03815, epilarynx: 0.7751, rootOffset: 0.03063, velumBias: 0.0, tension: 0.49676,
+      brightness: 0.23593, breathiness: 0.08223, roughness: 0.0, oqDelta: 0.01273, chinkScale: 0.0,
+      zipperWedgeMs: 0.22663, returnFilletMs: 0.08262, skew2: 0.62617, sheenScale: 0.54224, tailCreak: 0.27804,
+      mucosaR: 1.07062, mucosaHz: 599.45679, pharynxAreaScale: 0.83618, oralAreaScale: 0.9445,
+      lipAreaScale: 0.97875, dpCouple: 0.692, onsetCouple: 0.67735, f0PerCm: 0.47805, sphenoidScale: 0.60216,
+      jawOffset: 0.0, lipProtOffset: 0.0, mucosalLag: 0.02002, oralAreaTaper: 0.0917, tbXOffset: 0.0,
+      tbYOffset: 0.0, fossaScale: 1.22208, fossaAreaScale: 1.23663, jitterFloor: 0.0, shimmerFloor: 0.0,
+      glottalNoiseScale: 1.03671, posteriorGap: 0.0, sourceDrift: 0.0, effortSharp: 0.36672, effortOq: -0.2345,
+      openAspiration: 0.04321, sheenBandScale: 1.08737, f0TiltCouple: -0.0742, returnJitter: 0.0,
+      tractCos1: -0.11223, tractCos2: -0.0632, tractCos3: -0.00474, tractCos4: -0.08308, tractCos5: -0.17628,
+      tractCos6: -0.04348, tractCos7: 0.14475, tractCos8: 0.0646, lipBaffle: 0.51969, thermalHz: 2814.6859,
+      openAspLow: 0.0, vowelTbXx: 1.00821, vowelTbYy: 0.98667, vowelTbXy: 0.0, vowelTbYx: 0.0,
+      vowelTbXShift: 0.0, vowelTbYShift: 0.0, vowelJawScale: 1.01856, vowelJawShift: 0.0, vowelLipRound: 1.08023,
+      vowelRootShift: 0.0, rhoticCurl: 0.97078, f0Decl: 0.18249, vowelDurScale: 1.0, endBreath: 0.84,
+      f0Gain: 1.01033, tractCos9: 0.04925, tractCos10: 0.11256, tractCos11: 0.04532, tractCos12: 0.04448,
+      tractCos13: 0.11039, tractCos14: -0.02476, tractCos15: 0.03732, tractCos16: 0.02826, oralMucosa: 0.00711,
+      teethNoiseScale: 1.05848, constrictionNoiseScale: 1.06225, fossaAsym: 1.04567, tracheaAreaScale: 1.09975,
+      openSkew: 1.50111, voicePoleHz: 42.2635, phraseRough: 0.13002, articZeta: 1.15, sibilantBandScale: 1.03994,
+      articSpeed: 1.0, overlap: 1.0, velumCoart: 0.60602, tailOq: -0.02198, oqDyn: 1.00449, vowelSpace: 1.01829,
+      breathDyn: 0.0, breathSpan: 1.0,
     },
   },
   {
     id: "fi",
-    label: "FI · Low Alto ~160 Hz",
+    label: "FI \u00b7 Low Alto ~160 Hz",
     body: "female",
-    f0Hz: 176.15,
+    f0Hz: 168.91,
     accent: 0.22,
     profile: {
-      base: "female", name: "FI_Low Alto (~160 Hz)", f0Hz: 176.15, accent: 0.22, pharynxScale: 1.02328,
-      oralScale: 1.12131, tracheaScale: 0.99953, nasalScale: 0.87486, valleculaScale: 0.54896,
-      nasalCoupling: 1.30281, pharynxWallR: 0.76024, oralWallR: 1.52991, wallMassScale: 1.07827,
-      thermalLossScale: 1.24189, lipRadiation: 1.32873, tracheaRad: 0.15614, larynxOffset: 0.0597, epilarynx: 0.8058,
-      rootOffset: -0.07983, velumBias: 0.0, tension: 0.56093, brightness: 0.22527, breathiness: 0.07959,
-      roughness: 0.0, oqDelta: -0.08805, chinkScale: 0.00955, zipperWedgeMs: 0.17808, returnFilletMs: 0.09516,
-      skew2: 0.68531, sheenScale: 0.92851, tailCreak: 0.41336, mucosaR: 1.08542, mucosaHz: 573.2447,
-      pharynxAreaScale: 0.89819, oralAreaScale: 1.07616, lipAreaScale: 1.01605, dpCouple: 1.11621,
-      onsetCouple: 1.03978, f0PerCm: 0.61349, sphenoidScale: 0.849, jawOffset: 0.0, lipProtOffset: 0.0,
-      mucosalLag: 0.00778, oralAreaTaper: 0.10704, tbXOffset: 0.0, tbYOffset: 0.0, fossaScale: 1.13011,
-      fossaAreaScale: 0.50209, jitterFloor: 0.0, shimmerFloor: 0.02412, glottalNoiseScale: 0.7166,
-      posteriorGap: 0.00386, sourceDrift: 0.00199, effortSharp: 0.73273, effortOq: -0.09728, openAspiration: 0.0,
-      sheenBandScale: 0.79487, f0TiltCouple: 0.08987, returnJitter: 0.01273, tractCos1: 0.04501, tractCos2: 0.19862,
-      tractCos3: -0.22757, tractCos4: 0.19378, tractCos5: 0.16432, tractCos6: 0.21012, tractCos7: 0.18715,
-      tractCos8: -0.11341, lipBaffle: 0.74578, thermalHz: 2948.9343, openAspLow: 0.0, vowelTbXx: 0.94212,
-      vowelTbYy: 0.83236, vowelTbXy: 0.18786, vowelTbYx: -0.20673, vowelTbXShift: -0.09342, vowelTbYShift: -0.12892,
-      vowelJawScale: 0.91014, vowelJawShift: 0.0, vowelLipRound: 0.89102, vowelRootShift: 0.0, rhoticCurl: 0.82149,
-      f0Decl: 0.27568, vowelDurScale: 0.93059, endBreath: 0.78874, f0Gain: 1.4556, tractCos9: -0.17681,
-      tractCos10: -0.07444, tractCos11: 0.06193, tractCos12: -0.19442, tractCos13: -0.09913, tractCos14: 0.00529,
-      tractCos15: -0.17613, tractCos16: 0.03603, oralMucosa: 0.0, teethNoiseScale: 0.71815,
-      constrictionNoiseScale: 0.99283, fossaAsym: 0.94589, tracheaAreaScale: 0.73774, openSkew: 0.86428,
-      voicePoleHz: 51.97878, phraseRough: 0.16939, articZeta: 1.17443, sibilantBandScale: 1.11648, articSpeed: 1.033,
-      overlap: 0.93584, velumCoart: 1.68716, tailOq: -0.13022, oqDyn: 1.55074, vowelSpace: 0.97537,
-      breathDyn: 0.02032, breathSpan: 1.34105,
+      base: "female", name: "FI_Low Alto (~160 Hz)", f0Hz: 168.91, accent: 0.22, pharynxScale: 1.05611,
+      oralScale: 1.07148, tracheaScale: 1.00282, nasalScale: 0.99492, valleculaScale: 0.76106,
+      nasalCoupling: 0.95445, pharynxWallR: 1.00632, oralWallR: 1.00186, wallMassScale: 0.9713,
+      thermalLossScale: 1.02037, lipRadiation: 1.33211, tracheaRad: 0.17304, larynxOffset: 0.00696,
+      epilarynx: 0.60764, rootOffset: 0.00063, velumBias: 0.0, tension: 0.51237, brightness: 0.2478,
+      breathiness: 0.08024, roughness: 0.0, oqDelta: -0.00545, chinkScale: 0.0, zipperWedgeMs: 0.22882,
+      returnFilletMs: 0.089, skew2: 0.662, sheenScale: 0.44947, tailCreak: 0.28534, mucosaR: 1.0158,
+      mucosaHz: 622.1457, pharynxAreaScale: 0.97963, oralAreaScale: 0.95969, lipAreaScale: 0.90326,
+      dpCouple: 0.69886, onsetCouple: 0.56249, f0PerCm: 0.43647, sphenoidScale: 1.34536, jawOffset: 0.0,
+      lipProtOffset: 0.0, mucosalLag: 0.00996, oralAreaTaper: 0.0378, tbXOffset: 0.0, tbYOffset: 0.0,
+      fossaScale: 1.2047, fossaAreaScale: 0.83108, jitterFloor: 0.0, shimmerFloor: 0.0,
+      glottalNoiseScale: 0.97523, posteriorGap: 0.0, sourceDrift: 0.0, effortSharp: 0.40554, effortOq: -0.29616,
+      openAspiration: 0.00524, sheenBandScale: 1.02071, f0TiltCouple: 0.02277, returnJitter: 0.0,
+      tractCos1: -0.13104, tractCos2: 0.14874, tractCos3: -0.15398, tractCos4: -0.03056, tractCos5: -0.0155,
+      tractCos6: 0.13467, tractCos7: 0.01288, tractCos8: -0.08234, lipBaffle: 0.74146, thermalHz: 2801.12588,
+      openAspLow: 0.0, vowelTbXx: 1.04294, vowelTbYy: 0.94653, vowelTbXy: 0.0, vowelTbYx: 0.0,
+      vowelTbXShift: 0.0, vowelTbYShift: 0.0, vowelJawScale: 0.99487, vowelJawShift: 0.0, vowelLipRound: 0.93168,
+      vowelRootShift: 0.0, rhoticCurl: 1.02432, f0Decl: 0.19534, vowelDurScale: 1.0, endBreath: 0.84,
+      f0Gain: 1.01843, tractCos9: -0.0632, tractCos10: -0.03698, tractCos11: 0.05467, tractCos12: 0.03569,
+      tractCos13: -0.06914, tractCos14: 0.07159, tractCos15: 0.01808, tractCos16: -0.00556, oralMucosa: 0.00215,
+      teethNoiseScale: 0.95517, constrictionNoiseScale: 0.98259, fossaAsym: 1.072, tracheaAreaScale: 0.86639,
+      openSkew: 1.48584, voicePoleHz: 45.80985, phraseRough: 0.14997, articZeta: 1.15,
+      sibilantBandScale: 0.99608, articSpeed: 1.0, overlap: 1.0, velumCoart: 1.36615, tailOq: -0.01486,
+      oqDyn: 1.00865, vowelSpace: 1.00586, breathDyn: 0.0, breathSpan: 1.0,
     },
   },
   {
     id: "fa",
-    label: "FA · Bright Female ~188 Hz",
+    label: "FA \u00b7 Bright Female ~188 Hz",
     body: "female",
-    f0Hz: 175.5,
+    f0Hz: 174.91,
     accent: 0.22,
     profile: {
-      base: "female", name: "FA_Bright Crisp Female (~188 Hz)", f0Hz: 175.5, accent: 0.22, pharynxScale: 1.04132,
-      oralScale: 0.98723, tracheaScale: 1.17405, nasalScale: 1.1334, valleculaScale: 1.53726, nasalCoupling: 0.77191,
-      pharynxWallR: 0.74793, oralWallR: 0.88567, wallMassScale: 1.1648, thermalLossScale: 0.9476,
-      lipRadiation: 1.57071, tracheaRad: 0.14301, larynxOffset: -0.00299, epilarynx: 0.88173, rootOffset: -0.01725,
-      velumBias: 0.0, tension: 0.55471, brightness: 0.26914, breathiness: 0.09161, roughness: 0.0, oqDelta: -0.0022,
-      chinkScale: 0.2049, zipperWedgeMs: 0.15883, returnFilletMs: 0.14961, skew2: 0.67068, sheenScale: 0.36304,
-      tailCreak: 0.38284, mucosaR: 0.69025, mucosaHz: 518.00127, pharynxAreaScale: 0.80297, oralAreaScale: 0.9345,
-      lipAreaScale: 1.17993, dpCouple: 0.08368, onsetCouple: 1.05492, f0PerCm: 0.45201, sphenoidScale: 0.25978,
-      jawOffset: 0.0, lipProtOffset: 0.0, mucosalLag: -0.00245, oralAreaTaper: 0.04466, tbXOffset: 0.0,
-      tbYOffset: 0.0, fossaScale: 0.82691, fossaAreaScale: 1.01282, jitterFloor: 0.00362, shimmerFloor: 0.00758,
-      glottalNoiseScale: 0.95644, posteriorGap: 0.01514, sourceDrift: 0.00762, effortSharp: 0.50772,
-      effortOq: -0.05408, openAspiration: 0.0, sheenBandScale: 0.8851, f0TiltCouple: -0.20834, returnJitter: 0.0,
-      tractCos1: 0.20511, tractCos2: 0.19854, tractCos3: -0.00177, tractCos4: -0.0655, tractCos5: 0.12028,
-      tractCos6: 0.22036, tractCos7: 0.2303, tractCos8: -0.13443, lipBaffle: 0.75003, thermalHz: 4245.8488,
-      openAspLow: 0.26081, vowelTbXx: 1.04442, vowelTbYy: 0.76777, vowelTbXy: 0.13717, vowelTbYx: -0.04654,
-      vowelTbXShift: -0.04502, vowelTbYShift: -0.02328, vowelJawScale: 0.92293, vowelJawShift: 0.0,
-      vowelLipRound: 1.19333, vowelRootShift: 0.0, rhoticCurl: 0.95306, f0Decl: 0.13927, vowelDurScale: 1.0425,
-      endBreath: 0.70718, f0Gain: 1.43355, tractCos9: 0.11655, tractCos10: -0.07848, tractCos11: 0.00176,
-      tractCos12: -0.10133, tractCos13: -0.05124, tractCos14: -0.10063, tractCos15: -0.0594, tractCos16: 0.04945,
-      oralMucosa: 0.2735, teethNoiseScale: 0.84981, constrictionNoiseScale: 1.25075, fossaAsym: 1.13334,
-      tracheaAreaScale: 1.44834, openSkew: 1.17212, voicePoleHz: 37.85665, phraseRough: 0.1519, articZeta: 1.22406,
-      sibilantBandScale: 1.11843, articSpeed: 1.10239, overlap: 0.87668, velumCoart: 1.79972, tailOq: 0.00704,
-      oqDyn: 0.73976, vowelSpace: 0.97611, breathDyn: 0.06642, breathSpan: 1.40688,
+      base: { female: 0.959, child: 0.041 }, name: "FA_Bright Crisp Female (~188 Hz)", f0Hz: 174.91,
+      accent: 0.22, pharynxScale: 1.05543, oralScale: 1.05352, tracheaScale: 1.04447, nasalScale: 1.06406,
+      valleculaScale: 1.01772, nasalCoupling: 1.33403, pharynxWallR: 1.0, oralWallR: 1.0, wallMassScale: 1.0,
+      thermalLossScale: 1.0, lipRadiation: 1.35, tracheaRad: 0.18, larynxOffset: 0.0, epilarynx: 0.6,
+      rootOffset: 0.0, velumBias: 0.0, tension: 0.5, brightness: 0.25, breathiness: 0.08, roughness: 0.0,
+      oqDelta: 0.0, chinkScale: 0.0, zipperWedgeMs: 0.24, returnFilletMs: 0.095, skew2: 0.66, sheenScale: 0.4,
+      tailCreak: 0.28, mucosaR: 1.0, mucosaHz: 650.0, pharynxAreaScale: 1.03683, oralAreaScale: 1.06671,
+      lipAreaScale: 1.0081, dpCouple: 0.65, onsetCouple: 0.6, f0PerCm: 0.45, sphenoidScale: 0.69805,
+      jawOffset: 0.0, lipProtOffset: 0.0, mucosalLag: 0.01, oralAreaTaper: 0.02521, tbXOffset: 0.0,
+      tbYOffset: 0.0, fossaScale: 1.11007, fossaAreaScale: 1.28499, jitterFloor: 0.0, shimmerFloor: 0.0,
+      glottalNoiseScale: 1.0, posteriorGap: 0.0, sourceDrift: 0.0, effortSharp: 0.4, effortOq: -0.25,
+      openAspiration: 0.0, sheenBandScale: 1.0, f0TiltCouple: 0.0, returnJitter: 0.0, tractCos1: 0.11751,
+      tractCos2: 0.14948, tractCos3: -0.0173, tractCos4: -0.07346, tractCos5: -0.14184, tractCos6: 0.02627,
+      tractCos7: -0.03368, tractCos8: -0.07458, lipBaffle: 0.56317, thermalHz: 2800.0, openAspLow: 0.0,
+      vowelTbXx: 1.06622, vowelTbYy: 0.91258, vowelTbXy: 0.0, vowelTbYx: 0.0, vowelTbXShift: 0.0,
+      vowelTbYShift: 0.0, vowelJawScale: 0.98655, vowelJawShift: 0.0, vowelLipRound: 1.12853,
+      vowelRootShift: 0.0, rhoticCurl: 0.9238, f0Decl: 0.195, vowelDurScale: 1.0, endBreath: 0.84, f0Gain: 1.0,
+      tractCos9: -0.0454, tractCos10: -0.05972, tractCos11: -0.03942, tractCos12: 0.05343, tractCos13: -0.04177,
+      tractCos14: 0.01934, tractCos15: 0.00787, tractCos16: 0.04411, oralMucosa: 0.0, teethNoiseScale: 1.0,
+      constrictionNoiseScale: 1.0, fossaAsym: 1.05979, tracheaAreaScale: 1.22808, openSkew: 1.5,
+      voicePoleHz: 45.0, phraseRough: 0.15, articZeta: 1.15, sibilantBandScale: 1.0, articSpeed: 1.0,
+      overlap: 1.0, velumCoart: 1.04146, tailOq: 0.0, oqDyn: 1.0, vowelSpace: 1.0, breathDyn: 0.0,
+      breathSpan: 1.0,
     },
   },
   {
     id: "fc",
-    label: "FC · Soft Soprano ~234 Hz",
+    label: "FC \u00b7 Soft Soprano ~234 Hz",
     body: "female",
-    f0Hz: 235.52,
+    f0Hz: 240.69,
     accent: 0.22,
     profile: {
-      base: "female", name: "FC_Soft High Soprano (~234 Hz)", f0Hz: 235.52, accent: 0.22, pharynxScale: 1.02302,
-      oralScale: 1.0307, tracheaScale: 1.13938, nasalScale: 0.96898, valleculaScale: 0.5075, nasalCoupling: 1.42735,
-      pharynxWallR: 0.80071, oralWallR: 0.8753, wallMassScale: 1.26688, thermalLossScale: 1.46565,
-      lipRadiation: 1.49313, tracheaRad: 0.22763, larynxOffset: 0.06491, epilarynx: 0.57489, rootOffset: 0.14848,
-      velumBias: 0.0, tension: 0.60901, brightness: 0.2552, breathiness: 0.09826, roughness: 0.0, oqDelta: -0.01077,
-      chinkScale: 0.01459, zipperWedgeMs: 0.15183, returnFilletMs: 0.08251, skew2: 0.60962, sheenScale: 0.93271,
-      tailCreak: 0.42517, mucosaR: 1.20067, mucosaHz: 800.65602, pharynxAreaScale: 1.03013, oralAreaScale: 1.18859,
-      lipAreaScale: 1.04043, dpCouple: 1.02186, onsetCouple: 0.56854, f0PerCm: 0.54106, sphenoidScale: 0.74955,
-      jawOffset: 0.0, lipProtOffset: 0.0, mucosalLag: -0.00962, oralAreaTaper: 0.09089, tbXOffset: 0.0,
-      tbYOffset: 0.0, fossaScale: 1.0967, fossaAreaScale: 0.97278, jitterFloor: 0.00155, shimmerFloor: 0.00681,
-      glottalNoiseScale: 0.64351, posteriorGap: 0.0, sourceDrift: 0.0, effortSharp: 0.62964, effortOq: -0.30366,
-      openAspiration: 0.0, sheenBandScale: 0.96719, f0TiltCouple: -0.14098, returnJitter: 0.03759,
-      tractCos1: -0.22687, tractCos2: -0.10545, tractCos3: -0.2209, tractCos4: -0.1416, tractCos5: 0.04552,
-      tractCos6: 0.18404, tractCos7: 0.13305, tractCos8: 0.13363, lipBaffle: 1.16651, thermalHz: 1970.39046,
-      openAspLow: 0.0, vowelTbXx: 0.82459, vowelTbYy: 1.2385, vowelTbXy: 0.20277, vowelTbYx: -0.20512,
-      vowelTbXShift: 0.02115, vowelTbYShift: -0.16141, vowelJawScale: 0.96125, vowelJawShift: 0.0,
-      vowelLipRound: 0.81679, vowelRootShift: 0.0, rhoticCurl: 1.15872, f0Decl: 0.22957, vowelDurScale: 1.02264,
-      endBreath: 0.71614, f0Gain: 0.83508, tractCos9: -0.10578, tractCos10: -0.17055, tractCos11: 0.19633,
-      tractCos12: 0.00381, tractCos13: 0.0628, tractCos14: -0.13275, tractCos15: -0.03288, tractCos16: 0.10343,
-      oralMucosa: 0.0, teethNoiseScale: 0.61349, constrictionNoiseScale: 1.11405, fossaAsym: 0.9047,
-      tracheaAreaScale: 0.7948, openSkew: 1.19096, voicePoleHz: 36.81706, phraseRough: 0.10595, articZeta: 1.04882,
-      sibilantBandScale: 0.86739, articSpeed: 0.90531, overlap: 1.10663, velumCoart: 0.97987, tailOq: -0.06334,
-      oqDyn: 1.02176, vowelSpace: 1.05265, breathDyn: 0.0, breathSpan: 1.27466,
+      base: { female: 0.873, child: 0.127 }, name: "FC_Soft High Soprano (~234 Hz)", f0Hz: 240.69, accent: 0.22,
+      pharynxScale: 0.95684, oralScale: 0.96655, tracheaScale: 1.16195, nasalScale: 0.9598,
+      valleculaScale: 0.61892, nasalCoupling: 1.27925, pharynxWallR: 1.0, oralWallR: 1.0, wallMassScale: 1.0,
+      thermalLossScale: 1.0, lipRadiation: 1.35, tracheaRad: 0.18, larynxOffset: 0.0, epilarynx: 0.6,
+      rootOffset: 0.0, velumBias: 0.0, tension: 0.5, brightness: 0.25, breathiness: 0.08, roughness: 0.0,
+      oqDelta: 0.0, chinkScale: 0.0, zipperWedgeMs: 0.24, returnFilletMs: 0.095, skew2: 0.66, sheenScale: 0.4,
+      tailCreak: 0.28, mucosaR: 1.0, mucosaHz: 650.0, pharynxAreaScale: 0.94635, oralAreaScale: 0.92458,
+      lipAreaScale: 1.02353, dpCouple: 0.65, onsetCouple: 0.6, f0PerCm: 0.45, sphenoidScale: 0.53125,
+      jawOffset: 0.0, lipProtOffset: 0.0, mucosalLag: 0.01, oralAreaTaper: -0.07904, tbXOffset: 0.0,
+      tbYOffset: 0.0, fossaScale: 0.752, fossaAreaScale: 0.67583, jitterFloor: 0.0, shimmerFloor: 0.0,
+      glottalNoiseScale: 1.0, posteriorGap: 0.0, sourceDrift: 0.0, effortSharp: 0.4, effortOq: -0.25,
+      openAspiration: 0.0, sheenBandScale: 1.0, f0TiltCouple: 0.0, returnJitter: 0.0, tractCos1: -0.05882,
+      tractCos2: 0.17813, tractCos3: -0.17043, tractCos4: 0.00834, tractCos5: 0.07923, tractCos6: 0.16913,
+      tractCos7: -0.1462, tractCos8: -0.1155, lipBaffle: 0.9192, thermalHz: 2800.0, openAspLow: 0.0,
+      vowelTbXx: 1.06037, vowelTbYy: 0.96776, vowelTbXy: 0.0, vowelTbYx: 0.0, vowelTbXShift: 0.0,
+      vowelTbYShift: 0.0, vowelJawScale: 0.99771, vowelJawShift: 0.0, vowelLipRound: 0.86412,
+      vowelRootShift: 0.0, rhoticCurl: 1.16244, f0Decl: 0.195, vowelDurScale: 1.0, endBreath: 0.84, f0Gain: 1.0,
+      tractCos9: -0.04002, tractCos10: -0.05129, tractCos11: 0.13401, tractCos12: -0.11368, tractCos13: 0.09728,
+      tractCos14: 0.03992, tractCos15: 0.11819, tractCos16: 0.01304, oralMucosa: 0.0, teethNoiseScale: 1.0,
+      constrictionNoiseScale: 1.0, fossaAsym: 1.14943, tracheaAreaScale: 0.91268, openSkew: 1.5,
+      voicePoleHz: 45.0, phraseRough: 0.15, articZeta: 1.15, sibilantBandScale: 1.0, articSpeed: 1.0,
+      overlap: 1.0, velumCoart: 0.49651, tailOq: 0.0, oqDyn: 1.0, vowelSpace: 1.0, breathDyn: 0.0,
+      breathSpan: 1.0,
     },
   },
 ];
+
+/**
+ * Curated Mandarin Chinese pure-physical voice presets (calibrated on Prosody-ZH v3.5).
+ * Automatically surfaced first and selected by default when the GUI language switches to `zh`.
+ */
+export const MANDARIN_VOICE_PRESETS: readonly VoicePresetItem[] = [
+  {
+    id: "zh_qinghe",
+    label: "清禾 · 温润女声 ~168 Hz",
+    labelEn: "Qinghe · Warm Female ~168 Hz",
+    lang: "zh",
+    body: "female",
+    f0Hz: 168,
+    accent: 1.0,
+    profile: {
+      base: { female: 1.0, child: 0.06 },
+      f0Hz: 168.0,
+      oralScale: 0.938, pharynxScale: 0.9845, larynxOffset: -0.3656, epilarynx: 0.5842,
+      oqDelta: -0.1581, sheenScale: 0.0208, constrictionNoiseScale: 0.4993, brightness: 0.1753,
+      wallMassScale: 0.7431, tracheaAreaScale: 1.3891, sibilantBandScale: 1.2944, oralMucosa: 0.7759,
+      pharynxWallR: 0.7243, lipRadiation: 1.5725, zipperWedgeMs: 0.2388, returnFilletMs: 0.093,
+      skew2: 0.6573, openSkew: 1.4317, tailOq: -0.1629, oqDyn: 1.7599,
+      thermalLossScale: 1.236, nasalCoupling: 1.0217,
+    },
+  },
+  {
+    id: "zh_suyin",
+    label: "素音 · 知性御姐 ~154 Hz",
+    labelEn: "Suyin · Calm Alto ~154 Hz",
+    lang: "zh",
+    body: "female",
+    f0Hz: 154,
+    accent: 1.0,
+    profile: {
+      base: { female: 1.0, child: 0.0 },
+      f0Hz: 154.0,
+      oralScale: 0.95, pharynxScale: 1.01, larynxOffset: -0.42, epilarynx: 0.58,
+      oqDelta: -0.13, sheenScale: 0.0208, constrictionNoiseScale: 0.4993, brightness: 0.17,
+      wallMassScale: 0.7431, tracheaAreaScale: 1.3891, sibilantBandScale: 1.2944, oralMucosa: 0.7759,
+      pharynxWallR: 0.7243, lipRadiation: 1.5725, zipperWedgeMs: 0.26, returnFilletMs: 0.10,
+      skew2: 0.6573, openSkew: 1.4317, tailOq: -0.1629, oqDyn: 1.7599,
+      thermalLossScale: 1.236, nasalCoupling: 1.0217, tracheaRad: 0.20,
+    },
+  },
+  {
+    id: "zh_xinglan",
+    label: "星岚 · 清亮少女 ~184 Hz",
+    labelEn: "Xinglan · Bright Youth ~184 Hz",
+    lang: "zh",
+    body: "female",
+    f0Hz: 184,
+    accent: 1.0,
+    profile: {
+      base: { female: 1.0, child: 0.12 },
+      f0Hz: 184.0,
+      oralScale: 0.91, pharynxScale: 0.94, larynxOffset: -0.22, epilarynx: 0.60,
+      oqDelta: -0.15, sheenScale: 0.02, constrictionNoiseScale: 0.48, brightness: 0.20,
+      wallMassScale: 0.7431, tracheaAreaScale: 1.3891, sibilantBandScale: 1.2944, oralMucosa: 0.7759,
+      pharynxWallR: 0.7243, lipRadiation: 1.5725, zipperWedgeMs: 0.2388, returnFilletMs: 0.093,
+      skew2: 0.6573, openSkew: 1.4317, tailOq: -0.1629, oqDyn: 1.7599,
+      thermalLossScale: 1.05, nasalCoupling: 1.0217,
+    },
+  },
+  {
+    id: "zh_chenye",
+    label: "沉野 · 醇厚播音 ~85 Hz",
+    labelEn: "Chenye · Broadcast Baritone ~85 Hz",
+    lang: "zh",
+    body: "male",
+    f0Hz: 85,
+    accent: 1.0,
+    profile: {
+      base: { female: 0.0, child: 0.0 },
+      f0Hz: 85.0,
+      oralScale: 0.9494, pharynxScale: 0.9814, larynxOffset: 0.0387, epilarynx: 0.8228,
+      oqDelta: -0.0913, sheenScale: 0.5877, constrictionNoiseScale: 0.7145, brightness: 0.3124,
+      wallMassScale: 0.7928, tracheaAreaScale: 1.411, sibilantBandScale: 1.1543, oralMucosa: 0.599,
+      pharynxWallR: 0.7692, lipRadiation: 1.5202, zipperWedgeMs: 0.357, returnFilletMs: 0.1386,
+      skew2: 0.6262, openSkew: 1.4372, tailOq: -0.0256, oqDyn: 1.3401,
+      thermalLossScale: 0.7981, nasalCoupling: 0.8895,
+    },
+  },
+  {
+    id: "zh_yunzhou",
+    label: "云舟 · 朗润青年 ~108 Hz",
+    labelEn: "Yunzhou · Clear Tenor ~108 Hz",
+    lang: "zh",
+    body: "male",
+    f0Hz: 108,
+    accent: 1.0,
+    profile: {
+      base: { female: 0.06, child: 0.0 },
+      f0Hz: 108.0,
+      oralScale: 0.92, pharynxScale: 0.94, larynxOffset: 0.14, epilarynx: 0.78,
+      oqDelta: -0.09, sheenScale: 0.38, constrictionNoiseScale: 0.62, brightness: 0.29,
+      wallMassScale: 0.7928, tracheaAreaScale: 1.411, sibilantBandScale: 1.1543, oralMucosa: 0.599,
+      pharynxWallR: 0.7692, lipRadiation: 1.5202, zipperWedgeMs: 0.29, returnFilletMs: 0.11,
+      skew2: 0.6262, openSkew: 1.4372, tailOq: -0.0256, oqDyn: 1.3401,
+      thermalLossScale: 0.7981, nasalCoupling: 0.8895,
+    },
+  },
+];
+
+export function isMandarinVoicePreset(id: string): boolean {
+  return MANDARIN_VOICE_PRESETS.some((p) => p.id === id);
+}
+
+export function isEnglishClonePreset(id: string): boolean {
+  return CLONED_VOICE_PRESETS.some((p) => p.id === id);
+}
+
+export function defaultMandarinPresetId(body: BodyMix): string {
+  return body.female >= 0.5 ? "zh_qinghe" : "zh_chenye";
+}
 
 const CUSTOM_STORAGE_KEY = "chimera:custom-voices:v1";
 const customListeners = new Set<() => void>();
@@ -460,7 +592,7 @@ export function subscribeCustomVoices(fn: () => void): () => void {
 }
 
 export function voicePresetById(id: string): VoicePresetItem | undefined {
-  const builtin = CLONED_VOICE_PRESETS.find((p) => p.id === id);
+  const builtin = CLONED_VOICE_PRESETS.find((p) => p.id === id) ?? MANDARIN_VOICE_PRESETS.find((p) => p.id === id);
   if (builtin) {
     const tw = builtinTweaksMap.get(id);
     if (!tw) return builtin;
@@ -475,8 +607,16 @@ export function parseVoiceProfileJson(raw: string, fallbackName = "Imported"): V
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
     throw new Error("Invalid VoiceProfile JSON");
   }
-  const baseRaw = String(obj.base ?? "female").toLowerCase();
-  const body: BodyName = baseRaw === "male" ? "male" : baseRaw === "child" ? "child" : "female";
+  let body: BodyName;
+  if (obj.base && typeof obj.base === "object" && !Array.isArray(obj.base)) {
+    const bm = obj.base as Record<string, unknown>;
+    const f = typeof bm.female === "number" && Number.isFinite(bm.female) ? clamp(bm.female, 0, 1) : 0;
+    const c = typeof bm.child === "number" && Number.isFinite(bm.child) ? clamp(bm.child, 0, 1) : 0;
+    body = nearestBody({ female: f, child: c });
+  } else {
+    const baseRaw = String(obj.base ?? "female").toLowerCase();
+    body = baseRaw === "male" ? "male" : baseRaw === "child" ? "child" : "female";
+  }
   const f0Hz = typeof obj.f0Hz === "number" && Number.isFinite(obj.f0Hz) ? obj.f0Hz : body === "male" ? 118 : 195;
   const accent = typeof obj.accent === "number" && Number.isFinite(obj.accent) ? obj.accent : 0.22;
   const rawName = (typeof obj.name === "string" && obj.name.trim()) || fallbackName.replace(/\.voice\.json$|\.json$/i, "") || "Imported";
@@ -537,6 +677,17 @@ export function formatCloneDiagnostics(
   } else if (typeof d.f1Hz === "number" && typeof d.f2Hz === "number" && typeof d.f3Hz === "number") {
     parts.push(`F1-3 ${Math.round(d.f1Hz)}/${Math.round(d.f2Hz)}/${Math.round(d.f3Hz)} Hz`);
   }
+  if (typeof p.base === "object" && p.base !== null) {
+    const fw = typeof p.base.female === "number" ? p.base.female : 0;
+    const cw = typeof p.base.child === "number" ? p.base.child : 0;
+    const mParts = [`F=${fw.toFixed(2)}`];
+    if (cw > 0.01) mParts.push(`C=${cw.toFixed(2)}`);
+    parts.push(`Mix ${mParts.join("/")}`);
+  }
+  if (p.phoneShift && typeof p.phoneShift === "object") {
+    const nPs = Object.keys(p.phoneShift).length;
+    if (nPs > 0) parts.push(`PS ${nPs}`);
+  }
   if (typeof p.oqDelta === "number" && Number.isFinite(p.oqDelta)) {
     parts.push(`OQ ${p.oqDelta >= 0 ? "+" : ""}${p.oqDelta.toFixed(2)}`);
   }
@@ -587,14 +738,14 @@ export async function cloneVoiceFromClips(
       ? {
           audioBase64: encoded[0].audioBase64,
           filename: opts.filename ?? encoded[0].filename,
-          mode: opts.mode ?? "fast",
+          mode: opts.mode ?? "refine",
           sex: opts.sex ?? "auto",
           name: opts.name ?? "",
         }
       : {
           clips: encoded,
           filename: opts.filename ?? encoded[0].filename,
-          mode: opts.mode ?? "fast",
+          mode: opts.mode ?? "refine",
           sex: opts.sex ?? "auto",
           name: opts.name ?? "",
         };
@@ -640,7 +791,7 @@ export async function cloneVoiceFromClips(
     durationSec: Number(data.durationSec ?? 0),
     elapsedSec: Number(data.elapsedSec ?? 0),
     clipCount: Number(data.clipCount ?? encoded.length),
-    mode: String(data.mode ?? opts.mode ?? "fast"),
+    mode: String(data.mode ?? opts.mode ?? "refine"),
     diag,
   };
 }

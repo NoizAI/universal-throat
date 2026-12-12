@@ -91,25 +91,25 @@ fn spoken_english_profile_sets_the_say_phrases_voice_and_restores_it() {
         let oq = if body.open_phase < 0.02 { -0.10 } else { -0.08 };
         assert_eq!(v.open_quotient_offset(), oq, "{}", body.name);
         assert_eq!(v.airway.seal_rate, 5.0);
-        assert_eq!(v.airway.noise_gain.constriction, base.constriction * 2.10);
-        assert_eq!(v.airway.noise_gain.teeth, base.teeth * 1.38);
+        assert_eq!(v.airway.noise_gain.constriction, base.constriction * 2.44474);
+        assert_eq!(v.airway.noise_gain.teeth, base.teeth * 1.59133);
         assert_eq!(v.airway.noise_gain.glottis, base.glottis * 1.40);
-        assert_eq!(v.artic.zeta(chimera::anatomy::human::ArticKey::Jaw), 1.15);
+        assert_eq!(v.artic.zeta(chimera::anatomy::human::ArticKey::Jaw), 1.10);
         assert_eq!(v.artic.zeta(chimera::anatomy::human::ArticKey::Labiodental), 1.0);
-        assert_eq!(v.artic.zeta(chimera::anatomy::human::ArticKey::TtX), 1.15);
-        assert_eq!(v.artic.zeta(chimera::anatomy::human::ArticKey::TtY), 1.15);
+        assert_eq!(v.artic.zeta(chimera::anatomy::human::ArticKey::TtX), 1.10);
+        assert_eq!(v.artic.zeta(chimera::anatomy::human::ArticKey::TtY), 1.10);
         if body.scale == 1.0 {
-            assert_eq!(v.airway.noise_gain.constriction, 1.364e-6 * 2.10);
-            assert_eq!(v.airway.noise_gain.teeth, 3.0e-6 * 1.38);
+            assert_eq!(v.airway.noise_gain.constriction, 1.364e-6 * 2.44474);
+            assert_eq!(v.airway.noise_gain.teeth, 3.0e-6 * 1.59133);
             assert_eq!(v.airway.noise_gain.glottis, 6.4e-6 * 1.40);
         }
         assert_eq!(v.source.breathiness, 0.08);
         assert_eq!(v.glottis.params.jitter, 0.0);
         assert_eq!(v.glottis.params.shimmer, 0.0);
-        let epi = if body.open_phase < 0.02 { 0.76 } else { 0.60 };
+        let epi = if body.open_phase < 0.02 { 0.8397 } else { 0.69069 };
         assert_eq!(v.artic.x.epilarynx, epi, "{}", body.name);
         assert_eq!(v.speech_effort_shape(), Some((0.40, -0.25)));
-        assert_eq!(v.pressure_f0_coupling(), 0.45);
+        assert_eq!(v.pressure_f0_coupling(), 0.52455);
         assert!((v.scored_f0_glide() - 0.022).abs() < 1e-12);
         assert!((v.source.glide - 0.06).abs() < 1e-12, "the performer's glide stays 60 ms");
 
@@ -134,7 +134,7 @@ fn spoken_english_profile_sets_the_say_phrases_voice_and_restores_it() {
         assert_eq!(v.pressure_f0_coupling(), 0.0);
         assert!((v.scored_f0_glide() - 0.03).abs() < 1e-12);
         // epilarynx belongs to the next articulation, not to this switch
-        let epi = if body.open_phase < 0.02 { 0.76 } else { 0.60 };
+        let epi = if body.open_phase < 0.02 { 0.8397 } else { 0.69069 };
         assert_eq!(v.artic.x.epilarynx, epi, "{}", body.name);
     }
 }

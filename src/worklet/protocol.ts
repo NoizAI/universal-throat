@@ -20,6 +20,8 @@ export type ToWorklet =
   | { type: "source"; values: Partial<VoiceSource> }
   /** spoken-English voice profile (CLI `say_phrases`); off restores the constructor voice */
   | { type: "spokenEnglish"; on: boolean }
+  /** optional spoken-English CHCV0001 causal WOLA acoustic cavity weights */
+  | { type: "cavityWeights"; bytes: Uint8Array | null }
   /** live overrides for the spoken-English physics & voice-quality stack */
   | { type: "speechTuning"; values: Partial<SpeechTuning> }
   /** pure-physical speaker identity profile (zero-allocation sculpting / cloning) */

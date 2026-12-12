@@ -497,6 +497,8 @@ class TargetCache:
     wavlm_l57: np.ndarray | None = None  # [T_w, 768] L2-normed
     ecapa2_emb_raw: np.ndarray | None = None  # [192] L2-normed
     ecapa2_emb_cm: np.ndarray | None = None  # [192] L2-normed
+    sim_o_emb_raw: np.ndarray | None = None  # [256] L2-normed Seed-TTS-Eval WavLM-Large-SV
+    sim_o_emb_cm: np.ndarray | None = None  # [256] L2-normed Seed-TTS-Eval WavLM-Large-SV
     gpu_src_stats: dict[str, float] | None = None  # Boersma full + 3-band sub-band HNR + H1-H2
     lpc_env_db: np.ndarray | None = None  # [T, 129] 12 kHz LPC-14 vocal-tract envelope (dB)
 
@@ -620,7 +622,16 @@ class ModernTTSLossEngine:
             "microsoft/wavlm-base-plus-sv", local_files_only=True
         ).to(self.device).eval()
 
-        # Modern 2D+1D SOTA SV encoder (`Jenthe/ECAPA2`, IEEE TASLP 2024): fp16 backbone + fp32 STFT pre-proc
+        # Primary SOTA Speaker Similarity: Seed-TTS-Eval WavLM-Large + ECAPA-TDNN (256D SIM-o)
+        self.sim_o_model: Any | None = None
+        try:
+            from wavlm_large_sv import WavLMLargeECAPASV
+
+            self.sim_o_model = WavLMLargeECAPASV.from_pretrained(self.device, local_files_only=True)
+        except Exception:
+            self.sim_o_model = None
+
+        # Secondary physical fine-detail SV encoder (`Jenthe/ECAPA2`, IEEE TASLP 2024): fp16 backbone + fp32 STFT pre-proc
         self.ecapa2_model: Any | None = None
         try:
             from huggingface_hub import hf_hub_download
@@ -740,6 +751,8 @@ class ModernTTSLossEngine:
         if self._praat_pool is not None:
             self._praat_pool.shutdown(wait=False)
             self._praat_pool = None
+        self.sim_o_model = None
+        self.ecapa2_model = None
 
     def enable_wavlm_layers(self) -> None:
         if self.wavlm_model is None:
@@ -777,7 +790,7 @@ class ModernTTSLossEngine:
 
     @torch.inference_mode()
     def _ecapa2_forward_gpu(
-        self, w16_t: torch.Tensor, lengths_16k: list[int], batch_size: int = 32
+        self, w16_t: torch.Tensor, lengths_16k: list[int], batch_size: int = 6
     ) -> np.ndarray | None:
         """Length-bucketed GPU ECAPA2 forward (fp32 STFT pre_processing + fp16 2D/1D backbone)."""
         if self.ecapa2_model is None or w16_t.shape[0] == 0:
@@ -799,6 +812,43 @@ class ModernTTSLossEngine:
                     out_np = np.empty((n_b, emb.shape[1]), dtype=np.float32)
                 for k, orig_i in enumerate(sub):
                     out_np[orig_i] = emb[k]
+        return out_np
+
+    @torch.inference_mode()
+    def sim_o_embeddings(self, wavs_16k: list[np.ndarray], batch_size: int = 8) -> np.ndarray | None:
+        """Compute L2-normalized [N, 256] Seed-TTS-Eval WavLM-Large + ECAPA-TDNN speaker embeddings (SIM-o)."""
+        if self.sim_o_model is None or not wavs_16k:
+            return None
+        lens = [len(w) for w in wavs_16k]
+        max_l = max(lens)
+        w_t = torch.zeros((len(wavs_16k), max_l), device=self.device, dtype=torch.float32)
+        for i, w in enumerate(wavs_16k):
+            w_t[i, : len(w)] = torch.from_numpy(np.ascontiguousarray(w, dtype=np.float32))
+        return self._sim_o_forward_gpu(w_t, lens, batch_size=batch_size)
+
+    @torch.inference_mode()
+    def _sim_o_forward_gpu(
+        self, w16_t: torch.Tensor, lengths_16k: list[int], batch_size: int = 8
+    ) -> np.ndarray | None:
+        """Length-sorted GPU Seed-TTS-Eval WavLM-Large-SV forward (bf16 autocast on CUDA, zero padding drift)."""
+        if self.sim_o_model is None or w16_t.shape[0] == 0:
+            return None
+        n_b = w16_t.shape[0]
+        order = sorted(range(n_b), key=lambda i: lengths_16k[i])
+        use_bf16 = self.device.type == "cuda"
+        out_np: np.ndarray | None = None
+        for s0 in range(0, n_b, batch_size):
+            sub = order[s0 : s0 + batch_size]
+            sub_lens = [max(int(lengths_16k[i]), 1600) for i in sub]
+            sub_max = max(sub_lens)
+            x = w16_t[sub, :sub_max].float()
+            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+                emb = self.sim_o_model(x, sub_lens)
+            emb_np = F.normalize(emb.float(), dim=-1).cpu().numpy()
+            if out_np is None:
+                out_np = np.empty((n_b, emb_np.shape[1]), dtype=np.float32)
+            for k, orig_i in enumerate(sub):
+                out_np[orig_i] = emb_np[k]
         return out_np
 
     @torch.inference_mode()
@@ -966,6 +1016,7 @@ class ModernTTSLossEngine:
         wav_16k_cm = channel_match_16k(norm, sr)
         embs = self.sv_embeddings([wav_16k_raw, wav_16k_cm], batch_size=2)
         ec2_embs = self.ecapa2_embeddings([wav_16k_raw, wav_16k_cm])
+        simo_embs = self.sim_o_embeddings([wav_16k_raw, wav_16k_cm], batch_size=2)
         mel_db, mel_mean, mel_std, stft_mags, band_db = self.spectral_features_24k(wav_24k)
         praat = extract_praat_profile(norm, sr, sex_hint=sex_hint)
         y_trim_t = torch.from_numpy(np.ascontiguousarray(trim_active(wav_24k, SR_SPEC, pad_s=0.03), dtype=np.float32)).to(self.device)
@@ -995,6 +1046,8 @@ class ModernTTSLossEngine:
             wavlm_l57=l57,
             ecapa2_emb_raw=(ec2_embs[0] if ec2_embs is not None else None),
             ecapa2_emb_cm=(ec2_embs[1] if ec2_embs is not None else None),
+            sim_o_emb_raw=(simo_embs[0] if simo_embs is not None else None),
+            sim_o_emb_cm=(simo_embs[1] if simo_embs is not None else None),
             gpu_src_stats=gpu_src,
             lpc_env_db=lpc_env,
         )

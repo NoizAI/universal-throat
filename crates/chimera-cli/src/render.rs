@@ -13,7 +13,8 @@ use chimera::creatures::{CREATURES, creature_by_id};
 use chimera::math::{js_max, js_min, js_round, log10, pow};
 use chimera::phonetics::beatbox::{BEAT_PRESETS, BEAT_SOUNDS, BeatStep, beat_ready, parse_beat};
 use chimera::phonetics::conformer::{
-    ConformerModel, ExternalProsodyOverride, ProsodyConfig, apply_external_override, sample_plan_f0_frames,
+    ConformerModel, EmotionProsodyConfig, ExternalProsodyOverride, ProsodyConfig,
+    apply_emotion_prosody, apply_external_override, encode_english_phrases, sample_plan_f0_frames,
 };
 use chimera::phonetics::english::{EnglishG2P, Phrase};
 use chimera::phonetics::ipa::{skipped_ipa, tokenize_ipa};
@@ -31,8 +32,8 @@ use chimera::phonetics::syllables::{Lang, lyrics_in, lyrics_to_syllables};
 use chimera::phonetics::finnish;
 use chimera::phonetics::turkish;
 use chimera::phonetics::{Plan, Syllable};
-use chimera::voice::human_voice::{HumanVoice, SCOPE_POINTS, SourcePatch, VoiceTelemetry};
-use chimera::voice::profile::VoiceProfile;
+use chimera::voice::human_voice::{HumanVoice, SCOPE_POINTS, SourcePatch, SpokenV2Tuning, VoiceTelemetry};
+use chimera::voice::profile::{Emotion, VoiceProfile};
 use std::io::Read;
 use std::time::Instant;
 
@@ -104,10 +105,11 @@ fn apply_conformer_opt(
     f0: f64,
     end_breath: Option<f64>,
     f0_gain: Option<f64>,
+    custom_cfg: Option<&ProsodyConfig>,
 ) {
     if let Some(model) = conformer {
         let is_female = mix.female >= 0.5 || f0 > 145.0;
-        let mut cfg = ProsodyConfig::default();
+        let mut cfg = custom_cfg.cloned().unwrap_or_default();
         if let Some(eb) = end_breath {
             cfg.end_br = eb;
         }
@@ -224,6 +226,7 @@ pub fn speech(ctx: &Ctx, a: &[String]) -> Result<(), String> {
             },
         );
         voice.schedule(&plan.gestures);
+    voice.set_src_spans(&plan.src_spans);
         for s in &plan.segments {
             marks.push((s.t0, s.ipa.clone()));
         }
@@ -251,12 +254,8 @@ pub struct Spoken {
     pub shown: String,
 }
 
-/// English reading rate. Experiment 220 settled on 0.86. Experiment 233 track 3 tried
-/// 0.88 once short phones scale their ramps; on the stacked contour 0.86 holds subset_a
-/// UTMOS at 3.884 and train/held word error at 3.97% / 4.33%, while 0.88 drops UTMOS to
-/// 3.870 and raises held word error to 6.00%. Singing does not use `say`. A style that
-/// sets `rate` replaces it.
-const READING_RATE: f64 = 0.86;
+/// Calibrated English connected reading rate (UTMOS22 + UTMOST + Clean/Noise WER Pareto optimum).
+const READING_RATE: f64 = 1.02;
 
 /// Fields of `CHIMERA_SPEECH_STYLE` that go to the plan; the rest (`VOICE_STYLE`) to the voice.
 /// Experiment 200's three levers are the airway, so `noiseScaleK`, `noLatTeeth`, `noLatConstr`
@@ -322,7 +321,7 @@ fn voice_style(voice: &mut HumanVoice, f0: f64, english_speech: bool) -> Result<
         voice.airway.noise_gain.glottis *= 1.0 / pow(k, p);
     }
     voice.airway.net.viscous_scale *= num("loss").unwrap_or(1.0);
-    if let Some(e) = num("epilarynx").or_else(|| english_speech.then_some(0.8)) {
+    if let Some(e) = num("epilarynx") {
         let mut rest = ArticPatch::default();
         rest.set(ArticKey::Epilarynx, e);
         voice.set_articulation(&rest, None);
@@ -376,6 +375,28 @@ pub struct AlignOverride {
     pub seg_durs: Option<Vec<f64>>,
     /// Optional external neural prosody override (e.g. G384 GPU server) replacing Conformer.
     pub external_override: Option<ExternalProsodyOverride>,
+    /// Optional spoken-voice acoustic profile override (separates `set_spoken_english` acoustics from English planner rules).
+    pub spoken_voice: Option<bool>,
+    /// Optional pure-physical spoken emotion overlay (`neutral | happy | angry | sad | surprise`).
+    pub emotion: Option<Emotion>,
+}
+
+fn resolve_emotion_profile(profile: Option<&VoiceProfile>, emotion: Option<Emotion>, mix: BodyMix) -> Option<VoiceProfile> {
+    let emo = emotion.unwrap_or(Emotion::Neutral);
+    if emo == Emotion::Neutral {
+        return profile.cloned();
+    }
+    let is_female = mix.female >= 0.5 || profile.and_then(|p| p.f0_hz).is_some_and(|f| f > 145.0);
+    Some(profile.cloned().unwrap_or_default().apply_emotion(emo, is_female))
+}
+
+fn parse_emotion_opt(val: Option<&serde_json::Value>, ctx_name: &str) -> Result<Option<Emotion>, String> {
+    match val.and_then(|v| v.as_str()) {
+        None => Ok(None),
+        Some(s) => Emotion::parse(s).map(Some).ok_or_else(|| {
+            format!("{ctx_name}: unknown emotion {s:?}; available: {}", Emotion::NAMES.join(", "))
+        }),
+    }
 }
 
 /// Replace all `ControlKey::F0` targets in `gestures` with a smooth piecewise track from `(t, hz)`.
@@ -464,10 +485,12 @@ fn say_phrases_with_profile_and_conformer(
     phrases: &[Phrase],
     body_mix_in: BodyMix,
     english_speech: bool,
-    profile: Option<&VoiceProfile>,
+    profile_in: Option<&VoiceProfile>,
     align: Option<&AlignOverride>,
     conformer: Option<&ConformerModel>,
 ) -> Result<Spoken, String> {
+    let resolved_prof = resolve_emotion_profile(profile_in, align.and_then(|a| a.emotion), body_mix_in);
+    let profile = resolved_prof.as_ref();
     let mix = profile.and_then(|p| p.base).unwrap_or(body_mix_in);
     let b = mix.body();
     let base_f0 = align
@@ -489,11 +512,15 @@ fn say_phrases_with_profile_and_conformer(
             }
         })
         .collect();
+    let spoken_voice = align.and_then(|a| a.spoken_voice).unwrap_or(english_speech);
     let mut voice = HumanVoice::new(FS, b, 2);
     // The profile (or the constructor, for Turkish and Finnish). A style still overrides
     // breathiness, epilarynx and the noise multipliers afterwards. Singing does not come through here.
-    voice.set_spoken_english(english_speech);
-    let f0 = voice_style(&mut voice, base_f0, english_speech)?;
+    voice.set_spoken_english(spoken_voice);
+    let f0 = voice_style(&mut voice, base_f0, spoken_voice)?;
+    if spoken_voice {
+        voice.set_cavity_weights(conformer.and_then(|c| c.cavity()));
+    }
     if let Some(prof) = profile {
         voice.apply_voice_profile(prof);
     }
@@ -525,7 +552,10 @@ fn say_phrases_with_profile_and_conformer(
         .and_then(|a| a.rate)
         .or_else(|| clamped_prof.as_ref().and_then(|p| p.rate).map(|r| READING_RATE * r))
         .or_else(|| english_speech.then_some(READING_RATE));
-    let accent_opt = align.and_then(|a| a.accent).or_else(|| clamped_prof.as_ref().and_then(|p| p.accent));
+    let accent_opt = align
+        .and_then(|a| a.accent)
+        .or_else(|| clamped_prof.as_ref().and_then(|p| p.accent))
+        .or_else(|| english_speech.then_some(0.26));
     let t0 = align.and_then(|a| a.t0).unwrap_or(0.05);
     let mut plan = plan_phrases(
         &inputs,
@@ -538,36 +568,42 @@ fn say_phrases_with_profile_and_conformer(
             english_speech,
             vowel_affine: clamped_prof.as_ref().and_then(|p| p.vowel_affine()),
             phone_shift: clamped_prof.as_ref().and_then(|p| p.phone_shift.clone()),
-            f0_decl: clamped_prof.as_ref().and_then(|p| p.f0_decl),
-            vowel_dur_scale: clamped_prof.as_ref().and_then(|p| p.vowel_dur_scale),
+            f0_decl: clamped_prof.as_ref().and_then(|p| p.f0_decl).or_else(|| english_speech.then_some(0.20932)),
+            vowel_dur_scale: clamped_prof.as_ref().and_then(|p| p.vowel_dur_scale).or_else(|| english_speech.then_some(0.99)),
+            stressed_dur_scale: clamped_prof.as_ref().and_then(|p| p.stressed_dur_scale),
             artic_speed: clamped_prof.as_ref().and_then(|p| p.artic_speed),
-            overlap: clamped_prof.as_ref().and_then(|p| p.overlap),
+            overlap: clamped_prof.as_ref().and_then(|p| p.overlap).or_else(|| english_speech.then_some(0.75)),
             velum_coart: clamped_prof.as_ref().and_then(|p| p.velum_coart),
             vowel_space: clamped_prof.as_ref().and_then(|p| p.vowel_space),
-            breath_dyn: clamped_prof.as_ref().and_then(|p| p.breath_dyn),
-            breath_span: clamped_prof.as_ref().and_then(|p| p.breath_span),
+            breath_dyn: clamped_prof.as_ref().and_then(|p| p.breath_dyn).or_else(|| english_speech.then_some(0.05598)),
+            breath_span: clamped_prof.as_ref().and_then(|p| p.breath_span).or_else(|| english_speech.then_some(1.09243)),
             ..Default::default()
         })?,
     );
-    if english_speech {
-        if let Some(ov) = align.and_then(|a| a.external_override.as_ref()) {
-            apply_external_override(&mut plan, ov);
-        } else {
-            apply_conformer_opt(
-                conformer,
-                phrases,
-                &mut plan,
-                mix,
-                f0,
-                clamped_prof.as_ref().and_then(|p| p.end_breath),
-                clamped_prof.as_ref().and_then(|p| p.f0_gain),
-            );
+    if let Some(ov) = align.and_then(|a| a.external_override.as_ref()) {
+        apply_external_override(&mut plan, ov);
+    } else if english_speech {
+        apply_conformer_opt(
+            conformer,
+            phrases,
+            &mut plan,
+            mix,
+            f0,
+            clamped_prof.as_ref().and_then(|p| p.end_breath),
+            clamped_prof.as_ref().and_then(|p| p.f0_gain),
+            None,
+        );
+    }
+    if let Some(emo) = align.and_then(|a| a.emotion) {
+        if let Some(ep) = EmotionProsodyConfig::for_emotion(emo) {
+            apply_emotion_prosody(&mut plan, phrases, f0, &ep);
         }
     }
     if let Some(track) = align.and_then(|a| a.f0_track.as_ref()) {
         apply_f0_track(&mut plan.gestures, track);
     }
     voice.schedule(&plan.gestures);
+    voice.set_src_spans(&plan.src_spans);
     let tail = align.and_then(|a| a.tail).unwrap_or(0.3);
     let total = js_round(FS * (plan.end + tail)) as usize;
     let mut out = vec![0f32; total];
@@ -668,6 +704,15 @@ pub fn texts(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                         },
                         _ => None,
                     };
+                    let job_english_speech = job.get("english_speech").and_then(|v| v.as_bool()).unwrap_or(true);
+                    let job_spoken_voice = job.get("spoken_voice").and_then(|v| v.as_bool());
+                    let job_emotion = match parse_emotion_opt(job.get("emotion"), stem) {
+                        Ok(e) => e,
+                        Err(e) => {
+                            errors.lock().unwrap().push(e);
+                            continue;
+                        }
+                    };
                     let align = AlignOverride {
                         t0: job.get("t0").and_then(|v| v.as_f64()),
                         tail: job.get("tail").and_then(|v| v.as_f64()),
@@ -677,6 +722,8 @@ pub fn texts(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                         f0_track,
                         seg_durs,
                         external_override: ext_override,
+                        spoken_voice: job_spoken_voice,
+                        emotion: job_emotion,
                     };
                     let has_align = align.t0.is_some()
                         || align.tail.is_some()
@@ -685,7 +732,9 @@ pub fn texts(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                         || align.accent.is_some()
                         || align.f0_track.is_some()
                         || align.seg_durs.is_some()
-                        || align.external_override.is_some();
+                        || align.external_override.is_some()
+                        || align.spoken_voice.is_some()
+                        || align.emotion.is_some();
                     let parsed_phrases;
                     let ph_slice = match custom_phrases.as_ref() {
                         Some(ps) => ps.as_slice(),
@@ -697,7 +746,7 @@ pub fn texts(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                     let res = say_phrases_with_profile_and_conformer(
                         ph_slice,
                         mix,
-                        true,
+                        job_english_speech,
                         job_profile.as_ref(),
                         has_align.then_some(&align),
                         conformer.as_ref().as_ref(),
@@ -738,6 +787,7 @@ struct CachedPlan {
     phrases: Vec<Phrase>,
     inputs: Vec<PhraseInput>,
     align: AlignOverride,
+    english_speech: bool,
     plan: Plan,
 }
 
@@ -763,6 +813,8 @@ fn parse_align_from_job(job: &serde_json::Value) -> AlignOverride {
         f0_track,
         seg_durs,
         external_override,
+        spoken_voice: job.get("spoken_voice").and_then(|v| v.as_bool()),
+        emotion: job.get("emotion").and_then(|v| v.as_str()).and_then(Emotion::parse),
     }
 }
 
@@ -814,6 +866,7 @@ fn build_cached_plan(g: &EnglishG2P, item: &serde_json::Value, conformer: Option
     }
     let rate_opt = align.rate.or(Some(READING_RATE));
     let t0 = align.t0.unwrap_or(0.05);
+    let english_speech = item.get("english_speech").and_then(|v| v.as_bool()).unwrap_or(true);
     let mut plan = plan_phrases(
         &inputs,
         &speech_style(PlanOptions {
@@ -821,15 +874,20 @@ fn build_cached_plan(g: &EnglishG2P, item: &serde_json::Value, conformer: Option
             t0,
             f0: Some(f0),
             rate: rate_opt,
-            accent: align.accent,
-            english_speech: true,
+            accent: align.accent.or_else(|| english_speech.then_some(0.26)),
+            english_speech,
+            f0_decl: english_speech.then_some(0.20932),
+            vowel_dur_scale: english_speech.then_some(0.99),
+            overlap: english_speech.then_some(0.75),
+            breath_dyn: english_speech.then_some(0.05598),
+            breath_span: english_speech.then_some(1.09243),
             ..Default::default()
         })?,
     );
     if let Some(ov) = align.external_override.as_ref() {
         apply_external_override(&mut plan, ov);
-    } else {
-        apply_conformer_opt(conformer, &phrases, &mut plan, mix, f0, None, None);
+    } else if english_speech {
+        apply_conformer_opt(conformer, &phrases, &mut plan, mix, f0, None, None, None);
     }
     if let Some(track) = align.f0_track.as_ref() {
         apply_f0_track(&mut plan.gestures, track);
@@ -845,6 +903,7 @@ fn build_cached_plan(g: &EnglishG2P, item: &serde_json::Value, conformer: Option
             phrases,
             inputs,
             align,
+            english_speech,
             plan,
         },
     ))
@@ -867,7 +926,7 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         .unwrap_or(FS);
     let os = chimera::voice::human_voice::oversample_for(fs_out);
     let g = g2p()?;
-    let conformer = load_conformer_flag(a)?;
+    let mut conformer = load_conformer_flag(a)?;
     let mut plans: HashMap<String, CachedPlan> = HashMap::new();
     let stdout = std::io::stdout();
     let mut out_lock = stdout.lock();
@@ -900,6 +959,96 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
             "clear" => {
                 plans.clear();
                 writeln!(out_lock, "{{\"ok\":true}}").map_err(|e| e.to_string())?;
+                out_lock.flush().map_err(|e| e.to_string())?;
+            }
+            "reload_conformer" => {
+                let path = req.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                if path.is_empty() {
+                    conformer = None;
+                    writeln!(out_lock, "{{\"ok\":true,\"loaded\":false}}").map_err(|e| e.to_string())?;
+                } else {
+                    match gunzip_bytes(path).and_then(|b| ConformerModel::from_bytes(&b)) {
+                        Ok(m) => {
+                            let (h7, hp, hs) = (m.has_7ch(), m.has_pause(), m.has_src());
+                            conformer = Some(m);
+                            writeln!(out_lock, "{}", serde_json::json!({"ok": true, "loaded": true, "has7ch": h7, "hasPause": hp, "hasSrc": hs})).map_err(|e| e.to_string())?;
+                        }
+                        Err(e) => {
+                            writeln!(out_lock, "{}", serde_json::json!({"ok": false, "error": e})).map_err(|e| e.to_string())?;
+                        }
+                    }
+                }
+                out_lock.flush().map_err(|e| e.to_string())?;
+            }
+            "encode_features" => {
+                let Some(items) = req.get("items").and_then(|v| v.as_array()) else {
+                    writeln!(out_lock, "{{\"ok\":false,\"error\":\"missing items array\"}}").map_err(|e| e.to_string())?;
+                    out_lock.flush().map_err(|e| e.to_string())?;
+                    continue;
+                };
+                let mut res_items: Vec<serde_json::Value> = Vec::with_capacity(items.len());
+                let mut err: Option<String> = None;
+                for item in items {
+                    let text = item.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                    let mix = match item.get("body") {
+                        Some(v) => match serde_json::from_value::<BodyMix>(v.clone()) {
+                            Ok(m) => m,
+                            Err(e) => { err = Some(format!("body: {e}")); break; }
+                        },
+                        None => BodyMix::MALE,
+                    };
+                    let f0 = item.get("f0_hz").and_then(|v| v.as_f64()).unwrap_or_else(|| text_f0_mix(mix));
+                    let is_female = mix.female >= 0.5 || f0 > 145.0;
+                    let phrases = g.to_phrases(text);
+                    let inputs: Vec<PhraseInput> = phrases.iter().map(|p| PhraseInput {
+                        segments: p.segments.clone(),
+                        intonation: Some(p.intonation),
+                        pause: Some(p.pause),
+                    }).collect();
+                    let rate_pi = item.get("rate").and_then(|v| v.as_f64()).unwrap_or(READING_RATE);
+                    let opts = match speech_style(PlanOptions {
+                        body: mix,
+                        t0: 0.05,
+                        f0: Some(f0),
+                        rate: Some(rate_pi),
+                        accent: item.get("accent").and_then(|v| v.as_f64()).or(Some(0.26)),
+                        english_speech: true,
+                        f0_decl: Some(0.195),
+                        vowel_dur_scale: Some(0.99),
+                        overlap: Some(0.75),
+                        breath_dyn: Some(0.06),
+                        breath_span: Some(1.02),
+                        ..Default::default()
+                    }) {
+                        Ok(o) => o,
+                        Err(e) => { err = Some(e); break; }
+                    };
+                    let plan = plan_phrases(&inputs, &opts);
+                    let f0_frames = sample_plan_f0_frames(&plan, f0);
+                    let (cat, cont, flat) = encode_english_phrases(&phrases, &plan, is_female);
+                    let flat_js: Vec<serde_json::Value> = flat.iter().map(|s| serde_json::json!({
+                        "t0": s.t0, "t1": s.t1, "isVowel": s.is_vowel, "isDiph": s.is_diph,
+                        "stress": s.stress, "isSonorant": s.is_sonorant, "wordEnd": s.word_end,
+                        "intonation": match s.intonation {
+                            chimera::phonetics::Intonation::Statement => 1,
+                            chimera::phonetics::Intonation::Continuation => 2,
+                            chimera::phonetics::Intonation::Flat => 3,
+                            chimera::phonetics::Intonation::Question => 4,
+                            chimera::phonetics::Intonation::Alternative => 5,
+                            chimera::phonetics::Intonation::Exclamation => 6,
+                        },
+                        "pitchRole": s.pitch_role,
+                    })).collect();
+                    res_items.push(serde_json::json!({
+                        "f0": f0, "end": plan.end, "nSegments": plan.segments.len(),
+                        "f0Frames": f0_frames, "cat": cat, "cont": cont, "flat": flat_js,
+                    }));
+                }
+                if let Some(e) = err {
+                    writeln!(out_lock, "{}", serde_json::json!({"ok": false, "error": e})).map_err(|e| e.to_string())?;
+                } else {
+                    writeln!(out_lock, "{}", serde_json::json!({"ok": true, "items": res_items})).map_err(|e| e.to_string())?;
+                }
                 out_lock.flush().map_err(|e| e.to_string())?;
             }
             "plan_info" => {
@@ -936,13 +1085,15 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                         intonation: Some(p.intonation),
                         pause: Some(p.pause),
                     }).collect();
+                    let rate_pi = item.get("rate").and_then(|v| v.as_f64()).unwrap_or(READING_RATE);
+                    let eng_pi = item.get("english_speech").and_then(|v| v.as_bool()).unwrap_or(true);
                     let opts = match speech_style(PlanOptions {
                         body: mix,
                         t0: 0.05,
                         f0: Some(f0),
-                        rate: Some(READING_RATE),
+                        rate: Some(rate_pi),
                         accent: item.get("accent").and_then(|v| v.as_f64()),
-                        english_speech: true,
+                        english_speech: eng_pi,
                         ..Default::default()
                     }) {
                         Ok(o) => o,
@@ -1030,7 +1181,7 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                     errors.lock().unwrap().push(format!("{stem}: unknown plan_id {plan_id:?}"));
                                     continue;
                                 };
-                                let job_profile: Option<VoiceProfile> = match job.get("profile") {
+                                let base_profile: Option<VoiceProfile> = match job.get("profile") {
                                     Some(serde_json::Value::String(spec)) => match load_profile(spec) {
                                         Ok(p) => Some(p),
                                         Err(e) => {
@@ -1047,6 +1198,15 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                     },
                                     _ => None,
                                 };
+                                let job_emo = match parse_emotion_opt(job.get("emotion"), stem) {
+                                    Ok(e) => e,
+                                    Err(e) => {
+                                        errors.lock().unwrap().push(e);
+                                        continue;
+                                    }
+                                }
+                                .or(cached.align.emotion);
+                                let job_profile = resolve_emotion_profile(base_profile.as_ref(), job_emo, cached.mix);
                                 let mix = job_profile.as_ref().and_then(|p| p.base).unwrap_or(cached.mix);
                                 let b = mix.body();
                                 let base_f0 = job_profile.as_ref().and_then(|p| p.f0_hz).unwrap_or(cached.f0);
@@ -1056,28 +1216,45 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                     errors.lock().unwrap().push(format!("{stem}: {e}"));
                                     continue;
                                 }
+                                voice.set_cavity_weights(conformer.as_ref().and_then(|c| c.cavity()));
                                 if let Some(prof) = job_profile.as_ref() {
                                     voice.apply_voice_profile(prof);
                                 }
+                                if let Some(v2_val) = job.get("v2") {
+                                    if let Ok(v2) = serde_json::from_value::<SpokenV2Tuning>(v2_val.clone()) {
+                                        voice.set_v2_tuning(v2);
+                                    }
+                                }
+                                let job_prosody: Option<ProsodyConfig> = job
+                                    .get("prosody")
+                                    .and_then(|v| serde_json::from_value::<ProsodyConfig>(v.clone()).ok());
+                                let job_emo_prosody: Option<EmotionProsodyConfig> = job
+                                    .get("emo_prosody")
+                                    .and_then(|v| serde_json::from_value::<EmotionProsodyConfig>(v.clone()).ok())
+                                    .or_else(|| job_emo.and_then(EmotionProsodyConfig::for_emotion));
                                 let clamped = job_profile.as_ref().map(|p| p.clamped());
-                                let needs_replan = mix != cached.mix
-                                    || clamped.as_ref().is_some_and(|p| {
-                                        p.vowel_affine().is_some()
-                                            || p.phone_shift.as_ref().is_some_and(|m| !m.is_empty())
-                                            || p.f0_decl.is_some()
-                                            || p.vowel_dur_scale.is_some()
-                                            || p.artic_speed.is_some()
-                                            || p.overlap.is_some()
-                                            || p.velum_coart.is_some()
-                                            || p.vowel_space.is_some()
-                                            || p.breath_dyn.is_some()
-                                            || p.breath_span.is_some()
-                                            || p.end_breath.is_some()
-                                            || p.f0_gain.is_some()
-                                            || (cached.align.rate.is_none() && p.rate.is_some())
-                                            || (cached.align.accent.is_none() && p.accent.is_some())
-                                            || (cached.align.f0_hz.is_none() && p.f0_hz.is_some())
-                                    });
+                                let needs_replan = cached.english_speech
+                                    && (mix != cached.mix
+                                        || job_prosody.is_some()
+                                        || job_emo_prosody.is_some()
+                                        || clamped.as_ref().is_some_and(|p| {
+                                            p.vowel_affine().is_some()
+                                                || p.phone_shift.as_ref().is_some_and(|m| !m.is_empty())
+                                                || p.f0_decl.is_some()
+                                                || p.vowel_dur_scale.is_some()
+                                                || p.stressed_dur_scale.is_some()
+                                                || p.artic_speed.is_some()
+                                                || p.overlap.is_some()
+                                                || p.velum_coart.is_some()
+                                                || p.vowel_space.is_some()
+                                                || p.breath_dyn.is_some()
+                                                || p.breath_span.is_some()
+                                                || p.end_breath.is_some()
+                                                || p.f0_gain.is_some()
+                                                || (cached.align.rate.is_none() && p.rate.is_some())
+                                                || (cached.align.accent.is_none() && p.accent.is_some())
+                                                || (cached.align.f0_hz.is_none() && p.f0_hz.is_some())
+                                        }));
                                 let dyn_plan = if needs_replan {
                                     let p = clamped.as_ref();
                                     let f0_eff = cached.align.f0_hz.or_else(|| p.and_then(|x| x.f0_hz)).unwrap_or(cached.f0) * cached.f0_scale;
@@ -1086,7 +1263,7 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                         .rate
                                         .or_else(|| p.and_then(|x| x.rate).map(|r| READING_RATE * r))
                                         .or(Some(READING_RATE));
-                                    let accent_eff = cached.align.accent.or_else(|| p.and_then(|x| x.accent));
+                                    let accent_eff = cached.align.accent.or_else(|| p.and_then(|x| x.accent)).or(Some(0.26));
                                     let opts = match speech_style(PlanOptions {
                                         body: mix,
                                         t0: cached.align.t0.unwrap_or(0.05),
@@ -1096,14 +1273,15 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                         english_speech: true,
                                         vowel_affine: p.and_then(|x| x.vowel_affine()),
                                         phone_shift: p.and_then(|x| x.phone_shift.clone()),
-                                        f0_decl: p.and_then(|x| x.f0_decl),
-                                        vowel_dur_scale: p.and_then(|x| x.vowel_dur_scale),
+                                        f0_decl: p.and_then(|x| x.f0_decl).or(Some(0.20932)),
+                                        vowel_dur_scale: p.and_then(|x| x.vowel_dur_scale).or(Some(0.99)),
+                                        stressed_dur_scale: p.and_then(|x| x.stressed_dur_scale),
                                         artic_speed: p.and_then(|x| x.artic_speed),
-                                        overlap: p.and_then(|x| x.overlap),
+                                        overlap: p.and_then(|x| x.overlap).or(Some(0.75)),
                                         velum_coart: p.and_then(|x| x.velum_coart),
                                         vowel_space: p.and_then(|x| x.vowel_space),
-                                        breath_dyn: p.and_then(|x| x.breath_dyn),
-                                        breath_span: p.and_then(|x| x.breath_span),
+                                        breath_dyn: p.and_then(|x| x.breath_dyn).or(Some(0.05598)),
+                                        breath_span: p.and_then(|x| x.breath_span).or(Some(1.09243)),
                                         ..Default::default()
                                     }) {
                                         Ok(o) => o,
@@ -1124,7 +1302,11 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                             f0_eff,
                                             p.and_then(|x| x.end_breath),
                                             p.and_then(|x| x.f0_gain),
+                                            job_prosody.as_ref(),
                                         );
+                                    }
+                                    if let Some(ep) = job_emo_prosody.as_ref() {
+                                        apply_emotion_prosody(&mut pl, &cached.phrases, f0_eff, ep);
                                     }
                                     if let Some(track) = cached.align.f0_track.as_ref() {
                                         apply_f0_track(&mut pl.gestures, track);
@@ -1135,6 +1317,7 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                 };
                                 let plan_ref = dyn_plan.as_ref().unwrap_or(&cached.plan);
                                 voice.schedule(&plan_ref.gestures);
+                                voice.set_src_spans(&plan_ref.src_spans);
                                 let total = js_round(fs_out * (plan_ref.end + cached.tail)) as usize;
                                 let mut buf = vec![0f32; total];
                                 render_blocks(&mut voice, &mut buf);
@@ -1164,11 +1347,12 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
 }
 
 /// English text through G2P and the phrase planner.
-/// `render text <out> ["Text."] [body] [--phones] [--profile file.json|preset:name]`
+/// `render text <out> ["Text."] [body] [--phones] [--profile file.json|preset:name] [--emotion neutral|happy|angry|sad|surprise]`
 pub fn text(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let mut pos: Vec<&str> = Vec::new();
     let mut phones = false;
     let mut profile_spec: Option<&str> = None;
+    let mut emotion_spec: Option<&str> = None;
     let mut i = 0;
     while i < a.len() {
         if a[i] == "--phones" {
@@ -1176,6 +1360,9 @@ pub fn text(ctx: &Ctx, a: &[String]) -> Result<(), String> {
             i += 1;
         } else if a[i] == "--profile" && i + 1 < a.len() {
             profile_spec = Some(a[i + 1].as_str());
+            i += 2;
+        } else if a[i] == "--emotion" && i + 1 < a.len() {
+            emotion_spec = Some(a[i + 1].as_str());
             i += 2;
         } else {
             pos.push(a[i].as_str());
@@ -1195,10 +1382,17 @@ pub fn text(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         Some(spec) => Some(load_profile(spec)?),
         None => None,
     };
+    let emotion = match emotion_spec {
+        Some(s) => Some(Emotion::parse(s).ok_or_else(|| {
+            format!("unknown emotion {s:?}; available: {}", Emotion::NAMES.join(", "))
+        })?),
+        None => None,
+    };
     let g = g2p()?;
     let t = Instant::now();
     let mix = body_mix(body_name)?;
-    let s = say_with_profile(&g, text, mix, profile.as_ref(), None)?;
+    let align = emotion.map(|e| AlignOverride { emotion: Some(e), ..Default::default() });
+    let s = say_with_profile(&g, text, mix, profile.as_ref(), align.as_ref())?;
     let ms = ms_since(t);
     println!("{}", s.shown);
     let file = wav_name(name);

@@ -130,6 +130,17 @@ class ChimeraProcessor extends AudioWorkletProcessor {
       case "spokenEnglish":
         x.engine_set_spoken_english(h, m.on ? 1 : 0);
         break;
+      case "cavityWeights": {
+        if (!m.bytes || m.bytes.length === 0) {
+          x.engine_set_cavity_weights(h, 0, 0);
+        } else {
+          const p = x.chimera_alloc(m.bytes.length);
+          new Uint8Array(this.mem, p, m.bytes.length).set(m.bytes);
+          x.engine_set_cavity_weights(h, p, m.bytes.length);
+          x.chimera_free(p, m.bytes.length);
+        }
+        break;
+      }
       case "speechTuning": {
         const v = this.values();
         for (const [k, val] of Object.entries(m.values)) {

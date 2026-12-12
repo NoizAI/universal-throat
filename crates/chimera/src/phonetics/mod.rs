@@ -139,6 +139,10 @@ pub struct Plan {
     pub gestures: Vec<Gesture>,
     pub segments: Vec<PlannedSegment>,
     pub end: f64,
+    /// Optional per-syllable glottal source dynamics spans `[t0, t1, d_oq, d_asym, d_asp]`
+    /// driven by `CHCF0002` `head_src` (`flags & 4`) or external prosody override.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub src_spans: Vec<[f64; 5]>,
 }
 
 /// A sung syllable.

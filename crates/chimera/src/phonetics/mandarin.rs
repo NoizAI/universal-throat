@@ -478,6 +478,8 @@ pub fn pinyin_syllable(py: &str, text: &str) -> Option<Syllable> {
 const ERHUA_AFTER: &str = "哪这那";
 /// 儿 after these is its own syllable (女儿 nǚ'ér, 婴儿, 孤儿, 托儿所): words for people.
 const ER_SYLLABLE_AFTER: &str = "女婴孤幼男健宠胎孙侄托";
+/// 儿 before these starts its own word (儿童 értóng, 儿子, 儿女, 儿歌, 儿科), never erhua.
+const ER_PREFIX_FOLLOW: &str = "童女子歌科媳孙戏话";
 
 /// Erhua: the syllable ends rhotic instead (一点儿 diǎnr, 哪儿 nǎr). A nasal coda gives way to
 /// the r, and a falling diphthong keeps its first vowel (块儿 kuàir → [kʰwaɻ]).
@@ -519,7 +521,9 @@ impl FrontEnd for Mandarin<'_> {
             // a word's own syllable (女儿, 婴儿, or a phrase reading it with a tone): lyrics' 儿 is
             // mostly erhua. The data marks 哪儿/这儿/那儿 toned and lacks 婴儿-type words, hence the lists.
             let prev = if i > 0 { Some(cs[i - 1]) } else { None };
+            let next = cs.get(i + 1).copied();
             let erhua = *c == '儿'
+                && !next.is_some_and(|nx| ER_PREFIX_FOLLOW.contains(nx))
                 && prev.is_some_and(|p| ERHUA_AFTER.contains(p) || (!ER_SYLLABLE_AFTER.contains(p) && (py == "er5" || !phrase)));
             if erhua {
                 if let Some(prev) = out.last_mut() {

@@ -4,7 +4,7 @@ import { useStore } from "../store.ts";
 import { useLatinLang } from "../latinLang.ts";
 import { speakText, speakPhrases, stopSpeaking, onPlan, currentPlan, spokenWordNow, speakingNow, preloadEnglishDict, useSpeech, READING_RATE, type SpeakLang } from "../speech.ts";
 import { mouthWords } from "../mouthWords.ts";
-import { tokenizeIpa } from "../../wasm/engine.ts";
+import { tokenizeIpa, type Emotion } from "../../wasm/engine.ts";
 import { Menu, Slider } from "./Controls.tsx";
 import { Chip, Screen } from "./Screen.tsx";
 import { LangPick } from "./LangPick.tsx";
@@ -175,7 +175,7 @@ export function SpeakRight() {
   const latinLang = useLatinLang((s) => s.lang);
   const setLatinLang = useLatinLang((s) => s.setLang);
   // kept in a store, so the plugin saves them with the project and reads them on the audio thread
-  const { text, ipa, lang, rate, spokenProfile, edit, setSpokenProfile, resetTuning } = useSpeech();
+  const { text, ipa, lang, rate, spokenProfile, emotion, edit, setSpokenProfile, setEmotion, resetTuning } = useSpeech();
   const setText = (v: string) => edit({ text: v });
   const setIpa = (v: boolean) => edit({ ipa: v });
   const setRate = (v: number) => edit({ rate: v });
@@ -219,7 +219,7 @@ export function SpeakRight() {
       await start();
       // the audio didn't start (the error shows on the bar): speaking would only light Stop
       if (!useStore.getState().started) return;
-      await speakText(text, { ipa, lang, body, rate, f0 });
+      await speakText(text, { ipa, lang, body, rate, f0, emotion });
     } finally {
       setBusy(false);
     }
@@ -252,6 +252,20 @@ export function SpeakRight() {
           options={[{ value: "", label: "Examples", disabled: true }, ...EXAMPLES[lang].map((ex) => ({ value: ex, label: ex }))]}
           onChange={(ex) => edit({ text: ex, ipa: false })}
         />
+        )}
+        {!inPlugin && !ipa && lang === "en" && (
+          <Menu
+            label="Emotion"
+            value={emotion}
+            options={[
+              { value: "neutral", label: "Neutral" },
+              { value: "happy", label: "Happy" },
+              { value: "angry", label: "Angry" },
+              { value: "sad", label: "Sad" },
+              { value: "surprise", label: "Surprise" },
+            ]}
+            onChange={(v) => setEmotion(v as Emotion)}
+          />
         )}
         <div className="act-slider">
           <Slider label="Rate" value={rate} min={0.5} max={1.8} onChange={setRate} format={(v) => `${v.toFixed(2)}×`} />

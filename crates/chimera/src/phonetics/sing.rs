@@ -408,7 +408,7 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
         }
         i = j + 1;
     }
-    Plan { gestures, segments, end }
+    Plan { gestures, segments, end, src_spans: Vec::new() }
 }
 
 /// Where the tongue body heads in a closing rhyme's vowel before its nasal coda closes, and how

@@ -42,6 +42,7 @@ from param_space import all_specs, profile_to_u, u_to_profile
 from predict_profile import predict_profile_from_targets, surrogate_optimize_profile
 from tts_losses import ModernTTSLossEngine, PersistentUTMOS, _effective_cpus
 from wild_clone import (
+    DEFAULT_ENCODER_V14,
     DEFAULT_WILD_ENCODER,
     measure_or_load_chimera_calibration,
     wild_clone_voice,
@@ -207,10 +208,10 @@ class VoiceCloneServerEngine:
                 self.loss_engine = ModernTTSLossEngine(load_wavlm_layers=False)
             conf_p = DEFAULT_CONFORMER if DEFAULT_CONFORMER.exists() else None
             if CHIMERA_BIN.exists() and self.daemon is None:
-                n_jobs = min(12, max(4, _effective_cpus()))
-                print(f"[VoiceClone Server] Warming Wave 3.2b anchor & PersistentRenderDaemon(jobs={n_jobs})...", flush=True)
+                n_jobs = min(14, max(4, _effective_cpus()))
+                print(f"[VoiceClone Server] Warming Wave 3.2b anchor & PersistentRenderDaemon(jobs={n_jobs}, fs=24000)...", flush=True)
                 measure_or_load_chimera_calibration(CHIMERA_BIN, conf_p)
-                self.daemon = PersistentRenderDaemon(CHIMERA_BIN, num_jobs=n_jobs, fs=32000, conformer_path=conf_p)
+                self.daemon = PersistentRenderDaemon(CHIMERA_BIN, num_jobs=n_jobs, fs=24000, conformer_path=conf_p)
             if self.utmos_scorer is None:
                 try:
                     self.utmos_scorer = PersistentUTMOS()
@@ -228,7 +229,7 @@ class VoiceCloneServerEngine:
         self,
         clips: list[tuple[bytes, str]] | bytes,
         filename: str = "voice.wav",
-        mode: str = "fast",
+        mode: str = "refine",
         sex: str = "auto",
         name: str = "",
     ) -> dict[str, Any]:
@@ -243,7 +244,7 @@ class VoiceCloneServerEngine:
         first_fn = clip_list[0][1]
         clean_stem = re.sub(r"[^a-zA-Z0-9_\-\u4e00-\u9fff ]+", "", (name or Path(first_fn).stem)).strip()[:28] or "Custom"
         sex_hint = sex if sex in ("male", "female") else None
-        mode_norm = "refine" if mode == "refine" else "fast"
+        mode_norm = "fast" if mode == "fast" else "refine"
         conf_p = DEFAULT_CONFORMER if DEFAULT_CONFORMER.exists() else None
 
         with tempfile.TemporaryDirectory(prefix="chimera_gui_clone_") as td:
@@ -256,9 +257,9 @@ class VoiceCloneServerEngine:
                 wav_paths.append(wp)
 
             with self.lock:
-                # Re-pick wild encoder in case newly trained checkpoint landed after boot
-                if self.wild_enc_path is None or not self.wild_enc_path.exists():
-                    self.wild_enc_path = pick_existing("", DEFAULT_WILD_ENCODERS)
+                # Re-pick legacy fallback checkpoints (v14 surrogate & encoder are auto-loaded by wild_clone_voice)
+                self.wild_enc_path = pick_existing("", DEFAULT_WILD_ENCODERS)
+                self.surr_path = pick_existing("", DEFAULT_SURROGATES)
                 if CHIMERA_BIN.exists() and self.daemon is not None:
                     prof, diag = wild_clone_voice(
                         wav_paths if len(wav_paths) > 1 else wav_paths[0],
@@ -357,6 +358,14 @@ def make_handler(engine: VoiceCloneServerEngine):
                     "encoder": engine.enc_path.name if engine.enc_path else None,
                     "wildEncoder": engine.wild_enc_path.name if engine.wild_enc_path else None,
                     "surrogate": engine.surr_path.name if engine.surr_path else None,
+                    "surrogateV10": "surrogate_v10_bm.pt" if (REPO / "out/hill/voice-clone-v9/surrogate_v10_bm.pt").exists() else None,
+                    "surrogateV11": "surrogate_v11_wide.pt" if (REPO / "out/hill/voice-clone-v9/surrogate_v11_wide.pt").exists() else None,
+                    "surrogateV12": "surrogate_v12.pt" if (REPO / "out/hill/voice-clone-v9/surrogate_v12.pt").exists() else None,
+                    "surrogateV13": "surrogate_v13.pt" if (REPO / "out/hill/voice-clone-v9/surrogate_v13.pt").exists() else None,
+                    "surrogateV14": "surrogate_v14_simo.pt" if (REPO / "out/hill/voice-clone-v9/surrogate_v14_simo.pt").exists() else None,
+                    "encoderV14": "encoder_v14_simo.pt" if DEFAULT_ENCODER_V14.exists() else None,
+                    "speakerSimModel": "WavLM-Large-ECAPA-SV (Seed-TTS-Eval SIM-o)" if (engine.loss_engine is not None and engine.loss_engine.sim_o_model is not None) else "ECAPA2",
+                    "vowelPhoneShift": (REPO / "tools/voice-clone/vowel_jacobian_cal_v2.json").exists() or (REPO / "tools/voice-clone/vowel_jacobian_cal.json").exists(),
                     "hasRefine": CHIMERA_BIN.exists(),
                 })
             else:
@@ -400,13 +409,13 @@ def make_handler(engine: VoiceCloneServerEngine):
                             b64 = b64.split(",", 1)[1]
                         if b64:
                             clips_payload.append((base64.b64decode(b64), str(req.get("filename", "voice.wav"))))
-                    mode = str(req.get("mode", "fast"))
+                    mode = str(req.get("mode", "refine"))
                     sex = str(req.get("sex", "auto"))
                     name = str(req.get("name", ""))
                 else:
                     if raw:
                         clips_payload.append((raw, qs.get("filename", ["voice.wav"])[0]))
-                    mode = qs.get("mode", ["fast"])[0]
+                    mode = qs.get("mode", ["refine"])[0]
                     sex = qs.get("sex", ["auto"])[0]
                     name = qs.get("name", [""])[0]
 

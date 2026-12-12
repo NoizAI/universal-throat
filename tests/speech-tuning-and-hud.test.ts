@@ -136,25 +136,31 @@ describe("engine_set_speech_tuning (WASM)", () => {
     expect(maxDiff).toBeGreaterThan(1e-3);
   });
 
-  test("all 6 CLONED_VOICE_PRESETS apply cleanly via WASM (87 slots + Chassis v8 planner) and render finite non-silent audio", async () => {
+  test("all 6 CLONED_VOICE_PRESETS apply cleanly via WASM (105 slots + Chassis v10 planner) and render finite non-silent audio", async () => {
     await initChimera(bytes);
-    const { CLONED_VOICE_PRESETS, profilePlanExtras } = await import("../src/ui/voicePresets.ts");
+    const { CLONED_VOICE_PRESETS, presetBodyMix, profilePlanExtras } = await import("../src/ui/voicePresets.ts");
     const { VOICE_PROFILE_KEYS } = await import("../src/wasm/types.ts");
     const { planPhrases, tokenizeIpa } = await import("../src/wasm/engine.ts");
-    expect(VOICE_PROFILE_KEYS.length).toBe(87);
+    expect(VOICE_PROFILE_KEYS.length).toBe(105);
     expect(VOICE_PROFILE_KEYS[85]).toBe("tailOq");
     expect(VOICE_PROFILE_KEYS[86]).toBe("oqDyn");
-    const v8Extras = profilePlanExtras({ vowelSpace: 1.2, breathDyn: 0.14, breathSpan: 1.5 });
+    expect(VOICE_PROFILE_KEYS[87]).toBe("foldLengthScale");
+    expect(VOICE_PROFILE_KEYS[98]).toBe("dynOpenDamp");
+    expect(VOICE_PROFILE_KEYS[99]).toBe("aspirationHz");
+    expect(VOICE_PROFILE_KEYS[104]).toBe("glottalSlitScale");
+    const v8Extras = profilePlanExtras({ vowelSpace: 1.2, breathDyn: 0.14, breathSpan: 1.5, stressedDurScale: 1.15 });
     expect(v8Extras.vowelSpace).toBe(1.2);
     expect(v8Extras.breathDyn).toBe(0.14);
     expect(v8Extras.breathSpan).toBe(1.5);
+    expect(v8Extras.stressedDurScale).toBe(1.15);
     expect(CLONED_VOICE_PRESETS.length).toBe(6);
     const mod = new WebAssembly.Module(bytes);
     const phrase = [{ segments: tokenizeIpa("ðə ˈbɝtʃ kəˈnu"), intonation: "statement" as const, pause: 0.2 }];
     for (const preset of CLONED_VOICE_PRESETS) {
+      const body = presetBodyMix(preset);
       const x = new WebAssembly.Instance(mod, {}).exports as { memory: WebAssembly.Memory } & Record<string, Fn>;
       const h = x.engine_new(48000);
-      if (preset.body === "female") x.engine_set_body(h, 1, 0);
+      if (body.female > 0 || body.child > 0) x.engine_set_body(h, body.female, body.child);
       x.engine_set_spoken_english(h, 1);
       const vals = new Float64Array(x.memory.buffer, x.engine_values(h), 128).fill(NaN);
       for (const [k, v] of Object.entries(preset.profile)) {
@@ -176,8 +182,7 @@ describe("engine_set_speech_tuning (WASM)", () => {
       expect(energy).toBeGreaterThan(1e-5);
       x.engine_free(h);
 
-      // Verify Chassis v5 planner extras (vowelAffine / f0Decl / vowelDurScale / endBreath) plan cleanly via WASM
-      const body = preset.body === "female" ? { female: 1, child: 0 } : { female: 0, child: 0 };
+      // Verify Chassis v9-phys planner extras (vowelAffine / f0Decl / vowelDurScale / endBreath) plan cleanly via WASM
       const extras = profilePlanExtras(preset.profile);
       expect(extras.vowelAffine).toBeDefined();
       expect(extras.f0Decl).toBeDefined();
@@ -201,9 +206,9 @@ describe("Spoken-English tuning presets & BiomechTracker", () => {
     expect(male.chinkScale).toBe(0);
     expect(male.oqOffset).toBe(-0.10);
     expect(female.oqOffset).toBe(-0.08);
-    expect(male.articZeta).toBe(1.15);
+    expect(male.articZeta).toBe(1.10);
     expect(male.lipRad).toBe(1.35);
-    expect(male.f0PerCm).toBe(0.45);
+    expect(male.f0PerCm).toBe(0.525);
     useSpeech.getState().syncBodyOq({ female: 1, child: 0 });
     expect(useSpeech.getState().tuning.oqOffset).toBe(-0.08);
     useSpeech.getState().syncBodyOq({ female: 0, child: 0 });
@@ -610,5 +615,24 @@ describe("Spoken-English tuning presets & BiomechTracker", () => {
     expect(tweaked.profile.brightness!).toBeGreaterThan(base.brightness!);
     setBuiltinVoiceTweaks(id, DEFAULT_VOICE_TWEAKS);
     expect(voicePresetById(id)!.profile.pharynxScale).toBe(base.pharynxScale);
+  });
+
+  test("applyEmotion resolves physically via WASM and speakText accepts emotion", async () => {
+    await initChimera(bytes);
+    const { applyEmotion, READING_RATE_CHECK } = await (async () => {
+      const e = await import("../src/wasm/engine.ts");
+      const s = await import("../src/ui/speech.ts");
+      return { applyEmotion: e.applyEmotion, READING_RATE_CHECK: s.READING_RATE };
+    })();
+    expect(READING_RATE_CHECK).toBe(1.02);
+    const neut = applyEmotion(undefined, "neutral", true);
+    expect(neut.pressure).toBeUndefined();
+    const happy = applyEmotion(undefined, "happy", true);
+    expect(happy.f0Hz!).toBeGreaterThan(210);
+    expect(happy.vowelLipRound!).toBeLessThan(0.9);
+    const sad = applyEmotion(undefined, "sad", false);
+    expect(sad.rate!).toBeLessThan(0.85);
+    expect(sad.epilarynx!).toBeLessThan(0.65);
+    expect(() => applyEmotion(undefined, "bogus" as any, false)).toThrow();
   });
 });

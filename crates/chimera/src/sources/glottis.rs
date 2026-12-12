@@ -91,6 +91,21 @@ pub struct GlottisParams {
     pub oq_dyn: f64,
     /// Physiological CT-muscle vocal-fold thinning above 180 Hz: d(OQ)/d(log2(f0/180)) (`0.0` = bit-identical off).
     pub high_f0_oq: f64,
+    /// Mucosal-wave closing-edge acceleration asymmetry relative to baseline 0.58 (`-0.58..0.40`; 0 = bit-identical).
+    pub glottal_return_asym: f64,
+    /// Instantaneous transglottal pressure fold-edge compliance coupling (`-0.40..1.00`; 0 = bit-identical).
+    pub subglottal_couple: f64,
+    /// Low-F0 alternating mucosal period-2 / return-phase chest texture (`0.0..0.45`; 0 = bit-identical).
+    pub chest_subharm: f64,
+    /// Open-vowel gate (`0.0` during tight obstruents/CV onsets .. `1.0` during open voiced vowels).
+    /// Default `1.0` keeps legacy behavior bit-identical.
+    pub vowel_gate: f64,
+    /// Obstruent & CV-onset glottal closure protection (`0.0..1.0`; 0 = bit-identical).
+    pub obstruent_protect: f64,
+    /// Asymptotic high-F0 (>180 Hz) OQ ceiling & zipper scaling (`0.0` = legacy linear clamp, `1.0` = smooth cap).
+    pub high_f0_smooth: f64,
+    /// Effort-coupled dynamic `glottal_return_asym` modulation (`-0.5..+0.5`; 0 = bit-identical).
+    pub syll_asym_dyn: f64,
 }
 
 pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
@@ -128,6 +143,13 @@ pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
     open_skew: 1.0,
     oq_dyn: 1.0,
     high_f0_oq: 0.0,
+    glottal_return_asym: 0.0,
+    subglottal_couple: 0.0,
+    chest_subharm: 0.0,
+    vowel_gate: 1.0,
+    obstruent_protect: 0.0,
+    high_f0_smooth: 0.0,
+    syll_asym_dyn: 0.0,
 };
 
 #[derive(Clone, Debug)]
@@ -177,6 +199,10 @@ pub struct ParametricGlottis {
     zip_slope_end: f64,
     zip_post: f64,
     zip_open_skew: f64,
+    zip_close_a1: f64,
+    zip_close_a2: f64,
+    zip_alt_oq: f64,
+    zip_alt_fil: f64,
     dp_acc: f64,
     dp_cnt: u32,
     dp_cycle: f64,
@@ -226,6 +252,10 @@ impl ParametricGlottis {
             zip_slope_end: 0.5 * PI * 0.78,
             zip_post: 0.0,
             zip_open_skew: 1.0,
+            zip_close_a1: 0.42,
+            zip_close_a2: 0.58,
+            zip_alt_oq: 0.0,
+            zip_alt_fil: 1.0,
             dp_acc: 0.0,
             dp_cnt: 0,
             dp_cycle: 6.4 * CM_H2O,
@@ -242,6 +272,8 @@ impl ParametricGlottis {
         self.dp_cnt = 0;
         self.dp_cycle = 6.4 * CM_H2O;
         self.zip_ready = false;
+        self.zip_alt_oq = 0.0;
+        self.zip_alt_fil = 1.0;
     }
 
     /// One-pole rate of the voicing gate (Hz). The constructor uses [`DEFAULT_VOICE_POLE_HZ`].
@@ -292,6 +324,11 @@ impl ParametricGlottis {
             self.phase -= 1.0;
             self.cycle_index += 1;
             let alt = if self.cycle_index & 1 == 1 { 1.0 } else { -1.0 };
+            let chest_sub = if p.chest_subharm > 0.0 {
+                p.chest_subharm * smoothstep(210.0, 105.0, self.f0_now)
+            } else {
+                0.0
+            };
             let mut chaos_p = 0.0;
             let mut chaos_a = 0.0;
             if p.chaos > 0.0 {
@@ -304,9 +341,16 @@ impl ParametricGlottis {
                 chaos_p = 0.45 * p.chaos * dev;
                 chaos_a = 1.1 * p.chaos * dev;
             }
-            self.cycle_period_scale = 1.0 + p.jitter * self.rng.gauss() + p.diplophonia * 0.08 * alt + chaos_p;
+            self.cycle_period_scale = 1.0 + p.jitter * self.rng.gauss() + (p.diplophonia * 0.08 + chest_sub * 0.028) * alt + chaos_p;
             self.cycle_period_scale = clamp(self.cycle_period_scale, 0.55, 1.8);
-            self.cycle_amp = js_max(0.12, 1.0 + p.shimmer * self.rng.gauss() - p.diplophonia * 0.35 * (if alt > 0.0 { 1.0 } else { 0.0 }) + chaos_a);
+            self.cycle_amp = js_max(0.12, 1.0 + p.shimmer * self.rng.gauss() - (p.diplophonia * 0.35 + chest_sub * 0.18) * (if alt > 0.0 { 1.0 } else { 0.0 }) + chaos_a);
+            if p.chest_subharm > 0.0 {
+                self.zip_alt_oq = -0.045 * chest_sub * alt;
+                self.zip_alt_fil = 1.0 + 0.25 * chest_sub * alt;
+            } else {
+                self.zip_alt_oq = 0.0;
+                self.zip_alt_fil = 1.0;
+            }
             if p.kinematic_zipper {
                 if self.dp_cnt > 16 {
                     self.dp_cycle = self.dp_acc / self.dp_cnt as f64;
@@ -355,7 +399,10 @@ impl ParametricGlottis {
             }
             pl
         };
-        let _ = &mut pulse;
+        if p.subglottal_couple != 0.0 && pulse > 0.0 {
+            let dp_ac = clamp((dp - self.dp_sm) * (1.0 / (6.4 * CM_H2O)), -1.2, 1.2);
+            pulse = clamp(pulse * (1.0 + p.subglottal_couple * 0.25 * dp_ac), 0.0, 1.35);
+        }
         let effort_scale = 0.45 + 0.75 * p.effort;
         let sc = self.sm_coef;
         self.amp_sm += sc * (p.amplitude * effort_scale - self.amp_sm);
@@ -389,11 +436,18 @@ impl ParametricGlottis {
             0.0
         };
 
+        let obs_scale = if p.obstruent_protect > 0.0 {
+            1.0 - clamp(p.obstruent_protect, 0.0, 1.0) * (1.0 - clamp(p.vowel_gate, 0.0, 1.0))
+        } else {
+            1.0
+        };
+        let eff_dp_drop = dp_drop * obs_scale;
+        let eff_v_soft = v_soft * obs_scale;
         let (mut oq_mean, sharp_dyn, dyn_zip, dyn_fil) = if p.oq_dyn == 1.0 {
             let oqm = clamp(
                 oq_base
-                    + headroom * p.dp_couple * (0.24 * dp_drop - 0.06 * dp_lift)
-                    + headroom * p.onset_couple * (0.18 * v_soft)
+                    + headroom * p.dp_couple * (0.24 * eff_dp_drop - 0.06 * dp_lift)
+                    + headroom * p.onset_couple * (0.18 * eff_v_soft)
                     - (if tc != 0.0 {
                         // Use downward adduction headroom when pitch-accenting upward so high-OQ
                         // female voices retain full H1-H2 dynamic swing without clipping to whisper.
@@ -406,17 +460,17 @@ impl ParametricGlottis {
                 0.93,
             );
             let sdyn = 0.12 * eff_delta
-                - p.dp_couple * (0.26 * dp_drop - 0.08 * dp_lift)
-                - p.onset_couple * (0.22 * v_soft);
-            let dz = 1.0 + p.dp_couple * (0.65 * dp_drop - 0.15 * dp_lift) + p.onset_couple * (0.55 * v_soft);
-            let df = 1.0 + p.dp_couple * (0.50 * dp_drop - 0.12 * dp_lift) + p.onset_couple * (0.45 * v_soft);
+                - p.dp_couple * (0.26 * eff_dp_drop - 0.08 * dp_lift)
+                - p.onset_couple * (0.22 * eff_v_soft);
+            let dz = 1.0 + p.dp_couple * (0.65 * eff_dp_drop - 0.15 * dp_lift) + p.onset_couple * (0.55 * eff_v_soft);
+            let df = 1.0 + p.dp_couple * (0.50 * eff_dp_drop - 0.12 * dp_lift) + p.onset_couple * (0.45 * eff_v_soft);
             (oqm, sdyn, dz, df)
         } else {
             let d = clamp(p.oq_dyn, 0.40, 2.40);
             let hr_dn = clamp((oq_base - 0.32) / 0.30, 0.25, 1.0);
-            let dp_term = p.dp_couple * (0.24 * dp_drop - 0.14 * dp_lift);
+            let dp_term = p.dp_couple * (0.24 * eff_dp_drop - 0.14 * dp_lift);
             let hr_dp = if dp_term < 0.0 { hr_dn } else { headroom };
-            let on_term = p.onset_couple * (0.18 * v_soft);
+            let on_term = p.onset_couple * (0.18 * eff_v_soft);
             let hr_on = if on_term < 0.0 { hr_dn } else { headroom };
             let tc_term = if tc != 0.0 {
                 let hr_tc = if tc > 0.0 { clamp((oq_base - 0.34) / 0.30, 0.25, 1.0) } else { headroom };
@@ -427,15 +481,29 @@ impl ParametricGlottis {
             let oqm = clamp(oq_base + d * (hr_dp * dp_term + hr_on * on_term - tc_term), 0.22, 0.93);
             let sdyn = d
                 * (0.12 * eff_delta
-                    - p.dp_couple * (0.26 * dp_drop - 0.14 * dp_lift)
-                    - p.onset_couple * (0.22 * v_soft));
-            let dz = 1.0 + d * (p.dp_couple * (0.65 * dp_drop - 0.28 * dp_lift) + p.onset_couple * (0.55 * v_soft));
-            let df = 1.0 + d * (p.dp_couple * (0.50 * dp_drop - 0.24 * dp_lift) + p.onset_couple * (0.45 * v_soft));
+                    - p.dp_couple * (0.26 * eff_dp_drop - 0.14 * dp_lift)
+                    - p.onset_couple * (0.22 * eff_v_soft));
+            let dz = 1.0 + d * (p.dp_couple * (0.65 * eff_dp_drop - 0.28 * dp_lift) + p.onset_couple * (0.55 * eff_v_soft));
+            let df = 1.0 + d * (p.dp_couple * (0.50 * eff_dp_drop - 0.24 * dp_lift) + p.onset_couple * (0.45 * eff_v_soft));
             (oqm, sdyn, dz, df)
         };
         oq_mean = js_min(0.94, oq_mean + p.open_with_abduction * js_max(0.0, self.static_sm - p.chink));
+        if self.zip_alt_oq != 0.0 {
+            oq_mean = clamp(oq_mean + self.zip_alt_oq, 0.22, 0.94);
+        }
         if p.high_f0_oq > 0.0 && f0_ref > 180.0 {
-            oq_mean = clamp(oq_mean + p.high_f0_oq * log2(f0_ref / 180.0), 0.22, 0.93);
+            let hi_oct = log2(f0_ref / 180.0);
+            if p.high_f0_smooth > 0.0 {
+                // Smooth asymptotic ceiling (~0.855) prevents high-F0 sopranos (>215 Hz) and
+                // Happy/Surprise emotions from slamming into zero closed phase (0.93).
+                let s = clamp(p.high_f0_smooth, 0.0, 1.0);
+                let lin = clamp(oq_mean + p.high_f0_oq * hi_oct, 0.22, 0.93);
+                let room = js_max(0.0, 0.855 - oq_mean);
+                let sm_oq = clamp(oq_mean + room * (1.0 - exp(-2.0 * p.high_f0_oq * hi_oct)), 0.22, 0.875);
+                oq_mean = lin + (sm_oq - lin) * s;
+            } else {
+                oq_mean = clamp(oq_mean + p.high_f0_oq * hi_oct, 0.22, 0.93);
+            }
         }
         if p.fry > 0.0 {
             // High-speed glottography (#190): physiological creak sits near OQ 0.14–0.18, not 0.28.
@@ -458,12 +526,35 @@ impl ParametricGlottis {
         // early in closing (preserving warm H1-H2) then accelerates 1.58x into vocal-fold collision
         // for a crisp physiological GCI excitation impulse.
         const CLOSE_ACCEL: f64 = 0.58;
-        let slope_end = 0.5 * PI * sharp * (1.0 + CLOSE_ACCEL);
+        let dyn_asym = if p.syll_asym_dyn != 0.0 {
+            p.syll_asym_dyn * clamp(eff_delta * 2.2 - 0.5 * eff_dp_drop, -0.8, 0.8) * obs_scale
+        } else {
+            0.0
+        };
+        let eff_asym = p.glottal_return_asym + dyn_asym;
+        let slope_end = if eff_asym == 0.0 {
+            self.zip_close_a1 = 0.42;
+            self.zip_close_a2 = 0.58;
+            0.5 * PI * sharp * (1.0 + CLOSE_ACCEL)
+        } else {
+            let accel = clamp(CLOSE_ACCEL + eff_asym, 0.0, 0.98);
+            self.zip_close_a1 = 1.0 - accel;
+            self.zip_close_a2 = accel;
+            0.5 * PI * sharp * (1.0 + accel)
+        };
 
         // Convert physical zipper closure duration (ms) & contact fillet (ms) into phase units via f0
         // so the spectral rolloff knee f_c ≈ 0.44 / zip_ms stays invariant across Male 85–130 Hz & Female 165–220 Hz!
-        let mut zip_ms = clamp(p.zipper_wedge * (1.0 - 0.30 * eff_delta + 0.8 * sd) * js_max(0.50, dyn_zip), 0.04, 1.30);
-        let mut fil_ms = clamp(p.return_fillet_ms * (1.0 - 0.25 * eff_delta) * js_max(0.50, dyn_fil), 0.02, 0.85);
+        let hi_zip = if p.high_f0_smooth > 0.0 && f0_ref > 195.0 {
+            1.0 / (1.0 + 0.35 * clamp(p.high_f0_smooth, 0.0, 1.0) * log2(f0_ref / 195.0))
+        } else {
+            1.0
+        };
+        let mut zip_ms = clamp(p.zipper_wedge * hi_zip * (1.0 - 0.30 * eff_delta + 0.8 * sd) * js_max(0.50, dyn_zip), 0.04, 1.30);
+        let mut fil_ms = clamp(p.return_fillet_ms * hi_zip * (1.0 - 0.25 * eff_delta) * js_max(0.50, dyn_fil), 0.02, 0.85);
+        if self.zip_alt_fil != 1.0 {
+            fil_ms = clamp(fil_ms * self.zip_alt_fil, 0.02, 0.85);
+        }
         if tc != 0.0 {
             zip_ms = clamp(zip_ms * clamp(1.0 - 0.40 * tc, 0.50, 1.75), 0.04, 1.30);
             fil_ms = clamp(fil_ms * clamp(1.0 - 0.50 * tc, 0.45, 1.85), 0.02, 0.85);
@@ -528,7 +619,7 @@ impl ParametricGlottis {
             } else {
                 let u = (ph - tp) * self.zip_inv_tc[i];
                 let raw = if u <= 1.0 {
-                    let ua = u * (0.42 + 0.58 * u);
+                    let ua = u * (self.zip_close_a1 + self.zip_close_a2 * u);
                     one_m_sharp * (0.5 + 0.5 * cos(PI * ua)) + sharp * cos(0.5 * PI * ua)
                 } else {
                     js_max(-2.0, -slope_end * (u - 1.0))

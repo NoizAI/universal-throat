@@ -276,7 +276,7 @@ def main() -> None:
     ap.add_argument("--stage1-iters", type=int, default=8)
     ap.add_argument("--polish-iters", type=int, default=3)
     ap.add_argument("--pop", type=int, default=12)
-    ap.add_argument("--utmos-floor", type=float, default=4.02)
+    ap.add_argument("--utmos-floor", type=float, default=3.98)
     ap.add_argument("--utmos-weight", type=float, default=1.8)
     ap.add_argument("--daemon-fs", type=int, default=48000)
     ap.add_argument("--fit-rate", action="store_true")
@@ -284,7 +284,7 @@ def main() -> None:
     ap.add_argument("--no-conformer", action="store_true")
     ap.add_argument("--speakers", nargs="*", default=None, help="Optional subset of speaker IDs (e.g. FA ML)")
     ap.add_argument("--fit-utts", type=int, default=16, help="Total disjoint enrollment clips for analytical vowel cal & centroids (default 16)")
-    ap.add_argument("--cma-utts", type=int, default=4, help="Core enrollment clips rendered per CMA-ES candidate (default 4)")
+    ap.add_argument("--cma-utts", type=int, default=6, help="Core enrollment clips rendered per CMA-ES candidate (default 6)")
     ap.add_argument("--no-vowel-cal", action="store_true", help="Disable Stage 2.5 analytical per-vowel calibration")
     ap.add_argument("--skip-cma", action="store_true", help="Only evaluate zero-shot encoder & surrogate (skip CMA-ES)")
     ap.add_argument("--jobs", type=int, default=_effective_cpus())
@@ -448,7 +448,7 @@ def main() -> None:
                         verbose=True,
                     )
                     clone_times_s[spk] = round(time.time() - t_c0, 2)
-                    pareto_tgts = fit_tgts[cma_n : cma_n + 6] if len(fit_tgts) >= cma_n + 4 else fit_tgts[: min(6, len(fit_tgts))]
+                    pareto_tgts = fit_tgts[cma_n : cma_n + 10] if len(fit_tgts) >= cma_n + 4 else fit_tgts[: min(10, len(fit_tgts))]
                     best_bal = select_pareto_profile(
                         best_max,
                         pareto_tgts,

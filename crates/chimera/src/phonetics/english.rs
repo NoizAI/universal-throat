@@ -406,6 +406,9 @@ fn is_wh_question(words: &[String]) -> bool {
 const ALT_EMBED: &str = "if whether because while although though unless since";
 
 fn choice_class(tag: Pos, w: &str) -> Option<u8> {
+    if listed("mine yours ours theirs hers his", w) {
+        return Some(5);
+    }
     if is_function_word(w) || is_aux_word(w) || is_wh_word(w) {
         return None;
     }
@@ -422,7 +425,7 @@ fn bare_alternative_or(said: &[String], tags: &[Pos]) -> Option<usize> {
     if tags.len() != said.len() || said.len() < 5 {
         return None;
     }
-    if !(is_aux_word(&said[0]) && listed("i you he she it we they", &said[1])) {
+    if !(is_aux_word(&said[0]) && listed("i you he she it we they this that these those", &said[1])) {
         return None;
     }
     let or_at = said.iter().rposition(|w| w == "or")?;

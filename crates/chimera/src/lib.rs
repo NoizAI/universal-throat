@@ -32,6 +32,7 @@ pub mod control {
 }
 
 pub mod voice {
+    pub mod cavity;
     pub mod human_airway;
     pub mod human_voice;
     pub mod profile;
