@@ -11,7 +11,7 @@ use chimera::math;
 use chimera::phonetics::beatbox::{self, BeatStep};
 use chimera::phonetics::conformer::{
     ConformerModel, EmotionProsodyConfig, ExternalProsodyOverride, ProsodyConfig,
-    apply_emotion_prosody, apply_external_override, sample_plan_f0_frames,
+    apply_emotion_prosody, apply_external_override, build_cavity_text_spans, sample_plan_f0_frames,
 };
 use chimera::phonetics::planner::{self, PhraseInput, PlanOptions};
 use chimera::phonetics::sing::{self, MelismaOptions, NoteOnOptions, SongOptions, SungNote};
@@ -290,6 +290,13 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
                     apply_emotion_prosody(&mut plan, &full_phrases, base_f0, &ep);
                 }
             }
+            if options.english_speech
+                && !options.ipa_input
+                && !options.sung.unwrap_or(false)
+                && !options.open_end.unwrap_or(false)
+            {
+                plan.cavity_spans = cavity_spans_for_inputs(&phrases, &plan);
+            }
             to_json(&plan)
         }
         "planPhrases" => {
@@ -362,6 +369,13 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
                     apply_emotion_prosody(&mut plan, &full_phrases, base_f0, &ep);
                 }
             }
+            if options.english_speech
+                && !options.ipa_input
+                && !options.sung.unwrap_or(false)
+                && !options.open_end.unwrap_or(false)
+            {
+                plan.cavity_spans = cavity_spans_for_inputs(&phrases, &plan);
+            }
             to_json(&plan)
         }
         "applyEmotion" => {
@@ -384,6 +398,19 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
         "leadIn" => Ok(json!(BeatPlayer::lead_in(&arg::<String>(req, "id")?, arg::<BodyMix>(req, "body")?))),
         _ => Err(format!("unknown fn {name}")),
     }
+}
+
+fn cavity_spans_for_inputs(phrases: &[PhraseInput], plan: &chimera::phonetics::Plan) -> Vec<[f64; 17]> {
+    let span_phrases: Vec<Phrase> = phrases
+        .iter()
+        .map(|p| Phrase {
+            segments: p.segments.clone(),
+            intonation: p.intonation.unwrap_or(chimera::phonetics::Intonation::Statement),
+            pause: p.pause.unwrap_or(0.3),
+            words: Vec::new(),
+        })
+        .collect();
+    build_cavity_text_spans(&span_phrases, plan)
 }
 
 /// Everything constant the UI needs: articulators, bodies, defaults, sound catalogues.

@@ -303,9 +303,9 @@ export class AudioEngine {
   }
 
   /** Send a gestural plan (times relative to now). Returns the request id. */
-  schedule(plan: { gestures: import("../wasm/types.ts").Gesture[]; segments: import("../wasm/types.ts").PlannedSegment[]; end: number }, replace = true): number {
+  schedule(plan: { gestures: import("../wasm/types.ts").Gesture[]; segments: import("../wasm/types.ts").PlannedSegment[]; end: number; srcSpans?: number[][]; cavitySpans?: number[][] }, replace = true): number {
     const id = ++this.speakId;
-    this.send({ type: "schedule", gestures: plan.gestures, segments: plan.segments, end: plan.end, id, replace });
+    this.send({ type: "schedule", gestures: plan.gestures, segments: plan.segments, end: plan.end, srcSpans: plan.srcSpans, cavitySpans: plan.cavitySpans, id, replace });
     return id;
   }
 
@@ -482,13 +482,20 @@ export class AudioEngine {
     this.send({ type: "spokenEnglish", on });
   }
 
-  /** Load or clear optional CHCV0001 causal WOLA acoustic cavity weights on the audio worklet. */
+  /** Load or clear optional CHCV0002 causal WOLA acoustic cavity weights on the audio worklet. */
   setCavityWeights(bytes: Uint8Array | null): void {
     if (inPlugin) return;
     if (bytes === this.cavityWeightsSent) return;
     this.cavityWeightsSent = bytes;
     this.flushPending();
     this.send({ type: "cavityWeights", bytes });
+  }
+
+  /** Set the spoken-English cavity emotion id (0=neutral, 1=happy, 2=angry, 3=sad, 4=surprise). */
+  setCavityEmotion(emoId: number): void {
+    if (inPlugin) return;
+    this.flushPending();
+    this.send({ type: "cavityEmotion", emoId });
   }
 
   /** Apply live spoken-English tuning variables (chink, OQ, Psub→F0, sheen, damping, walls, turbulence). */

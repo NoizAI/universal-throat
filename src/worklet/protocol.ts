@@ -20,8 +20,10 @@ export type ToWorklet =
   | { type: "source"; values: Partial<VoiceSource> }
   /** spoken-English voice profile (CLI `say_phrases`); off restores the constructor voice */
   | { type: "spokenEnglish"; on: boolean }
-  /** optional spoken-English CHCV0001 causal WOLA acoustic cavity weights */
+  /** optional spoken-English CHCV0002 causal WOLA acoustic cavity weights */
   | { type: "cavityWeights"; bytes: Uint8Array | null }
+  /** optional spoken-English cavity emotion id (0=neutral,1=happy,2=angry,3=sad,4=surprise) */
+  | { type: "cavityEmotion"; emoId: number }
   /** live overrides for the spoken-English physics & voice-quality stack */
   | { type: "speechTuning"; values: Partial<SpeechTuning> }
   /** pure-physical speaker identity profile (zero-allocation sculpting / cloning) */
@@ -30,7 +32,7 @@ export type ToWorklet =
   | { type: "gate"; level: number }
   | { type: "telemetry"; enabled: boolean }
   /** gestures planned on the main thread with times relative to "now" (the worklet adds its clock) */
-  | { type: "schedule"; gestures: Gesture[]; segments: PlannedSegment[]; end: number; id: number; replace: boolean; lead?: number }
+  | { type: "schedule"; gestures: Gesture[]; segments: PlannedSegment[]; end: number; srcSpans?: number[][]; cavitySpans?: number[][]; id: number; replace: boolean; lead?: number }
   | { type: "stopSpeech" }
   /** switch the active voice: "human" or a creature id */
   | { type: "creature"; id: string; params?: Record<string, number> }

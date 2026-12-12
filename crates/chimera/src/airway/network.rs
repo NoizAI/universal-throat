@@ -894,7 +894,7 @@ impl AirwayNetwork {
 
     /// Flanagan lip-baffle inertance multiplier (`1.0` = unmodified Flanagan radiation).
     pub fn set_lip_radiation_baffle(&mut self, baffle: f64) {
-        self.lip_rad_baffle = clamp(baffle, 0.45, 2.20);
+        self.lip_rad_baffle = clamp(baffle, 0.20, 2.20);
     }
 
     /// Enable physical Flanagan far-field pressure `p_lip / L_r = dU_L/dt` on the lip radiator.

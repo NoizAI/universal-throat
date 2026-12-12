@@ -271,7 +271,7 @@ pub unsafe extern "C" fn engine_set_spoken_english(h: *mut Handle, on: u32) {
     handle!(h).engine.set_spoken_english(on != 0);
 }
 
-/// Load or clear spoken-English `CHCV0001` causal WOLA acoustic cavity weights.
+/// Load or clear spoken-English `CHCV0002` causal WOLA acoustic cavity weights.
 /// Pass `ptr = null` or `len = 0` to clear. Returns 1 on success, 0 on parse failure.
 ///
 /// # Safety
@@ -291,6 +291,67 @@ pub unsafe extern "C" fn engine_set_cavity_weights(h: *mut Handle, ptr: *const u
         }
         Err(_) => 0,
     }
+}
+
+/// Upload per-syllable glottal source dynamics spans (`count` rows of 5 f64: `[t0, t1, d_oq, d_asym, d_asp]`)
+/// shifted by `t0_offset` (from `engine_schedule`). Pass `ptr = null` or `count = 0` to clear.
+///
+/// # Safety
+/// `h` must be a live handle and `ptr[..count * 5]` must be valid aligned f64 reads when non-empty.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_set_src_spans(h: *mut Handle, ptr: *const f64, count: usize, t0_offset: f64) {
+    let h = handle!(h);
+    if ptr.is_null() || count == 0 {
+        h.engine.set_src_spans(&[], 0.0);
+        return;
+    }
+    let raw = unsafe { core::slice::from_raw_parts(ptr, count * 5) };
+    let mut spans = Vec::with_capacity(count);
+    for i in 0..count {
+        let b = i * 5;
+        spans.push([raw[b], raw[b + 1], raw[b + 2], raw[b + 3], raw[b + 4]]);
+    }
+    h.engine.set_src_spans(&spans, t0_offset);
+}
+
+/// Upload per-segment causal text spans (`count` rows of 17 f64: `[t0, t1, f0..f14]`) for `CHCV0002`,
+/// shifted by `t0_offset` (from `engine_schedule`). Pass `ptr = null` or `count = 0` to clear.
+///
+/// # Safety
+/// `h` must be a live handle and `ptr[..count * 17]` must be valid aligned f64 reads when non-empty.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_set_cavity_spans(h: *mut Handle, ptr: *const f64, count: usize, t0_offset: f64) {
+    let h = handle!(h);
+    if ptr.is_null() || count == 0 {
+        h.engine.set_cavity_spans(&[], 0.0);
+        return;
+    }
+    let raw = unsafe { core::slice::from_raw_parts(ptr, count * 17) };
+    let mut spans = Vec::with_capacity(count);
+    for i in 0..count {
+        let b = i * 17;
+        let mut row = [0.0f64; 17];
+        row.copy_from_slice(&raw[b..b + 17]);
+        spans.push(row);
+    }
+    h.engine.set_cavity_spans(&spans, t0_offset);
+}
+
+/// Set spoken-English `CHCV0002` cavity emotion id (`0=neutral, 1=happy, 2=angry, 3=sad, 4=surprise`).
+///
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_set_cavity_emotion(h: *mut Handle, emo_id: u32) {
+    use chimera::voice::profile::Emotion;
+    let emo = match emo_id {
+        1 => Emotion::Happy,
+        2 => Emotion::Angry,
+        3 => Emotion::Sad,
+        4 => Emotion::Surprise,
+        _ => Emotion::Neutral,
+    };
+    handle!(h).engine.set_cavity_emotion(emo);
 }
 
 /// Spoken-English live tuning overrides in the value area (NaN: unchanged):

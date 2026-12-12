@@ -143,6 +143,10 @@ pub struct Plan {
     /// driven by `CHCF0002` `head_src` (`flags & 4`) or external prosody override.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub src_spans: Vec<[f64; 5]>,
+    /// Optional `CHCV0002` text-conditioning spans `[t0, t1, f0..f14]`.
+    /// JSON key is `cavitySpans`. Empty unless a caller fills them after prosody.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cavity_spans: Vec<[f64; 17]>,
 }
 
 /// A sung syllable.

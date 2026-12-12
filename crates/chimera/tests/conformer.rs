@@ -376,9 +376,9 @@ fn chcf0002_head_src_and_multiplicative_breath_preserve_declination_and_stabilit
 }
 
 #[test]
-fn chcf0002_chcv0001_cavity_loads_holds_at_16khz_and_bypasses_when_spoken_off() {
+fn chcf0002_chcv0002_cavity_loads_holds_at_16khz_and_bypasses_when_spoken_off() {
     let (model, g2p) = load_model_and_g2p();
-    assert!(model.has_cavity(), "expected CHCF0002 model to carry CHCV0001 cavity weights (flags & 8)");
+    assert!(model.has_cavity(), "expected CHCF0002 model to carry CHCV0002 cavity weights (flags & 8)");
     let cav = model.cavity().expect("cavity weights");
     assert!(cav.as_bytes().starts_with(chimera::voice::cavity::CAVITY_MAGIC));
 

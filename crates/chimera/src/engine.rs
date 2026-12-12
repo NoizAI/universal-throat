@@ -17,7 +17,7 @@ use crate::creatures::voice::{CreatureTelemetry, CreatureVoice};
 use crate::phonetics::beatbox::{BeatStep, MAX_SOUND_GESTURES};
 use crate::voice::cavity::CavityWeights;
 use crate::voice::human_voice::{HumanVoice, SourcePatch, SpeechTuningPatch, VoiceTelemetry, oversample_for};
-use crate::voice::profile::VoiceProfile;
+use crate::voice::profile::{Emotion, VoiceProfile};
 use std::sync::Arc;
 
 /// Samples per sub-block: the browser's render quantum, kept for every host.
@@ -250,6 +250,41 @@ impl Engine {
         }
         self.voice.schedule(&self.scratch);
         off
+    }
+
+    /// Shift per-syllable glottal source spans onto the voice clock by `t0_offset`
+    /// (the value [`Self::schedule`] returns) and upload them.
+    pub fn set_src_spans(&mut self, spans: &[[f64; 5]], t0_offset: f64) {
+        let shifted: Vec<[f64; 5]> = spans
+            .iter()
+            .map(|sp| {
+                let mut s = *sp;
+                s[0] += t0_offset;
+                s[1] += t0_offset;
+                s
+            })
+            .collect();
+        self.voice.set_src_spans(&shifted);
+    }
+
+    /// Shift `CHCV0002` text spans onto the voice clock by `t0_offset` and upload them.
+    /// Call after [`Self::schedule`] with `replace = true`, which clears spans via `cancel_score`.
+    pub fn set_cavity_spans(&mut self, spans: &[[f64; 17]], t0_offset: f64) {
+        let shifted: Vec<[f64; 17]> = spans
+            .iter()
+            .map(|sp| {
+                let mut s = *sp;
+                s[0] += t0_offset;
+                s[1] += t0_offset;
+                s
+            })
+            .collect();
+        self.voice.set_cavity_spans(&shifted);
+    }
+
+    /// Spoken emotion one-hot for the live cavity (`Neutral` = 0 … `Surprise` = 4).
+    pub fn set_cavity_emotion(&mut self, emotion: Emotion) {
+        self.voice.set_cavity_emotion(emotion);
     }
 
     pub fn stop_speech(&mut self) {

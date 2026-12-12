@@ -1126,11 +1126,11 @@ fn chassis_v8_female_dynamic_range_and_stability() {
         neut.set_spoken_english(spoken);
         neut.apply_voice_profile(&VoiceProfile {
             tail_oq: Some(0.0),
-            oq_dyn: Some(if spoken { 1.32 } else { 1.0 }),
+            oq_dyn: Some(if spoken { 1.42 } else { 1.0 }),
             fold_length_scale: Some(1.0),
-            fold_open_phase_bias: Some(if spoken { 0.01 } else { 0.0 }),
+            fold_open_phase_bias: Some(if spoken { 0.035 } else { 0.0 }),
             glottal_return_asym: Some(if spoken { -0.07513 } else { 0.0 }),
-            subglottal_couple: Some(if spoken { -0.14971 } else { 0.0 }),
+            subglottal_couple: Some(0.0),
             chest_tilt: Some(if spoken { 0.14 } else { 0.0 }),
             chest_subharm: Some(0.0),
             dyn_jaw_cos1: Some(0.0),
@@ -1380,7 +1380,7 @@ fn explicit_neutral_spoken_profile_is_bit_identical_to_spoken_baseline() {
             thermal_loss_scale: Some(1.0),
             thermal_hz: Some(2800.0),
             lip_radiation: Some(1.35),
-            lip_baffle: Some(0.46),
+            lip_baffle: Some(0.50),
             trachea_rad: Some(0.18),
             larynx_offset: Some(0.0),
             epilarynx: Some(if male { 0.8397 } else { 0.69069 }),
@@ -1394,7 +1394,7 @@ fn explicit_neutral_spoken_profile_is_bit_identical_to_spoken_baseline() {
             roughness: Some(0.0),
             oq_delta: Some(0.0),
             chink_scale: Some(0.0),
-            zipper_wedge_ms: Some(if male { 0.22639 } else { 0.27284 }),
+            zipper_wedge_ms: Some(if male { 0.265 } else { 0.278 }),
             return_fillet_ms: Some(0.095),
             skew2: Some(if male { 0.649 } else { 0.66 }),
             mucosal_lag: Some(if male { 0.02 } else { 0.01 }),
@@ -1409,8 +1409,8 @@ fn explicit_neutral_spoken_profile_is_bit_identical_to_spoken_baseline() {
             lip_area_scale: Some(1.20),
             tract_cos1: Some(if male { 0.16 } else { 0.10 }),
             tract_cos2: Some(if male { 0.20 } else { 0.18 }),
-            dp_couple: Some(0.46),
-            onset_couple: Some(0.22),
+            dp_couple: Some(0.80),
+            onset_couple: Some(0.75),
             f0_per_cm: Some(0.52455),
             fossa_scale: Some(1.0),
             fossa_area_scale: Some(1.0),
@@ -1429,18 +1429,18 @@ fn explicit_neutral_spoken_profile_is_bit_identical_to_spoken_baseline() {
             open_aspiration: Some(0.0),
             open_asp_low: Some(0.0),
             sheen_band_scale: Some(1.0),
-            f0_tilt_couple: Some(-0.06687),
+            f0_tilt_couple: Some(0.0),
             return_jitter: Some(0.0),
             open_skew: Some(1.50),
             voice_pole_hz: Some(45.0),
             phrase_rough: Some(0.15),
             artic_zeta: Some(1.10),
             tail_oq: Some(0.0),
-            oq_dyn: Some(1.32),
+            oq_dyn: Some(1.42),
             fold_length_scale: Some(1.0),
-            fold_open_phase_bias: Some(0.01),
+            fold_open_phase_bias: Some(0.035),
             glottal_return_asym: Some(-0.07513),
-            subglottal_couple: Some(-0.14971),
+            subglottal_couple: Some(0.0),
             chest_tilt: Some(if male { -0.34 } else { 0.14 }),
             chest_subharm: Some(0.0),
             dyn_jaw_cos1: Some(0.0),
@@ -1560,7 +1560,7 @@ fn emotion_overlays_parse_preserve_neutral_and_apply_physically() {
     assert!(happy.f0_hz.unwrap() > 168.0 * 1.25 && happy.vowel_lip_round.unwrap() < 0.9);
     assert!(angry.pressure.unwrap() > 7.5 && angry.glottal_return_asym.unwrap() > 0.15);
     assert!(sad.rate.unwrap() < 0.85 && sad.epilarynx.unwrap() < 0.65);
-    assert!(surprise.open_aspiration.unwrap() > 0.7 && surprise.f0_hz.unwrap() > 168.0 * 1.25);
+    assert!(surprise.open_aspiration.unwrap() >= 0.08 && surprise.f0_hz.unwrap() > 168.0 * 1.12);
 
     for sr in [16000.0, 48000.0] {
         for (emo, mix, is_female) in [

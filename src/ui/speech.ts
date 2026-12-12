@@ -228,6 +228,8 @@ export function transcribe(phrases: { segments: Segment[]; intonation?: string }
   return phrases.map((p) => p.segments.map((s) => (s.stress === 1 ? "ˈ" : s.stress === 2 ? "ˌ" : "") + s.ipa + (s.wordEnd ? " " : "")).join("").trim() + (p.intonation === "question" || p.intonation === "alternative" ? "?" : "")).join(" | ");
 }
 
+const EMO_IDS: Record<Emotion, number> = { neutral: 0, happy: 1, angry: 2, sad: 3, surprise: 4 };
+
 let activeBodyOverride: BodyMix | null = null;
 
 export function speakPhrases(
@@ -265,6 +267,7 @@ export function speakPhrases(
   }
   engine.setSpokenEnglish(useSpokenVoice);
   engine.setCavityWeights?.(applyWordTuning ? g2p.cavityBytes : null);
+  engine.setCavityEmotion?.(applyWordTuning && o.emotion ? EMO_IDS[o.emotion] : 0);
   engine.setSpeechTuning?.(o.tuning ?? st.tuning);
   let baseProfile: Partial<VoiceProfile> | undefined;
   const preset = st.voicePresetId !== "default" ? voicePresetById(st.voicePresetId) : undefined;
@@ -304,7 +307,13 @@ export function speakPhrases(
     ...(applyWordTuning && o.emotion && o.emotion !== "neutral" ? { emotion: o.emotion } : {}),
     t0: 0,
   });
-  const id = engine.schedule({ gestures: plan.gestures.map((g: Gesture) => ({ ...g, targets: { ...g.targets } })), segments: plan.segments, end: plan.end });
+  const id = engine.schedule({
+    gestures: plan.gestures.map((g: Gesture) => ({ ...g, targets: { ...g.targets } })),
+    segments: plan.segments,
+    end: plan.end,
+    srcSpans: plan.srcSpans,
+    cavitySpans: plan.cavitySpans,
+  });
   const intonations = phrases.map((p) => p.intonation ?? "statement");
   const hasFocus = phrases.some((p) => p.segments.some((s) => s.pitchRole === 1));
   current = { plan, offset: null, id, transcription: transcribe(phrases), intonations, hasFocus, words: wordSpans(phrases, plan) };
@@ -375,6 +384,14 @@ export async function speakText(text: string, o: { ipa: boolean; lang?: SpeakLan
       if (rawPhrases.length) {
         const preset = st.voicePresetId !== "default" ? voicePresetById(st.voicePresetId) : undefined;
         const female = (o.body.female ?? 0) >= 0.5 || o.f0 > 145;
+        // Primary path: Pure-Rust CHCF0002 (zero-auto-cut HeadPause + UTMOST 6-head incl. head_src + CHCV0002 hybrid WOLA)!
+        if (g2p.prosodyLoaded) {
+          const rustNeural = rephraseEnglishRaw(rawPhrases, female);
+          if (rustNeural && rustNeural.length) {
+            return speakPhrases(rustNeural, { ...o, ipaInput: false, englishSpeech: true });
+          }
+        }
+        // Fallback when local CHCF weights are unavailable: local GPU G384 server (/api/prosody-g384)
         const activeProfile =
           o.emotion && o.emotion !== "neutral"
             ? applyEmotion(preset?.profile, o.emotion, female)
@@ -400,11 +417,6 @@ export async function speakText(text: string, o: { ipa: boolean; lang?: SpeakLan
         });
         if (g384) {
           return speakPhrases(g384.phrases, { ...o, ipaInput: false, englishSpeech: true, preplanned: g384.plan });
-        }
-        // Offline fallback: Pure-Rust CHCF0002 zero-auto-cut HeadPause + 7-ch vowel prosody!
-        const rustNeural = rephraseEnglishRaw(rawPhrases, female);
-        if (rustNeural && rustNeural.length) {
-          return speakPhrases(rustNeural, { ...o, ipaInput: false, englishSpeech: true });
         }
       }
     }

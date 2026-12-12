@@ -408,6 +408,8 @@ export interface Plan {
   gestures: Gesture[];
   segments: PlannedSegment[];
   end: number;
+  srcSpans?: number[][];
+  cavitySpans?: number[][];
 }
 
 /** The language Latin-script words are read in: their script can't tell English, Turkish and

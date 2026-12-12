@@ -7,9 +7,9 @@
 *Zero audio samples. Zero neural vocoders. Real-time FDTD acoustics in Rust & WebAssembly.*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE)
-[![Engine: Rust + WASM](https://img.shields.io/badge/Engine-Rust%20%2B%20WASM%20(2.05%20MB)-000000.svg)](#architecture)
-[![Seed-TTS-Eval EN](https://img.shields.io/badge/Seed--TTS--Eval%20EN-2.66%25%20WER-10b981.svg)](#benchmarks)
-[![Studio UTMOS](https://img.shields.io/badge/Studio%2048kHz%20UTMOS-4.03%20M%20%2F%203.97%20F-10b981.svg)](#benchmarks)
+[![Engine: Rust + WASM](https://img.shields.io/badge/Engine-Rust%20%2B%20WASM%20(2.32%20MB)-000000.svg)](#architecture)
+[![Blind UTMOST qMOS](https://img.shields.io/badge/Blind%20UTMOST%20qMOS-3.822%20(Human%203.773)-10b981.svg)](#benchmarks)
+[![Babble+5 WER](https://img.shields.io/badge/Babble%2B5%20WER-16.67%25--17.00%25-10b981.svg)](#benchmarks)
 [![Deepfake V2](https://img.shields.io/badge/Deepfake%20Detector-0%25%20AI%20(100%25%20Real)-10b981.svg)](#benchmarks)
 [![Audio Thread](https://img.shields.io/badge/Audio%20Thread-0%20Alloc%20%7C%2016--96%20kHz-3b82f6.svg)](#3-engine-contract--real-time-footprint)
 
@@ -33,7 +33,7 @@ One physical substrate. Every vocal modality.
 
 | Modality | Control Front-End | Physical Emergence |
 | :--- | :--- | :--- |
-| **Speech** | English (CMUdict + 90 KB 7.4 µs POS tagger + 1.00 MB `CHGP0001` Neural G2P + 3.56 MB `CHCF0002` Conformer prosody), Turkish, Finnish, arbitrary IPA | Coarticulation, VOT, stop bursts, nasal assimilation, VISC, phrase-final creak |
+| **Speech** | English (CMUdict + 90 KB 7.4 µs POS tagger + 1.00 MB `CHGP0001` Neural G2P + 4.25 MB `CHCF0002` 6-head Conformer + `CHCV0002` 32-band hybrid causal WOLA + 5-Emotion overlays), Mandarin, Japanese, Turkish, Finnish, arbitrary IPA | Coarticulation, VOT, stop bursts, nasal assimilation, VISC, phrase-final creak, expressive prosody |
 | **Singing** | Lyrics fitted to melody or live MIDI across EN, TR, FI, KO (Hangul), JA (kana), RU | Legato glides, epilaryngeal ring/twang, pitch-coupled vocal-fold thinning, vibrato |
 | **Pure-Physical Voice Cloning** | **87-parameter anatomical `VoiceProfile` (~700 bytes JSON)** inverted from ~10 s of speech | Speaker identity encoded purely as vocal-tract geometry, wall impedance & glottal dynamics—zero stored audio |
 | **Beatbox** | Articulatory drum gestures & step sequencer | Kick, snare, hi-hat, lip bass, and ingressive sounds generated solely by closures & lip reeds |
@@ -48,7 +48,7 @@ One physical substrate. Every vocal modality.
 flowchart LR
     subgraph Frontends["Control & Articulatory Front-Ends (Off Audio Thread)"]
         Text["Text / IPA / Lyrics\nEN · TR · FI · KO · JA · RU"]
-        Prosody["Pure-Rust CHCF0002 Conformer (3.56 MB)\n+ CHGP0001 G2P (1.00 MB) + 90 KB POS"]
+        Prosody["Pure-Rust CHCF0002 6-Head Conformer + CHCV0002 (4.25 MB)\n+ CHGP0001 G2P (1.00 MB) + 90 KB POS"]
         Clone["Physical Voice Cloner\n10 s Audio → 87-dim .voice.json (~700 B)"]
         Live["3D CT Cutaway / MIDI / Beatbox"]
     end
@@ -58,7 +58,7 @@ flowchart LR
         Anat["2D/3D Anatomical Geometry → Area Function"]
         Src["Sources\nBirkholz–Titze Dynamic Zipper Glottis\nGardner–Mindlin Syrinx · Flow-Induced Valves"]
         FDTD["Branched Staggered-Grid FDTD Airway\n96–192 kHz · Borda–Carnot · Kolmogorov Jet\nSoft Walls · 650 Hz Mucosa · Side Cavities"]
-        Prop["Flanagan Lip Radiation + 3D Head Baffle\nTrachea Radiation · 3D Torso/Booth Propagation"]
+        Prop["Flanagan Lip Radiation + 3D Head Baffle\nTrachea Radiation · 3D Torso/Booth + CHCV0002 Causal WOLA"]
     end
 
     subgraph Surfaces["Surfaces & Telemetry (~60 Hz)"]
@@ -82,33 +82,45 @@ flowchart LR
 
 Solved directly in CGS fluid mechanics ($\rho = 1.14\times 10^{-3}\,\text{g/cm}^3$, $c = 35\,000\,\text{cm/s}$, $\mu = 1.86\times 10^{-4}\,\text{P}$) with **no waveform concatenation, no sample playback, and no neural vocoder**:
 
-1. **Dynamic Zipper Glottis**: Voicing-gated pitch-synchronous Birkholz–Titze longitudinal zipper closure, 1.58× LF-like accelerating mucosal closure, concave opening (`open_skew = 1.50`), Holmberg conversational modal OQ (`-0.10 M / -0.08 F`), CT-muscle vocal-fold thinning above 180 Hz, and low-OQ phrase-final creak.
+1. **Dynamic Zipper Glottis**: Voicing-gated pitch-synchronous Birkholz–Titze longitudinal zipper closure (`dp_couple = 0.80`, `onset_couple = 0.75`, `oq_dyn = 1.42`, `zipper_wedge = 0.265 M / 0.278 F`, `fold_open_phase_bias = 0.035`), 1.58× LF-like accelerating mucosal closure, concave opening (`open_skew = 1.50`), Holmberg conversational modal OQ (`-0.10 M / -0.08 F`), CT-muscle vocal-fold thinning above 180 Hz, and low-OQ phrase-final creak.
 2. **Pitch-Synchronous Glottal Jet Aspiration**: Reynolds-squared ($Re^2 - Re_c^2$) aerodynamic dipole aspiration modulated by real-time glottal flow rather than static additive noise.
 3. **Branched Staggered-Grid FDTD Airway**: Implicit quadratic Borda–Carnot nonlinear kinetic loss per branch, unconditionally stable across arbitrary constriction area ratios and **16–96 kHz** device sample rates.
 4. **Ishizaka–Flanagan Soft-Tissue + Rigid-Palate Walls**: Anatomically zoned yielding mass–spring–damper walls (`3.20 / 2200` pharynx, `2.10 / 1300` oral) plus **passive RC viscothermal boundary-layer wall loss** (`>2.8 kHz`, zero DC leak).
 5. **650 Hz Non-Radiated Pharyngeal Mucosal Resonator**: Second-order tissue absorber ($Q = 0.9$, $R = 18\,000\,\text{dyn}\cdot\text{s/cm}^3$) breaking past the inertial wall-admittance ceiling $1/(2\omega m)$ to eliminate synthetic 500–1000 Hz cavity boom.
 6. **4th-Order Kolmogorov Turbulent Dissipation + Incisor Obstacle Source**: Smooth aerodynamic cascade + 10.8 kHz lower-incisor sibilant cap for realistic `/s z ʃ ʒ/` and stop bursts.
 7. **Anatomical Side Cavities**: Open 3.8 kHz nasal tract, bilateral **piriform fossae** (0.80× female anatomical scaling), **epiglottic vallecula** (5.0–5.5 kHz antiresonance), **sphenoid sinus** (~1.0 kHz nasal resonance), and shorter female vocal-fold duct.
-8. **3D Finite-Head Baffle & Far-Field Radiation**: Physical Flanagan radiation ($\mathrm{d}U_L/\mathrm{d}t = p_{\text{lip}}/L_r$) with Levine–Schwinger 3D finite-head baffle (`0.62`), trachea/chest wall radiation, 13.5 kHz air absorption, and 12-image-source torso/booth early reflections.
+8. **3D Finite-Head Baffle & Far-Field Radiation**: Physical Flanagan radiation ($\mathrm{d}U_L/\mathrm{d}t = p_{\text{lip}}/L_r$) with Levine–Schwinger 3D finite-head baffle (`lipBaffle = 0.50`, range `0.20..2.20`), trachea/chest wall radiation, 13.5 kHz air absorption, and 12-image-source torso/booth early reflections.
+9. **Strictly-Causal 32-Band Hybrid WOLA Dynamic Acoustic Cavity (`CHCV0002`)**: Optional zero-phase linear frequency-domain cavity filter (`65–7600 Hz`, `hop = 8 ms`, `win = 32 ms`, 8 kHz-matched causal frame-RMS preservation, `d = 160` int8, voice-clock aligned `step_at`) conditioned on 68 causal audio features + 6 zero-overhead voice-profile channels (`sex, log2(f0/120), pharynxScale, oralScale, epilarynx, breathiness`) + 5 emotion one-hot channels + 16 causal text/phonetic/stress/position spans (`Plan.cavitySpans`). Active only in spoken English (`set_spoken_english(false)` remains bit-identical for singing, beatbox, and creatures); legacy `CHCV0001` has been retired.
 
 ---
 
 ## Benchmarks
 
-All numbers below are measured on unseen held-out test sets with **100% pure-physical FDTD audio synthesis** (zero neural vocoders, zero waveform post-EQ).
+All numbers below are measured on strictly unseen held-out test sets with **zero neural vocoders** (FDTD waveguide synthesis, plus the optional strictly-causal linear zero-phase `CHCV0002` dynamic cavity in spoken English).
 
-### 1. Speech Intelligibility, Noise Robustness & Realism
+### 1. Strict Unseen Blind UTMOST, Long-Form, Noise Robustness & Expressive Speech (`CHCF0002` GRPO + `CHCV0002`)
 
-| Benchmark | Metric | Day-1 Baseline | **Universal Throat (Current)** | Reference |
+Evaluated end-to-end at 48 kHz via native Rust CLI (`step3_blind_eval.py`, zero overlap with training sets):
+
+| Unseen Blind Suite | Metric | Previous (`CHCV0001`) | **Current (`CHCV0002` + GRPO)** | Human Reference |
 | :--- | :--- | :---: | :---: | :---: |
-| **Seed-TTS-Eval EN** *(1,088 unseen utts, `whisper-large-v3`)* | Mean / Corpus WER | — | **2.657% / 2.575%** *(80.0% perfect)* | Pure-Rust `CHCF0002` + `CHGP0001` |
-| **Studio 48 kHz TSP** *(18 Male unseen utts)* | UTMOS22 | 3.827 *(Wave 1)* | **4.033** *(Δ 0.066 from human)* | Studio Human: `4.099` |
-| **Studio 48 kHz TSP** *(18 Female unseen utts)* | UTMOS22 | 3.691 *(v8)* | **3.966** *(peak utt `4.21`)* | Studio Human: `~4.23` |
-| **Early Harvard / Nonsense Speech** | Whisper WER | 38.7% | **3.47% – 5.04%** *(Rep30 / D60 Clean)* | Human: `3.88%` |
-| **+5 dB 8-Speaker Babble Stress Test** *(LibriTTS-R)* | Whisper WER | 75.83% | **31.21% – 34.10%** | Human: `24.75%` |
-| **+5 dB Speech-Shaped Noise (SSN+5)** *(Rep30)* | WER / HuBERT ΔGOP | 39.60% / −0.65 | **14.16% / +0.295** *(beats human)* | Human: `11.56% / 0.00` |
-| **CSD 50-Song Singing Benchmark** | Composite Distance (↓) | 1.433 *(held 1.590)* | **0.557** *(0 missed notes)* | Real Singer: `0.00` |
+| **TSP-36 Default (M + F)** | UTMOST `qMOS` / `eMOS` / `UTMOS22` | `3.436 / 4.387 / 4.089` | **3.822 / 4.467 / 4.162** | Human: `3.773` *(+0.049 over human)* |
+| **TSP-36 Cloned Voices** | UTMOST `qMOS` / `eMOS` / `UTMOS22` | `3.371 / — / —` | **3.774 / 4.370 / 4.103** | Human: `3.773` *(clones match human)* |
+| **Subset-A Held-Out** | `qMOS` / `UTMOS22` / `SSN+5` / `Babble+5` | `3.537 / — / — / 20.33%` | **3.856 / 4.156 / 10.00% / 17.00%** | Babble+5 **−3.33 pp** |
+| **Seed-TTS Residual Prose** | `qMOS` / `UTMOS22` / `SSN+5` / `Babble+5` | `3.316 / — / — / 22.08%` | **3.734 / 4.164 / 13.75% / 16.67%** | Babble+5 **−5.41 pp** |
+| **LibriTTS-8 Long Prose (~3.9 s)** | UTMOST `qMOS` / `eMOS` / `UTMOS22` | `3.234 / — / —` | **3.629 / 4.352 / 4.040** | Human: `3.717` *(+0.395)* |
+| **Expr-66: Neutral / Angry** | `qMOS / eMOS` | `3.572/4.478` · `—/2.570` | **4.087/4.538** · **3.563/4.325** | Angry `eMOS` **+1.755** |
+| **Expr-66: Sad / Happy / Surprise** | `qMOS / eMOS` | `—` · `—` · `2.469/2.919` | **3.675/4.351** · **3.547/4.116** · **2.912/3.192** | Surprise `+0.443 q / +0.273 e` |
+| **Expr-66: Question / Exclamation** | `qMOS / eMOS` | `2.982/—` · `2.750/3.086` | **3.377/4.052** · **3.037/3.747** | `+0.395 q` / `+0.661 e` |
+| **Glottal Source Acoustics** | `HNR` / `crest` / `H1−H2 std` | `11.4 / 17.5 / 3.89 dB` | **10.60 / 18.08 / 4.53–5.38 dB** | Human: `10.6 / 19.5 / 4.7–5.5 dB` |
+| **Seed-TTS-Eval EN** *(1,088 utts)* | `whisper-large-v3` Mean / Corpus WER | — | **2.657% / 2.575%** *(80.0% perfect)* | Pure-Rust `CHCF0002` + `CHGP0001` |
+| **CSD 50-Song Singing** | Composite Distance (↓) | `1.433` *(held `1.590`)* | **0.557** *(0 missed notes)* | Real Singer: `0.00` |
 | **Deepfake Detection Paradox** | `MelodyMachine/Deepfake-V2` | — | **0% flagged as AI (100% Real)** | No neural vocoder artifacts |
+
+> **Key Physical & Engineering Findings**:
+> - **Pure-Rust offline `CHCF0002 + CHCV0002` is now the default browser English path** (with `Plan.srcSpans`, `Plan.cavitySpans`, and `cavityEmotion` forwarded directly to the WASM AudioWorklet), outperforming the local GPU G384 prosody server on both `qMOS` and `Babble+5` while running 100% offline.
+> - **Ruled-out lower `lipBaffle < 0.45`**: unlocking the baffle clamp down to `0.20` raises waveform crest factor (`17.83 → 20.15 dB`) but monotonically degrades `qMOS`, `UTMOS22`, `SSN`, and `Babble`; `0.50` is the verified Pareto optimum.
+> - **48 kHz Rust↔PyTorch `CHCV0002` parity**: int8 Rust `CausalWolaCavity` matches float32 PyTorch to `pearsonr = 0.999989` (male), `0.999934` (female 66-span long prose), and `0.999992` (235 Hz high-F0 female) with exact `1535`-sample (`win - 1`) causal latency.
 
 ### 2. Pure-Physical Voice Cloning (87 Anatomical Parameters, ~700 Bytes)
 
@@ -124,12 +136,12 @@ A voice is cloned by solving the inverse acoustic problem—fitting **8-mode Sch
 
 | Property | Measured Value | Enforced By |
 | :--- | :--- | :--- |
-| **WASM Engine Binary** | **2.05 MB** (`chimera.wasm`) | `bun run wasm` |
-| **Offline Pure-Rust Frontends (Optional)** | **3.56 MB** (`CHCF0002`) + **1.00 MB** (`CHGP0001`) + **90 KB** POS (`7.4 µs/sent`) | Pure-Rust int8, off audio thread |
-| **Real-Time CPU Load** *(1 core, 128-sample block)* | **41.2%** (`os=2`, 96 kHz FDTD) / **18.2%** (`os=1`) | `cargo run --release --example bench` |
-| **Audio-Thread Heap Allocations** | **0 bytes** | `cargo test --test core_alloc` |
+| **WASM Engine Binary** | **2.32 MB** (`chimera.wasm`, `822 KB` gz) | `bun run wasm` |
+| **Offline Pure-Rust Frontends (Optional)** | **4.25 MB** (`CHCF0002` + `CHCV0002`) + **1.00 MB** (`CHGP0001`) + **90 KB** POS (`7.4 µs/sent`) | Pure-Rust int8, off audio thread (`CHCV0002` 0-alloc in worklet) |
+| **Real-Time CPU Load** *(1 core, 128-sample block)* | **41.1%** (`os=2`, 96 kHz FDTD) / **18.2%** (`os=1`) | `cargo run --release --example bench` |
+| **Audio-Thread Heap Allocations** | **0 bytes** | `cargo test --test core_alloc` & `realtime` |
 | **Sample-Rate Stability** | **16 kHz – 96 kHz** (zero NaN, even Bluetooth headsets) | `cargo test --test engine the_voice_holds` |
-| **Determinism & Block Invariance** | **Bit-identical** across block sizes & native/WASM | 68 Cargo suites (541 tests) + 142 Bun tests (219,271 assertions) |
+| **Determinism & Block Invariance** | **Bit-identical** across block sizes & native/WASM | Full Cargo workspace + 147 Bun tests (231,424 assertions) |
 
 ---
 
@@ -201,7 +213,7 @@ curl -X POST http://127.0.0.1:8780/v1/voices/clone \
 ### Optional Local GPU Services (Voice Cloning & Live Prosody)
 
 - **Pure-Physical Voice Cloning Server (`tools/voice-clone/server.py`)**: powers the `+ Clone` drawer in Speak Studio (`/api/voice-clone` on `127.0.0.1:8767`) for inverting reference WAV/MP3/mic recordings into portable `.voice.json` profiles.
-- **Live GPU Prosody Server (`tools/prosody-server/server.py`)**: optional higher-capacity prosody server (`/api/prosody-g384` on `127.0.0.1:8766`); the browser falls back seamlessly to the bundled 3.56 MB pure-Rust offline `CHCF0002` Conformer when unavailable.
+- **Live GPU Prosody Server (`tools/prosody-server/server.py`)**: optional fallback prosody server (`/api/prosody-g384` on `127.0.0.1:8766`); connected English reading uses the bundled 4.25 MB pure-Rust offline `CHCF0002` + `CHCV0002` pipeline by default.
 
 ---
 

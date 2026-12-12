@@ -14,7 +14,8 @@ use chimera::math::{js_max, js_min, js_round, log10, pow};
 use chimera::phonetics::beatbox::{BEAT_PRESETS, BEAT_SOUNDS, BeatStep, beat_ready, parse_beat};
 use chimera::phonetics::conformer::{
     ConformerModel, EmotionProsodyConfig, ExternalProsodyOverride, ProsodyConfig,
-    apply_emotion_prosody, apply_external_override, encode_english_phrases, sample_plan_f0_frames,
+    apply_emotion_prosody, apply_external_override, build_cavity_text_spans, encode_english_phrases,
+    sample_plan_f0_frames,
 };
 use chimera::phonetics::english::{EnglishG2P, Phrase};
 use chimera::phonetics::ipa::{skipped_ipa, tokenize_ipa};
@@ -602,6 +603,9 @@ fn say_phrases_with_profile_and_conformer(
     if let Some(track) = align.and_then(|a| a.f0_track.as_ref()) {
         apply_f0_track(&mut plan.gestures, track);
     }
+    plan.cavity_spans = build_cavity_text_spans(phrases, &plan);
+    voice.set_cavity_spans(&plan.cavity_spans);
+    voice.set_cavity_emotion(align.and_then(|a| a.emotion).unwrap_or(Emotion::Neutral));
     voice.schedule(&plan.gestures);
     voice.set_src_spans(&plan.src_spans);
     let tail = align.and_then(|a| a.tail).unwrap_or(0.3);
@@ -1157,6 +1161,8 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                     out_lock.flush().map_err(|e| e.to_string())?;
                     continue;
                 }
+                let save_meta = req.get("save_meta_json").and_then(|v| v.as_bool()).unwrap_or(false);
+                let disable_cavity = req.get("disable_cavity").and_then(|v| v.as_bool()).unwrap_or(false);
                 let n = jobs.len();
                 let threads = jobs_n
                     .unwrap_or_else(|| std::thread::available_parallelism().map_or(8, |p| p.get()))
@@ -1216,7 +1222,9 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                     errors.lock().unwrap().push(format!("{stem}: {e}"));
                                     continue;
                                 }
-                                voice.set_cavity_weights(conformer.as_ref().and_then(|c| c.cavity()));
+                                if !disable_cavity {
+                                    voice.set_cavity_weights(conformer.as_ref().and_then(|c| c.cavity()));
+                                }
                                 if let Some(prof) = job_profile.as_ref() {
                                     voice.apply_voice_profile(prof);
                                 }
@@ -1228,6 +1236,9 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                 let job_prosody: Option<ProsodyConfig> = job
                                     .get("prosody")
                                     .and_then(|v| serde_json::from_value::<ProsodyConfig>(v.clone()).ok());
+                                let job_override: Option<ExternalProsodyOverride> = job
+                                    .get("override")
+                                    .and_then(|v| serde_json::from_value::<ExternalProsodyOverride>(v.clone()).ok());
                                 let job_emo_prosody: Option<EmotionProsodyConfig> = job
                                     .get("emo_prosody")
                                     .and_then(|v| serde_json::from_value::<EmotionProsodyConfig>(v.clone()).ok())
@@ -1236,6 +1247,7 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                 let needs_replan = cached.english_speech
                                     && (mix != cached.mix
                                         || job_prosody.is_some()
+                                        || job_override.is_some()
                                         || job_emo_prosody.is_some()
                                         || clamped.as_ref().is_some_and(|p| {
                                             p.vowel_affine().is_some()
@@ -1291,7 +1303,7 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                         }
                                     };
                                     let mut pl = plan_phrases(&cached.inputs, &opts);
-                                    if let Some(ov) = cached.align.external_override.as_ref() {
+                                    if let Some(ov) = job_override.as_ref().or(cached.align.external_override.as_ref()) {
                                         apply_external_override(&mut pl, ov);
                                     } else {
                                         apply_conformer_opt(
@@ -1316,6 +1328,9 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                     None
                                 };
                                 let plan_ref = dyn_plan.as_ref().unwrap_or(&cached.plan);
+                                let cavity_spans = build_cavity_text_spans(&cached.phrases, plan_ref);
+                                voice.set_cavity_spans(&cavity_spans);
+                                voice.set_cavity_emotion(job_emo.unwrap_or(Emotion::Neutral));
                                 voice.schedule(&plan_ref.gestures);
                                 voice.set_src_spans(&plan_ref.src_spans);
                                 let total = js_round(fs_out * (plan_ref.end + cached.tail)) as usize;
@@ -1324,6 +1339,25 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                 let file = format!("{out_dir}/{stem}.wav");
                                 if let Err(e) = crate::wav::write(&file, &buf, fs_out as u32, ctx.float).map_err(|e| format!("{file}: {e}")) {
                                     errors.lock().unwrap().push(e);
+                                }
+                                if save_meta {
+                                    let vc = voice.cavity_voice_cond();
+                                    let meta = serde_json::json!({
+                                        "cavitySpans": cavity_spans,
+                                        "voiceCond": [
+                                            if vc.is_female { 1.0 } else { -1.0 },
+                                            vc.f0_hz,
+                                            vc.pharynx_scale,
+                                            vc.oral_scale,
+                                            vc.epilarynx,
+                                            vc.breathiness,
+                                        ],
+                                        "emotionId": voice.cavity_emotion_id(),
+                                    });
+                                    let meta_path = format!("{out_dir}/{stem}.cavmeta.json");
+                                    if let Err(e) = std::fs::write(&meta_path, meta.to_string()) {
+                                        errors.lock().unwrap().push(format!("{meta_path}: {e}"));
+                                    }
                                 }
                             }
                         });

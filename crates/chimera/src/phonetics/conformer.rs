@@ -1492,9 +1492,9 @@ impl Default for ProsodyConfig {
             a_dur_zm: 0.80304,
             dur_lo: 0.72,
             dur_hi: 1.36,
-            a_br: 0.0,
-            br_floor: 0.92,
-            a_src: 1.15,
+            a_br: 0.78,
+            br_floor: 0.83,
+            a_src: 1.25,
             q_art_unlock: false,
         }
     }
@@ -1542,23 +1542,23 @@ impl EmotionProsodyConfig {
         match emotion {
             Emotion::Neutral => None,
             Emotion::Angry => Some(Self {
-                stress_f0_st: 1.6,
-                tail_f0_st: -3.2,
-                focus_f0_st: 2.2,
+                stress_f0_st: 0.8,
+                tail_f0_st: -4.2,
+                focus_f0_st: 1.6,
                 focus_dur_mul: 1.06,
-                stress_breath_punch: 0.28,
-                weak_breath_dip: 0.16,
-                f0_excursion_scale: 1.10,
+                stress_breath_punch: 0.30,
+                weak_breath_dip: 0.18,
+                f0_excursion_scale: 0.96,
                 focus_mode: 0,
             }),
             Emotion::Surprise => Some(Self {
                 stress_f0_st: 1.8,
-                tail_f0_st: 4.5,
+                tail_f0_st: 5.8,
                 focus_f0_st: 5.2,
-                focus_dur_mul: 1.22,
-                stress_breath_punch: 0.22,
-                weak_breath_dip: 0.06,
-                f0_excursion_scale: 1.25,
+                focus_dur_mul: 1.24,
+                stress_breath_punch: 0.25,
+                weak_breath_dip: 0.10,
+                f0_excursion_scale: 1.32,
                 focus_mode: 2,
             }),
             Emotion::Happy => Some(Self {
@@ -1836,6 +1836,184 @@ fn is_diph_ipa(ipa: &str) -> bool {
     let Some(c0) = chars.next() else { return false };
     let Some(c1) = chars.next() else { return false };
     matches!((c0, c1), ('a', 'ɪ') | ('a', 'ʊ') | ('ɔ', 'ɪ') | ('e', 'ɪ') | ('o', 'ʊ'))
+}
+
+fn phone_flag(on: bool) -> f64 {
+    if on { 1.0 } else { 0.0 }
+}
+
+fn is_voiced_cons(base: &str) -> bool {
+    matches!(base, "b" | "d" | "g" | "ɡ" | "dʒ" | "v" | "ð" | "z" | "ʒ" | "m" | "n" | "ŋ" | "l" | "ɫ" | "ɹ" | "w" | "j" | "ɾ")
+}
+
+fn is_voiceless_obstr(base: &str) -> bool {
+    matches!(base, "p" | "t" | "k" | "tʃ" | "f" | "θ" | "s" | "ʃ" | "h" | "ʔ")
+}
+
+fn is_sibilant(base: &str) -> bool {
+    matches!(base, "s" | "z" | "ʃ" | "ʒ" | "tʃ" | "dʒ")
+}
+
+fn is_stop_or_affr(base: &str) -> bool {
+    matches!(base, "p" | "b" | "t" | "d" | "k" | "g" | "ɡ" | "tʃ" | "dʒ" | "ɾ" | "ʔ")
+}
+
+fn is_nasal(base: &str) -> bool {
+    matches!(base, "m" | "n" | "ŋ")
+}
+
+fn is_liquid_rhotic(base: &str) -> bool {
+    matches!(base, "ɹ" | "l" | "ɫ" | "ɚ" | "ɝ")
+}
+
+fn vowel_frontness(base: &str) -> f64 {
+    if matches!(base, "i" | "ɪ" | "eɪ" | "ɛ" | "æ") {
+        1.0
+    } else if matches!(base, "u" | "ʊ" | "oʊ" | "ɔ" | "ɑ" | "ɔɪ") {
+        -1.0
+    } else {
+        0.0
+    }
+}
+
+fn vowel_openness(base: &str) -> f64 {
+    if matches!(base, "æ" | "ɑ" | "aɪ" | "aʊ") {
+        1.0
+    } else if matches!(base, "i" | "ɪ" | "u" | "ʊ") {
+        -1.0
+    } else {
+        0.0
+    }
+}
+
+fn vowel_rounded(base: &str) -> f64 {
+    if matches!(base, "u" | "ʊ" | "oʊ" | "ɔ" | "ɔɪ") { 1.0 } else { 0.0 }
+}
+
+fn intonation_signal(tone: Intonation) -> f64 {
+    match tone {
+        Intonation::Question | Intonation::Alternative => 1.0,
+        Intonation::Exclamation => -1.0,
+        Intonation::Continuation => 0.3,
+        Intonation::Statement | Intonation::Flat => 0.0,
+    }
+}
+
+/// Per-segment text features for `CHCV0002`: `[t0, t1, f0..f14]`.
+///
+/// Walks `phrases` against `plan.segments` with the same diphthong pairing as
+/// [`encode_english_phrases`]. Segments shorter than 4 ms are skipped. Call this after
+/// prosody and emotion time-warps so the spans sit on the final clock. It is intentionally
+/// not filled inside [`ConformerModel::apply_english_prosody`], whose short-line and question
+/// guards must stay bit-identical.
+pub fn build_cavity_text_spans(phrases: &[Phrase], plan: &Plan) -> Vec<[f64; 17]> {
+    let segs_c = &plan.segments;
+    struct Raw {
+        base: String,
+        stress: u8,
+        pitch_role: u8,
+        word_end: bool,
+        t0: f64,
+        t1: f64,
+        is_v: bool,
+        intonation: Intonation,
+    }
+    let mut groups: Vec<Vec<Raw>> = Vec::with_capacity(phrases.len());
+    let mut si = 0usize;
+    for ph in phrases {
+        let mut raw = Vec::new();
+        for s in &ph.segments {
+            if si >= segs_c.len() {
+                break;
+            }
+            let diph = si + 1 < segs_c.len() && is_diph_ipa(&s.ipa);
+            let t0 = segs_c[si].t0;
+            let t1 = if diph { segs_c[si + 1].t1 } else { segs_c[si].t1 };
+            let base = strip_diacritics(&s.ipa);
+            raw.push(Raw {
+                is_v: is_vowel_base(&base),
+                base,
+                stress: s.stress.unwrap_or(0),
+                pitch_role: s.pitch_role,
+                word_end: s.word_end.unwrap_or(false),
+                t0,
+                t1,
+                intonation: ph.intonation,
+            });
+            si += if diph { 2 } else { 1 };
+        }
+        groups.push(raw);
+    }
+
+    let mut out = Vec::new();
+    for raw in &groups {
+        let n_ph = raw.len();
+        if n_ph == 0 {
+            continue;
+        }
+        let mut nuclear: Option<usize> = None;
+        let mut final_start = 0usize;
+        for (j, r) in raw.iter().enumerate() {
+            if r.is_v && r.stress == 1 && r.pitch_role != 4 {
+                nuclear = Some(j);
+            }
+            if j > 0 && raw[j - 1].word_end {
+                final_start = j;
+            }
+        }
+        let denom = (n_ph.saturating_sub(1)).max(1) as f64;
+        for (j, r) in raw.iter().enumerate() {
+            if !(r.t1 > r.t0 + 0.004) {
+                continue;
+            }
+            let word_start = j == 0 || raw[j - 1].word_end;
+            let stress_level = if r.is_v {
+                match r.stress {
+                    1 => 1.0,
+                    2 => 0.4,
+                    0 => -0.3,
+                    _ => 0.0,
+                }
+            } else {
+                0.0
+            };
+            let word_boundary = if r.word_end {
+                1.0
+            } else if word_start {
+                -0.5
+            } else {
+                0.0
+            };
+            let nuclear_or_final = if (r.is_v && nuclear == Some(j)) || j + 1 == n_ph {
+                1.0
+            } else if j >= final_start {
+                0.5
+            } else {
+                0.0
+            };
+            let b = r.base.as_str();
+            out.push([
+                r.t0,
+                r.t1,
+                phone_flag(r.is_v),
+                phone_flag(is_voiced_cons(b)),
+                phone_flag(is_voiceless_obstr(b)),
+                phone_flag(is_sibilant(b)),
+                phone_flag(is_stop_or_affr(b)),
+                phone_flag(is_nasal(b)),
+                phone_flag(is_liquid_rhotic(b)),
+                vowel_frontness(b),
+                vowel_openness(b),
+                vowel_rounded(b),
+                stress_level,
+                word_boundary,
+                (j as f64) / denom,
+                nuclear_or_final,
+                intonation_signal(r.intonation),
+            ]);
+        }
+    }
+    out
 }
 
 pub fn encode_english_phrases(
@@ -2227,6 +2405,10 @@ pub fn apply_plan_time_warp(plan: &mut Plan, seg_muls: &[f64]) {
         g.t1 = wt1;
     }
     for sp in plan.src_spans.iter_mut() {
+        sp[0] = warp(sp[0]);
+        sp[1] = warp(sp[1]).max(sp[0]);
+    }
+    for sp in plan.cavity_spans.iter_mut() {
         sp[0] = warp(sp[0]);
         sp[1] = warp(sp[1]).max(sp[0]);
     }

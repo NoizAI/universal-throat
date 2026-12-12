@@ -757,6 +757,18 @@ impl HumanAirway {
             || self.profile_dyn_open_damp != 0.0;
     }
 
+    /// Current profile pharynx length multiplier (`1.0` when unset).
+    #[inline]
+    pub fn profile_pharynx_scale(&self) -> f64 {
+        self.profile_pharynx_scale
+    }
+
+    /// Current profile oral cavity length multiplier (`1.0` when unset).
+    #[inline]
+    pub fn profile_oral_scale(&self) -> f64 {
+        self.profile_oral_scale
+    }
+
     /// Zero-allocation speaker-profile acoustic tract & nasal-coupling overrides.
     /// Every scaled tube length is clamped above `n * dx_stable` so Courant number stays <= 0.97
     /// across all sample rates (16–96 kHz).
@@ -862,7 +874,7 @@ impl HumanAirway {
     pub fn set_profile_lip_baffle(&mut self, baffle: Option<f64>) {
         if let Some(b) = baffle {
             self.profile_active = true;
-            self.profile_lip_baffle = b.clamp(0.45, 2.20);
+            self.profile_lip_baffle = b.clamp(0.20, 2.20);
             self.net.set_lip_radiation_baffle(self.profile_lip_baffle);
         }
     }

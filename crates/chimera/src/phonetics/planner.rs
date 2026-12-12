@@ -4432,7 +4432,7 @@ pub fn plan_phrases(phrases: &[PhraseInput], o: &PlanOptions) -> Plan {
         }
         (b > a).then_some((a, b))
     };
-    let mut all = Plan { gestures: Vec::new(), segments: Vec::new(), end: o.t0, src_spans: Vec::new() };
+    let mut all = Plan { gestures: Vec::new(), segments: Vec::new(), end: o.t0, src_spans: Vec::new(), cavity_spans: Vec::new() };
     let mut t = o.t0;
     let mut chain_origin = t;
     let mut reset = false;

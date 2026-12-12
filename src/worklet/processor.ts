@@ -141,6 +141,12 @@ class ChimeraProcessor extends AudioWorkletProcessor {
         }
         break;
       }
+      case "cavityEmotion": {
+        if (typeof x.engine_set_cavity_emotion === "function") {
+          x.engine_set_cavity_emotion(h, m.emoId | 0);
+        }
+        break;
+      }
       case "speechTuning": {
         const v = this.values();
         for (const [k, val] of Object.entries(m.values)) {
@@ -172,6 +178,32 @@ class ChimeraProcessor extends AudioWorkletProcessor {
         // planning happened on the main thread; the engine shifts the gestures onto its clock
         const n = writeGestures(this.mem, x.engine_records(h), m.gestures, MAX_GESTURES);
         const off = x.engine_schedule(h, n, m.lead ?? 0.03, m.replace ? 1 : 0);
+        if (m.srcSpans && m.srcSpans.length > 0 && typeof x.engine_set_src_spans === "function") {
+          const count = m.srcSpans.length;
+          const bytes = count * 5 * 8;
+          const p = x.chimera_alloc(bytes);
+          const f64 = new Float64Array(this.mem, p, count * 5);
+          for (let i = 0; i < count; i++) {
+            const sp = m.srcSpans[i];
+            const base = i * 5;
+            for (let j = 0; j < 5; j++) f64[base + j] = sp[j] ?? 0;
+          }
+          x.engine_set_src_spans(h, p, count, off);
+          x.chimera_free(p, bytes);
+        }
+        if (m.cavitySpans && m.cavitySpans.length > 0 && typeof x.engine_set_cavity_spans === "function") {
+          const count = m.cavitySpans.length;
+          const bytes = count * 17 * 8;
+          const p = x.chimera_alloc(bytes);
+          const f64 = new Float64Array(this.mem, p, count * 17);
+          for (let i = 0; i < count; i++) {
+            const sp = m.cavitySpans[i];
+            const base = i * 17;
+            for (let j = 0; j < 17; j++) f64[base + j] = sp[j] ?? 0;
+          }
+          x.engine_set_cavity_spans(h, p, count, off);
+          x.chimera_free(p, bytes);
+        }
         if (m.segments.length) this.post({ type: "planned", id: m.id, t0: off, end: m.end + off, segments: m.segments.map((s) => ({ ...s, t0: s.t0 + off, t1: s.t1 + off })) });
         break;
       }

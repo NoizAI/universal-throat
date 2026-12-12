@@ -2,9 +2,9 @@
 //! oversampled internal rate and decimated. The same code renders in real time (the browser's
 //! AudioWorklet, a DAW's audio thread) and offline, sample for sample.
 
-use super::cavity::{CausalWolaCavity, CavityWeights};
+use super::cavity::{CausalWolaCavity, CavityVoiceCond, CavityWeights};
 use super::human_airway::{HumanAirway, constructor_noise_gain};
-use super::profile::{ArticSettingBias, VoiceProfile};
+use super::profile::{ArticSettingBias, Emotion, VoiceProfile};
 use std::sync::Arc;
 use crate::airway::decimator::Decimator;
 use crate::anatomy::geom::Vec2;
@@ -257,6 +257,19 @@ struct SpokenPropagation {
     pos: usize,
     taps: [(usize, f64); 12],
     cavity: Option<CausalWolaCavity>,
+    voice_cond: CavityVoiceCond,
+    emotion: Emotion,
+    text_spans: Vec<[f64; 17]>,
+}
+
+fn emotion_id(emotion: Emotion) -> u8 {
+    match emotion {
+        Emotion::Neutral => 0,
+        Emotion::Happy => 1,
+        Emotion::Angry => 2,
+        Emotion::Sad => 3,
+        Emotion::Surprise => 4,
+    }
 }
 
 impl SpokenPropagation {
@@ -302,18 +315,59 @@ impl SpokenPropagation {
             pos: 0,
             taps,
             cavity: None,
+            voice_cond: CavityVoiceCond::default(),
+            emotion: Emotion::Neutral,
+            text_spans: Vec::new(),
         }
     }
-    fn set_cavity(&mut self, weights: Option<Arc<CavityWeights>>, is_female: bool, f0_hz: f64) {
-        self.cavity = weights.map(|w| CausalWolaCavity::new(self.fs_out, w, is_female, f0_hz));
+    fn voice_cond(&self) -> CavityVoiceCond {
+        self.voice_cond
     }
-    fn set_cavity_voice_cond(&mut self, is_female: bool, f0_hz: f64) {
+    fn emotion_id_now(&self) -> u8 {
+        emotion_id(self.emotion)
+    }
+    fn set_cavity(&mut self, weights: Option<Arc<CavityWeights>>) {
+        let cond = self.voice_cond;
+        let emo = emotion_id(self.emotion);
+        let fs_out = self.fs_out;
+        let spans = if self.text_spans.is_empty() { None } else { Some(self.text_spans.clone()) };
+        self.cavity = weights.map(|w| {
+            let mut cav = CausalWolaCavity::new(fs_out, w, cond.is_female, cond.f0_hz);
+            cav.set_voice_cond_full(cond);
+            cav.set_emotion_id(emo);
+            if let Some(sp) = spans.as_deref() {
+                cav.set_text_spans(sp);
+            }
+            cav
+        });
+    }
+    fn set_cavity_voice_cond_full(&mut self, cond: CavityVoiceCond) {
+        self.voice_cond = cond;
         if let Some(cav) = self.cavity.as_mut() {
-            cav.set_voice_cond(is_female, f0_hz);
+            cav.set_voice_cond_full(cond);
+        }
+    }
+    fn set_cavity_emotion(&mut self, emotion: Emotion) {
+        self.emotion = emotion;
+        if let Some(cav) = self.cavity.as_mut() {
+            cav.set_emotion_id(emotion_id(emotion));
+        }
+    }
+    fn set_cavity_spans(&mut self, spans: &[[f64; 17]]) {
+        self.text_spans.clear();
+        self.text_spans.extend_from_slice(spans);
+        if let Some(cav) = self.cavity.as_mut() {
+            cav.set_text_spans(spans);
+        }
+    }
+    fn clear_cavity_spans(&mut self) {
+        self.text_spans.clear();
+        if let Some(cav) = self.cavity.as_mut() {
+            cav.clear_text_spans();
         }
     }
     #[inline]
-    fn step(&mut self, x: f64) -> f64 {
+    fn step(&mut self, x: f64, t_sec: f64) -> f64 {
         let mut y = self.hp.step(x);
         y = self.torso.step(y);
         y = self.mid.step(y);
@@ -328,7 +382,7 @@ impl SpokenPropagation {
         self.pos = (self.pos + 1) & mask;
         let out = y + self.air_lp.step(refl);
         if let Some(cav) = self.cavity.as_mut() {
-            cav.step(out)
+            cav.step_at(out, t_sec)
         } else {
             out
         }
@@ -421,22 +475,22 @@ impl ZipperConfig {
         Self {
             enabled: true,
             mucosal_lag: if male { 0.02 } else { 0.01 },
-            zipper_wedge: if male { 0.22639 } else { 0.27284 },
+            zipper_wedge: if male { 0.265 } else { 0.278 },
             adduction_bias: if male { 0.035 } else { 0.015 },
             return_fillet_ms: 0.095,
             posterior_gap: 0.00,
             skew2: if male { 0.649 } else { 0.66 },
             source_drift: 0.0,
-            dp_couple: 0.46,
-            onset_couple: 0.22,
+            dp_couple: 0.80,
+            onset_couple: 0.75,
             tail_creak: 0.28,
-            f0_tilt_couple: -0.06687,
+            f0_tilt_couple: 0.0,
             return_jitter: 0.0,
             open_skew: 1.50,
             tail_oq: 0.0,
-            oq_dyn: 1.32,
+            oq_dyn: 1.42,
             glottal_return_asym: -0.07513,
-            subglottal_couple: -0.14971,
+            subglottal_couple: 0.0,
             chest_subharm: 0.0,
         }
     }
@@ -824,6 +878,8 @@ pub struct HumanVoice {
     v2_tuning: SpokenV2Tuning,
     /// Pure-physical 3D torso/booth propagation stage (bypassed when `!spoken`).
     propagation: SpokenPropagation,
+    /// Speaker resting epilarynx setting (tracked for `CHCV0002` zero-overhead conditioning).
+    epilarynx_rest: f64,
     /// Optional per-syllable glottal source dynamics spans `[t0, t1, d_oq, d_asym, d_asp]`.
     /// Empty by default (zero cost, bit-identical). Uploaded off the audio thread via `set_src_spans`.
     src_spans: Vec<[f64; 5]>,
@@ -921,6 +977,7 @@ impl HumanVoice {
             sonorant_shade_scale: 1.0,
             v2_tuning: SpokenV2Tuning::default(),
             propagation: SpokenPropagation::new(fs_out),
+            epilarynx_rest: if male_presence { 0.8397 } else { 0.69069 },
             src_spans: Vec::new(),
         };
         let x = v.artic.x;
@@ -951,12 +1008,17 @@ impl HumanVoice {
         if let Some(t) = tip_free {
             self.artic.tip_free = t;
         }
+        if let Some(e) = values.get(ArticKey::Epilarynx) {
+            self.epilarynx_rest = clamp(e, 0.0, 1.0);
+        }
         self.artic.set_target(values);
+        self.sync_cavity_voice_cond();
     }
 
     pub fn set_source(&mut self, values: &SourcePatch) {
         values.apply(&mut self.source);
         self.apply_source();
+        self.sync_cavity_voice_cond();
     }
 
     /// Speaking can drop the white jitter/shimmer floor. Roughness still adds both.
@@ -1038,11 +1100,31 @@ impl HumanVoice {
         shape_spoken_closure(self.source, self.effective_open_phase(), self.open_quotient_offset, self.speech_effort.unwrap_or((0.0, BUILTIN_OQ_PER_EFFORT)), self.spoken, self.male_presence, mds, effort)
     }
 
-    /// Attach or clear optional `CHCV0001` causal WOLA acoustic cavity weights (used only when
-    /// `set_spoken_english(true)`). Allocates its FFT/ring buffers once; `render()` never allocates.
+    /// Attach or clear optional `CHCV0002` causal WOLA acoustic cavity weights (used only
+    /// when `set_spoken_english(true)`). Allocates its FFT/ring buffers once; `render()` never allocates.
     pub fn set_cavity_weights(&mut self, weights: Option<Arc<CavityWeights>>) {
-        let f0 = self.cavity_f0_hz();
-        self.propagation.set_cavity(weights, !self.male_presence, f0);
+        self.sync_cavity_voice_cond();
+        self.propagation.set_cavity(weights);
+    }
+
+    /// Upload text-conditioning spans `[t0, t1, f0..f14]` for `CHCV0002`. Does not reset the cavity clock.
+    pub fn set_cavity_spans(&mut self, spans: &[[f64; 17]]) {
+        self.propagation.set_cavity_spans(spans);
+    }
+
+    /// Spoken emotion one-hot for `CHCV0002`. Remembered across a later [`Self::set_cavity_weights`].
+    pub fn set_cavity_emotion(&mut self, emotion: Emotion) {
+        self.propagation.set_cavity_emotion(emotion);
+    }
+
+    /// Voice summary last written into the cavity (profile scales, f0, epilarynx, breathiness).
+    pub fn cavity_voice_cond(&self) -> CavityVoiceCond {
+        self.propagation.voice_cond()
+    }
+
+    /// Emotion index last written into the cavity (`0` neutral … `4` surprise).
+    pub fn cavity_emotion_id(&self) -> u8 {
+        self.propagation.emotion_id_now()
     }
 
     fn cavity_f0_hz(&self) -> f64 {
@@ -1053,6 +1135,15 @@ impl HumanVoice {
         } else {
             168.0
         }
+    }
+
+    fn sync_cavity_voice_cond(&mut self) {
+        let mut c = self.propagation.voice_cond();
+        c.is_female = !self.male_presence;
+        c.f0_hz = self.cavity_f0_hz();
+        c.epilarynx = self.epilarynx_rest;
+        c.breathiness = self.source.breathiness;
+        self.propagation.set_cavity_voice_cond_full(c);
     }
 
     /// Apply spoken-English v2 physics & micro-dynamics tuning overrides without allocating.
@@ -1207,7 +1298,7 @@ impl HumanVoice {
         if on {
             self.propagation.set_chest_tilt(if self.male_presence { -0.34 } else { 0.14 });
             self.propagation.set_directivity_db(if self.male_presence { 2.15 } else { 0.65 });
-            self.airway.set_profile_lip_baffle(Some(0.46));
+            self.airway.set_profile_lip_baffle(Some(0.50));
             self.airway.set_profile_mucosa(Some(0.62), None, Some(0.32));
             self.airway.set_profile_area_scales(
                 Some(if self.male_presence { 0.76 } else { 0.78 }),
@@ -1222,7 +1313,7 @@ impl HumanVoice {
             ]);
         }
         self.set_zipper_config(if on { ZipperConfig::conversational(self.male_presence) } else { ZipperConfig::off() });
-        self.fold_open_phase_bias = if on { 0.01 } else { 0.0 };
+        self.fold_open_phase_bias = if on { 0.035 } else { 0.0 };
         self.set_chink_scale(if on { 0.0 } else { 1.0 });
         // Holmberg, Hillman & Perkell (1988) conversational modal open quotient with the zipper
         // glottis: Male ~0.58 (-0.10 offset), Female ~0.66 (-0.08 offset on top of BODY_FEMALE's
@@ -1247,6 +1338,16 @@ impl HumanVoice {
             self.airway.apply(&x, 0.0);
             self.airway.net.snap_to_targets();
         }
+        // Cavity conditioning returns to the mode's rest: unit tract scales, the spoken epilarynx
+        // (or the 0.76 center when spoken English is off), and the source breathiness just applied.
+        self.propagation.set_cavity_voice_cond_full(CavityVoiceCond {
+            is_female: !self.male_presence,
+            f0_hz: self.cavity_f0_hz(),
+            pharynx_scale: 1.0,
+            oral_scale: 1.0,
+            epilarynx: if on { self.epilarynx_rest } else { 0.76 },
+            breathiness: self.source.breathiness,
+        });
     }
 
     /// Apply live spoken-English tuning overrides without allocating.
@@ -1588,8 +1689,16 @@ impl HumanVoice {
         );
         self.apply_source();
         self.glottis.params.f0_anchor = self.source.f0;
+        let default_epi = self.epilarynx_rest;
         let cav_f0 = p.f0_hz.unwrap_or_else(|| self.cavity_f0_hz());
-        self.propagation.set_cavity_voice_cond(!self.male_presence, cav_f0);
+        self.propagation.set_cavity_voice_cond_full(CavityVoiceCond {
+            is_female: !self.male_presence,
+            f0_hz: cav_f0,
+            pharynx_scale: p.pharynx_scale.unwrap_or(1.0),
+            oral_scale: p.oral_scale.unwrap_or(1.0),
+            epilarynx: p.epilarynx.unwrap_or(default_epi),
+            breathiness: p.breathiness.unwrap_or(self.source.breathiness),
+        });
         if self.clock == 0.0 {
             let x = self.effective_artic();
             self.airway.apply(&x, 0.0);
@@ -1705,6 +1814,7 @@ impl HumanVoice {
     pub fn cancel_score(&mut self) {
         self.score.clear();
         self.src_spans.clear();
+        self.propagation.clear_cavity_spans();
         self.phrase_t0 = f64::MAX;
         self.phrase_t1 = 0.0;
     }
@@ -1811,7 +1921,7 @@ impl HumanVoice {
                     let hp = v - self.dc_x + self.dc_coef * self.dc_y;
                     self.dc_x = v;
                     self.dc_y = hp;
-                    v = if self.spoken { self.propagation.step(hp) } else { hp };
+                    v = if self.spoken { self.propagation.step(hp, self.clock) } else { hp };
                     // output limiter: a peak envelope held for longer than a glottal period, so a loud
                     // sung vowel is turned down by a steady gain instead of being squared off; only a
                     // rising level touches the soft clip
