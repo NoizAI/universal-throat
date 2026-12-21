@@ -110,7 +110,7 @@ export class RealisticAnatomy3D {
   private glottisWorld = new THREE.Vector3();
   private readonly tmp = new THREE.Vector3();
 
-  constructor(autoLoadUrl: string | null = "/models/tongue-bp3d.glb") {
+  constructor(autoLoadUrl: string | null = `${import.meta.env.BASE_URL}models/tongue-bp3d.glb`) {
     this.scene.add(this.root);
 
     // GLB +Z (anterior) -> CHIMERA +X (forward), GLB +Y -> +Y, GLB +X -> -Z

@@ -73,6 +73,8 @@ export function skippedIpa(text: string): SkippedIpa {
  * English text → phonemes: CMUdict once loaded (fetched and gunzipped here, parsed by the
  * engine), letter-to-sound rules until then. One dictionary per page (the engine keeps it).
  */
+const DATA_BASE = `${(import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? "/"}data/`;
+
 export class EnglishG2P {
   private loading: Promise<void> | null = null;
   private isLoaded = false;
@@ -98,9 +100,9 @@ export class EnglishG2P {
    *  English neural OOV G2P (`g2p-en.chgp.gz`) and prosody controller (`prosody-en.chcf.gz`).
    *  Missing neural weights fall back quietly to rule-based LTS / planning. */
   load(
-    url = "/data/cmudict.txt.gz",
-    prosodyUrl = "/data/prosody-en.chcf.gz",
-    neuralG2pUrl = "/data/g2p-en.chgp.gz",
+    url = `${DATA_BASE}cmudict.txt.gz`,
+    prosodyUrl = `${DATA_BASE}prosody-en.chcf.gz`,
+    neuralG2pUrl = `${DATA_BASE}g2p-en.chgp.gz`,
   ): Promise<void> {
     const dictDone = this.isLoaded
       ? Promise.resolve()
@@ -117,7 +119,7 @@ export class EnglishG2P {
   }
 
   /** Load the gzipped pure-Rust CHGP0001 neural OOV G2P weights into WASM. */
-  loadNeuralG2p(url = "/data/g2p-en.chgp.gz"): Promise<void> {
+  loadNeuralG2p(url = `${DATA_BASE}g2p-en.chgp.gz`): Promise<void> {
     if (this.isNeuralG2pLoaded) return Promise.resolve();
     if (this.neuralG2pLoading) return this.neuralG2pLoading;
     this.neuralG2pLoading = fetchGzBytes(url).then(
@@ -136,7 +138,7 @@ export class EnglishG2P {
   }
 
   /** Load the gzipped pure-Rust CHCF0001 English prosody & coarticulation weights into WASM. */
-  loadProsody(url = "/data/prosody-en.chcf.gz"): Promise<void> {
+  loadProsody(url = `${DATA_BASE}prosody-en.chcf.gz`): Promise<void> {
     if (this.isProsodyLoaded) return Promise.resolve();
     if (this.prosodyLoading) return this.prosodyLoading;
     this.prosodyLoading = fetchGzBytes(url).then(
@@ -173,7 +175,7 @@ export class EnglishG2P {
   }
 
   /** Lazy-load optional `CHCL0003` CJK LoRA acoustic cavity adapter (`cavity-cjk-lora.chcl.gz`). */
-  loadCjkCavityLora(url = "/data/cavity-cjk-lora.chcl.gz"): Promise<Uint8Array | null> {
+  loadCjkCavityLora(url = `${DATA_BASE}cavity-cjk-lora.chcl.gz`): Promise<Uint8Array | null> {
     if (this._cjkLoraBytes) return Promise.resolve(this._cjkLoraBytes);
     if (this.cjkLoraLoading) return this.cjkLoraLoading;
     this.cjkLoraLoading = fetchGzBytes(url).then(
@@ -250,7 +252,7 @@ export class MandarinLexicon {
     return this.isLoaded;
   }
 
-  load(url = "/data/mandarin.txt.gz"): Promise<void> {
+  load(url = `${DATA_BASE}mandarin.txt.gz`): Promise<void> {
     if (this.isLoaded) return Promise.resolve();
     if (this.loading) return this.loading;
     this.loading = fetchGzText(url).then(
@@ -267,7 +269,7 @@ export class MandarinLexicon {
   }
 
   /** Character segmentation for spoken sandhi and rhythm. Missing file: the lexicon's own sandhi. */
-  loadSegmenter(url = "/data/nlp-zh.bin.gz"): Promise<void> {
+  loadSegmenter(url = `${DATA_BASE}nlp-zh.bin.gz`): Promise<void> {
     if (this.segmenterLoaded) return Promise.resolve();
     if (this.segmenterLoading) return this.segmenterLoading;
     this.segmenterLoading = fetchGzBytes(url).then(
@@ -325,7 +327,7 @@ export class JapaneseSegmenter {
   private loading: Promise<void> | null = null;
   private isLoaded = false;
 
-  load(url = "/data/nlp-ja.bin.gz"): Promise<void> {
+  load(url = `${DATA_BASE}nlp-ja.bin.gz`): Promise<void> {
     if (this.isLoaded) return Promise.resolve();
     if (this.loading) return this.loading;
     this.loading = fetchGzBytes(url).then(

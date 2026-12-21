@@ -102,7 +102,7 @@ function TopBar() {
           </span>
         ) : null}
         {!inPlugin && (
-          <a className="plugin-link" href="/plugin/" title="Universal Throat as a CLAP, VST3 and AU plugin for your DAW">
+          <a className="plugin-link" href={`${import.meta.env.BASE_URL}plugin/`} title="Universal Throat as a CLAP, VST3 and AU plugin for your DAW">
             {t.pluginLink}
           </a>
         )}

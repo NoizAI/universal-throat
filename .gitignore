@@ -39,3 +39,13 @@ tools/voice-clone/wave32b_anchor_cal.json
 public/shows/
 # local audition comparison pages pointing at gitignored public/shows/ audio
 public/compare-*.html
+
+# Local environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local promo production workspace
+promo/

@@ -113,6 +113,7 @@ function htmlRoutingPlugin(): Plugin {
 }
 
 export default defineConfig({
+  base: process.env.VITE_BASE || "/",
   plugins: [react(), htmlRoutingPlugin()],
   worker: { format: "es" },
   build: {
