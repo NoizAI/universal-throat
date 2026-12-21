@@ -678,11 +678,15 @@
   flex-wrap: wrap;
 }
 
+.st-input-wrap {
+  position: relative;
+}
+
 .st-textarea {
   width: 100%;
   min-height: 82px;
   resize: vertical;
-  padding: 13px 15px;
+  padding: 13px 46px 13px 15px;
   border-radius: 12px;
   border: 1px solid var(--line-mid);
   background: #08060c;
@@ -692,6 +696,43 @@
   line-height: 1.5;
   user-select: text;
   transition: border-color 140ms, box-shadow 140ms;
+}
+
+.st-creature-fab {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--amber);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease, border-color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+}
+
+.st-creature-fab:hover {
+  color: var(--ivory);
+  background: var(--coral-soft);
+  border-color: var(--coral-border);
+  transform: scale(1.08) rotate(-4deg);
+  box-shadow: 0 2px 10px var(--coral-glow);
+}
+
+.st-creature-fab:focus-visible {
+  outline: none;
+  border-color: var(--coral);
+  box-shadow: 0 0 0 2px var(--coral-soft);
+}
+
+.st-creature-icon {
+  display: block;
 }
 
 .st-textarea::placeholder {
@@ -1747,16 +1788,6 @@
   animation: st-xmas-twinkle 3.1s ease-in-out 1.7s infinite;
 }
 
-.st-xmas-btn.on {
-  background: linear-gradient(135deg, rgba(230, 57, 70, 0.22) 0%, var(--xmas-gold-soft) 100%);
-  border-color: var(--xmas-gold-border);
-  color: #fff6df;
-}
-
-.st-xmas-btn.on .st-xmas-flake {
-  color: var(--xmas-gold);
-}
-
 .st-xmas-snow {
   position: absolute;
   inset: 0;
@@ -1985,5 +2016,11 @@
   .st-dl-dot,
   .st-dl-fill.indeterminate {
     animation: none;
+  }
+  .st-creature-fab {
+    transition: none;
+  }
+  .st-creature-fab:hover {
+    transform: none;
   }
 }

@@ -59,19 +59,6 @@ import { getAssetDownloadState, subscribeAssetDownload, tokenizeIpa, type Emotio
 import { setUiLang, uiText, useUiLang, type UiLang } from "./i18n.ts";
 import { ChristmasGarland, ChristmasSnowCanvas, SantaHatIcon, SnowflakeIcon } from "./components/ChristmasDecor.tsx";
 
-const CHRISTMAS_STORAGE_KEY = "chimera:christmas:v1";
-
-function readInitialChristmas(): boolean {
-  try {
-    if (typeof localStorage !== "undefined") {
-      return localStorage.getItem(CHRISTMAS_STORAGE_KEY) !== "0";
-    }
-  } catch {
-    // restricted storage
-  }
-  return true;
-}
-
 const AnatomyView3D = lazy(() => import("./components/AnatomyView3D.tsx").then((m) => ({ default: m.AnatomyView3D })));
 
 type StudioLang = "en" | "zh" | "ja";
@@ -336,21 +323,7 @@ export function SpeakStudio() {
   const [labTab, setLabTab] = useState<"physics" | "monitor">("physics");
   const [monitorTab, setMonitorTab] = useState<"score" | "airway" | "ipa">("score");
   const [moreVoicesOpen, setMoreVoicesOpen] = useState(false);
-  const [christmas, setChristmas] = useState<boolean>(readInitialChristmas);
-
-  const toggleChristmas = () => {
-    setChristmas((prev) => {
-      const next = !prev;
-      try {
-        if (typeof localStorage !== "undefined") {
-          localStorage.setItem(CHRISTMAS_STORAGE_KEY, next ? "1" : "0");
-        }
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
-  };
+  const christmas = true;
 
   const cancelLabClose = () => {
     if (labCloseTimerRef.current !== null) {
@@ -874,21 +847,6 @@ export function SpeakStudio() {
         </div>
 
         <div className="st-right-bar">
-          <button
-            type="button"
-            className="st-ghost-btn st-bestiary-btn"
-            onClick={() => setMode("bestiary")}
-            title={t.modes.bestiary}
-          >
-            <svg className="st-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-              <path
-                fill="currentColor"
-                d="M8 2.2c-2.6 0-4.7 1.7-5.4 4.1-.5 1.8.2 3.8 1.7 4.9.5.4.8 1 .8 1.6V14h5.8v-1.2c0-.6.3-1.2.8-1.6 1.5-1.1 2.2-3.1 1.7-4.9C12.7 3.9 10.6 2.2 8 2.2zm-2 5.3a1 1 0 110-2 1 1 0 010 2zm4 0a1 1 0 110-2 1 1 0 010 2zm-3.4 2.8c.4-.4 1-.6 1.4-.6s1 .2 1.4.6l-.9.9c-.2-.2-.4-.2-.5-.2s-.3 0-.5.2l-.9-.9z"
-              />
-            </svg>
-            <span>{t.modes.bestiary}</span>
-          </button>
-
           <label className="st-vol" title={t.volumeFull}>
             <svg className="st-icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
               <path
@@ -908,17 +866,6 @@ export function SpeakStudio() {
               onChange={(e) => setVolume(Number(e.target.value))}
             />
           </label>
-
-          <button
-            type="button"
-            className={`st-ghost-btn st-xmas-btn${christmas ? " on" : ""}`}
-            onClick={toggleChristmas}
-            aria-pressed={christmas}
-            title={t.christmasToggleTitle}
-          >
-            <SnowflakeIcon className="st-icon st-xmas-flake" />
-            <span>{t.christmasBtn}</span>
-          </button>
 
           <button
             ref={labTriggerRef}
@@ -1193,19 +1140,52 @@ export function SpeakStudio() {
         <aside className="st-workspace">
           {/* 1. Core Speech Composer */}
           <section className="st-card st-composer" aria-label={t.synthTitle}>
-            <textarea
-              className="st-textarea"
-              value={text}
-              onChange={(e) => edit({ text: e.target.value })}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void speak();
-                e.stopPropagation();
-              }}
-              rows={3}
-              spellCheck={!ipa}
-              lang={ipa ? undefined : studioLang === "zh" ? "zh-CN" : studioLang === "ja" ? "ja" : studioLang}
-              placeholder={ipa ? t.placeholderIpa : t.placeholderText}
-            />
+            <div className="st-input-wrap">
+              <textarea
+                className="st-textarea"
+                value={text}
+                onChange={(e) => edit({ text: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void speak();
+                  e.stopPropagation();
+                }}
+                rows={3}
+                spellCheck={!ipa}
+                lang={ipa ? undefined : studioLang === "zh" ? "zh-CN" : studioLang === "ja" ? "ja" : studioLang}
+                placeholder={ipa ? t.placeholderIpa : t.placeholderText}
+              />
+              <button
+                type="button"
+                className="st-creature-fab"
+                onClick={() => setMode("bestiary")}
+                title={t.modes.bestiary}
+                aria-label={t.modes.bestiary}
+                data-layout="overlay"
+              >
+                <svg className="st-creature-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                  <path
+                    d="M5.2 9.4 4.3 4.6c-.1-.5.5-.9 1-.6l4 2.4a8.2 8.2 0 0 1 5.4 0l4-2.4c.5-.3 1.1.1 1 .6l-.9 4.8c.8 1.2 1.2 2.5 1.2 4 0 4-3.6 6.8-8 6.8s-8-2.8-8-6.8c0-1.5.4-2.8 1.2-4Z"
+                    fill="currentColor"
+                    fillOpacity="0.16"
+                    stroke="currentColor"
+                    strokeWidth="1.65"
+                    strokeLinejoin="round"
+                  />
+                  <circle cx="9.1" cy="12.7" r="1.25" fill="currentColor" />
+                  <circle cx="14.9" cy="12.7" r="1.25" fill="currentColor" />
+                  <circle cx="6.8" cy="14.7" r="1.15" fill="#ff7b93" fillOpacity="0.65" />
+                  <circle cx="17.2" cy="14.7" r="1.15" fill="#ff7b93" fillOpacity="0.65" />
+                  <path
+                    d="M10.9 14.3h2.2l-1.1 1.1-1.1-1.1Zm-1.2 2c.6.8 1.7.8 2.3 0 .6.8 1.7.8 2.3 0"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.35"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </button>
+            </div>
 
             {/* Quick clickable example prompts */}
             <div className="st-examples" role="group" aria-label={t.examplesPlaceholder}>

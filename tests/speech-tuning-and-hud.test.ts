@@ -904,10 +904,15 @@ describe("Spoken-English tuning presets & BiomechTracker", () => {
     expect(studioSrc).toContain("ChristmasSnowCanvas");
     expect(studioSrc).toContain("ChristmasGarland");
     expect(studioSrc).toContain("SantaHatIcon");
-    expect(studioSrc).toContain("toggleChristmas");
+    expect(studioSrc).not.toContain("toggleChristmas");
+    expect(studioSrc).not.toContain("st-xmas-btn");
+    expect(studioSrc).not.toContain("st-bestiary-btn");
+    expect(studioSrc).toContain("st-input-wrap");
+    expect(studioSrc).toContain("st-creature-fab");
     expect(studioCss).toContain(".studio.is-christmas");
     expect(studioCss).toContain(".st-xmas-snow");
     expect(studioCss).toContain(".st-xmas-garland");
+    expect(studioCss).toContain(".st-creature-fab");
     expect(studioCss).toContain("prefers-reduced-motion");
   });
 
@@ -949,6 +954,10 @@ describe("Spoken-English tuning presets & BiomechTracker", () => {
     const speechSrc = readFileSync(new URL("../src/ui/speech.ts", import.meta.url), "utf8");
     const studioSrc = readFileSync(new URL("../src/ui/SpeakStudio.tsx", import.meta.url), "utf8");
     const studioCss = readFileSync(new URL("../src/ui/speakStudio.css", import.meta.url), "utf8");
+    expect(uiText("zh").firstDownloadTitle).toContain("韵律");
+    expect(uiText("zh").modelQualityLabel).toContain("韵律");
+    expect(uiText("en").modelQualityLabel).toContain("Prosody");
+    expect(uiText("ja").modelQualityLabel).toContain("韻律");
     expect(engineSrc).toContain("prosody-en-f16.chcf.gz");
     expect(engineSrc).toContain("loadProsodyFor");
     expect(speechSrc).toContain('return "q8"');
