@@ -73,7 +73,11 @@ export function skippedIpa(text: string): SkippedIpa {
  * English text → phonemes: CMUdict once loaded (fetched and gunzipped here, parsed by the
  * engine), letter-to-sound rules until then. One dictionary per page (the engine keeps it).
  */
-const DATA_BASE = `${(import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? "/"}data/`;
+const _env = (import.meta as { env?: { BASE_URL?: string; VITE_DATA_BASE?: string } }).env;
+const LOCAL_DATA_BASE = `${_env?.BASE_URL ?? "/"}data/`;
+const _cdnBase = (_env?.VITE_DATA_BASE ?? "").trim();
+const DATA_BASE = _cdnBase ? (_cdnBase.endsWith("/") ? _cdnBase : `${_cdnBase}/`) : LOCAL_DATA_BASE;
+const DATA_CACHE_NAME = "ut-data-v1";
 
 export class EnglishG2P {
   private loading: Promise<void> | null = null;
@@ -218,11 +222,46 @@ async function fetchGzText(url: string): Promise<string> {
   return new TextDecoder().decode(bytes);
 }
 
-/** Gzipped bytes, inflated when the file still carries a gzip header. */
-async function fetchGzBytes(url: string): Promise<Uint8Array> {
+/** Fetch bytes with persistent Cache Storage caching (fails open on incognito/quota errors). */
+async function fetchCachedArrayBuffer(url: string): Promise<ArrayBuffer> {
+  if (typeof caches !== "undefined") {
+    try {
+      const cache = await caches.open(DATA_CACHE_NAME);
+      const cached = await cache.match(url);
+      if (cached && cached.ok) {
+        return await cached.arrayBuffer();
+      }
+    } catch {
+      // Cache API unavailable or blocked; fall through to network fetch.
+    }
+  }
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
-  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (typeof caches !== "undefined") {
+    try {
+      const cache = await caches.open(DATA_CACHE_NAME);
+      cache.put(url, res.clone()).catch(() => {});
+    } catch {
+      // Ignore cache write errors (quota, private browsing, opaque response).
+    }
+  }
+  return res.arrayBuffer();
+}
+
+/** Gzipped bytes, inflated when the file still carries a gzip header. */
+async function fetchGzBytes(url: string): Promise<Uint8Array> {
+  let buf: ArrayBuffer;
+  try {
+    buf = await fetchCachedArrayBuffer(url);
+  } catch (err) {
+    if (DATA_BASE !== LOCAL_DATA_BASE && url.startsWith(DATA_BASE)) {
+      const fallbackUrl = `${LOCAL_DATA_BASE}${url.slice(DATA_BASE.length)}`;
+      buf = await fetchCachedArrayBuffer(fallbackUrl);
+    } else {
+      throw err;
+    }
+  }
+  const bytes = new Uint8Array(buf);
   if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
     const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
     return new Uint8Array(await new Response(stream).arrayBuffer());
