@@ -253,6 +253,21 @@ export interface StudioStrings {
   firstDownloadHint: string;
   firstDownloadInit: string;
   downloadingShort: string;
+  recStart: string;
+  recStop: string;
+  recStarting: string;
+  recSaving: string;
+  recStartTitle: string;
+  recStopTitle: string;
+  recPreview: string;
+  recHidePreview: string;
+  recSave: string;
+  recShare: string;
+  recDismiss: string;
+  recError: (msg: string) => string;
+  recNoAudio: string;
+  recNoCanvas: string;
+  recRebuiltNotice: string;
 }
 
 const STRINGS: Record<UiLang, StudioStrings> = {
@@ -413,6 +428,21 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     firstDownloadHint: "仅首次需要下载，完成后自动本地缓存，下次秒开",
     firstDownloadInit: "正在解压并初始化离线语音引擎…",
     downloadingShort: "下载模型中",
+    recStart: "录制",
+    recStop: "停止",
+    recStarting: "启动中…",
+    recSaving: "生成中…",
+    recStartTitle: "录制左侧声道画面与合成语音（MP4/WebM）",
+    recStopTitle: "停止录制并保存视频",
+    recPreview: "预览",
+    recHidePreview: "收起",
+    recSave: "保存视频",
+    recShare: "分享",
+    recDismiss: "关闭录制结果",
+    recError: (msg) => `录制失败：${msg}`,
+    recNoAudio: "音频引擎未就绪，无法采集声音",
+    recNoCanvas: "未找到可录制的舞台画布",
+    recRebuiltNotice: "音频采样率已自动调整，当前录制已保存。",
   },
   en: {
     brandLead: "VOCAL PHYSICS ENGINE",
@@ -571,6 +601,21 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     firstDownloadHint: "One-time download · cached locally for instant playback next time",
     firstDownloadInit: "Unpacking & initializing offline voice engine…",
     downloadingShort: "Downloading",
+    recStart: "Record",
+    recStop: "Stop",
+    recStarting: "Starting…",
+    recSaving: "Saving…",
+    recStartTitle: "Record stage video & synthesized audio (MP4/WebM)",
+    recStopTitle: "Stop recording and save video",
+    recPreview: "Preview",
+    recHidePreview: "Hide",
+    recSave: "Save",
+    recShare: "Share",
+    recDismiss: "Dismiss recording",
+    recError: (msg) => `Recording failed: ${msg}`,
+    recNoAudio: "Audio engine is not ready for capture",
+    recNoCanvas: "Stage canvas not found",
+    recRebuiltNotice: "Audio rate changed; recording saved.",
   },
   ja: {
     brandLead: "声道物理エンジン",
@@ -729,6 +774,21 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     firstDownloadHint: "初回のみ必要・完了後はローカルキャッシュで次回から即起動",
     firstDownloadInit: "オフライン音声エンジンを展開・初期化中…",
     downloadingShort: "ダウンロード中",
+    recStart: "録画",
+    recStop: "停止",
+    recStarting: "開始中…",
+    recSaving: "保存中…",
+    recStartTitle: "声道映像と合成音声を録画（MP4/WebM）",
+    recStopTitle: "録画を停止して動画を生成",
+    recPreview: "プレビュー",
+    recHidePreview: "閉じる",
+    recSave: "保存",
+    recShare: "共有",
+    recDismiss: "録画結果を閉じる",
+    recError: (msg) => `録画に失敗しました：${msg}`,
+    recNoAudio: "音声エンジンの準備ができていません",
+    recNoCanvas: "録画対象のステージが見つかりません",
+    recRebuiltNotice: "サンプルレート変更のため録画を保存しました。",
   },
 };
 

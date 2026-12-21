@@ -9,6 +9,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalSt
 import "./speakStudio.css";
 import { useStore } from "./store.ts";
 import { engine } from "../audio/AudioEngine.ts";
+import { canRecord, formatFileSize, formatRecordDuration, recordingFileBase, StageRecorder } from "../song/record.ts";
 import { speakingF0 } from "./body.ts";
 import {
   CLONED_VOICE_PRESETS,
@@ -264,6 +265,15 @@ export function SpeakStudio() {
   const viewHoverRef = useRef(false);
   const viewCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const viewMenuRef = useRef<HTMLDivElement>(null);
+  const stageViewportRef = useRef<HTMLDivElement>(null);
+  const recSupported = useMemo(() => canRecord(), []);
+  const [recState, setRecState] = useState<"idle" | "starting" | "recording" | "saving">("idle");
+  const [recMs, setRecMs] = useState(0);
+  const [recClip, setRecClip] = useState<{ file: File; url: string; durationMs: number; ext: "mp4" | "webm" } | null>(null);
+  const [recPreviewOpen, setRecPreviewOpen] = useState(false);
+  const [recError, setRecError] = useState<string | null>(null);
+  const recorderRef = useRef<StageRecorder | null>(null);
+  const recStartAtRef = useRef(0);
 
   const cancelViewClose = () => {
     if (viewCloseTimerRef.current !== null) {
@@ -388,6 +398,116 @@ export function SpeakStudio() {
     cancelLabClose();
     cancelViewClose();
   }, []);
+
+  const getStageCanvases = (): HTMLCanvasElement[] => {
+    const vp = stageViewportRef.current;
+    if (!vp) return [];
+    const list: HTMLCanvasElement[] = [];
+    const primary = vp.querySelector<HTMLCanvasElement>(".anatomy canvas");
+    if (primary) list.push(primary);
+    const snow = vp.querySelector<HTMLCanvasElement>("canvas.st-xmas-snow");
+    if (snow) list.push(snow);
+    return list;
+  };
+
+  const stopRecording = async (notice?: string) => {
+    const rec = recorderRef.current;
+    if (!rec) return;
+    recorderRef.current = null;
+    setRecState("saving");
+    const durationMs = Math.max(0, performance.now() - recStartAtRef.current);
+    try {
+      const file = await rec.stop(recordingFileBase());
+      const url = URL.createObjectURL(file);
+      setRecClip({ file, url, durationMs, ext: rec.ext });
+      setRecPreviewOpen(false);
+      setRecError(notice ?? null);
+    } catch (err) {
+      setRecError(uiText().recError(err instanceof Error ? err.message : String(err)));
+    } finally {
+      setRecState("idle");
+    }
+  };
+
+  const startRecording = async () => {
+    if (recState !== "idle") return;
+    setRecError(null);
+    setRecPreviewOpen(false);
+    setRecClip(null);
+    setRecState("starting");
+    try {
+      await start();
+      await engine.start();
+      if (!useStore.getState().started) {
+        setRecError(uiText().recNoAudio);
+        setRecState("idle");
+        return;
+      }
+      const audio = engine.recordStream();
+      if (!audio) {
+        setRecError(uiText().recNoAudio);
+        setRecState("idle");
+        return;
+      }
+      if (!getStageCanvases().length) {
+        setRecError(uiText().recNoCanvas);
+        setRecState("idle");
+        return;
+      }
+      const rec = new StageRecorder(getStageCanvases, audio, {
+        onUnexpectedStop: () => {
+          if (recorderRef.current === rec) {
+            recorderRef.current = null;
+            setRecState("idle");
+            setRecError(uiText().recError("recorder stopped"));
+          }
+        },
+      });
+      recorderRef.current = rec;
+      recStartAtRef.current = performance.now();
+      setRecMs(0);
+      setRecState("recording");
+    } catch (err) {
+      setRecError(uiText().recError(err instanceof Error ? err.message : String(err)));
+      setRecState("idle");
+    }
+  };
+
+  useEffect(() => {
+    if (recState !== "recording") return;
+    const id = setInterval(() => {
+      setRecMs(Math.max(0, performance.now() - recStartAtRef.current));
+    }, 200);
+    return () => clearInterval(id);
+  }, [recState]);
+
+  useEffect(
+    () =>
+      engine.onRebuilt(() => {
+        if (recorderRef.current) void stopRecording(uiText().recRebuiltNotice);
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  useEffect(() => () => void (recClip && URL.revokeObjectURL(recClip.url)), [recClip]);
+
+  useEffect(
+    () => () => {
+      recorderRef.current?.cancel();
+      recorderRef.current = null;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!recPreviewOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setRecPreviewOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [recPreviewOpen]);
 
   const [trans, setTrans] = useState(currentPlan()?.transcription ?? "");
   const [tags, setTags] = useState<string[]>([]);
@@ -836,7 +956,7 @@ export function SpeakStudio() {
       <main className="st-main">
         {/* Left: Full-bleed Clean 3D Vocal Anatomy Hero */}
         <section className="st-stage" aria-label="Live 3D vocal anatomy">
-          <div className="st-stage-viewport">
+          <div className="st-stage-viewport" ref={stageViewportRef}>
             <Suspense fallback={null}>
               <Face slots={speechSlots} info={speechInfo} overlay={speechWords} />
             </Suspense>
@@ -850,13 +970,39 @@ export function SpeakStudio() {
               </div>
             )}
 
-            {/* Floating corner View Settings popover (hover to open, click to pin) */}
-            <div
-              className="st-view-corner"
-              ref={viewMenuRef}
-              onPointerEnter={openViewHover}
-              onPointerLeave={scheduleViewClose}
-            >
+            {/* Floating corner Record + View Settings controls */}
+            <div className="st-stage-tools" data-layout="overlay">
+              {recSupported && (
+                <button
+                  type="button"
+                  className={`st-rec-btn${recState === "recording" ? " recording" : ""}`}
+                  onClick={() => (recState === "recording" ? void stopRecording() : void startRecording())}
+                  disabled={recState === "starting" || recState === "saving"}
+                  title={recState === "recording" ? t.recStopTitle : t.recStartTitle}
+                  aria-pressed={recState === "recording"}
+                >
+                  <span className="st-rec-dot" aria-hidden="true" />
+                  {recState === "starting" ? (
+                    <span>{t.recStarting}</span>
+                  ) : recState === "saving" ? (
+                    <span>{t.recSaving}</span>
+                  ) : recState === "recording" ? (
+                    <>
+                      <span className="st-rec-timer">{formatRecordDuration(recMs)}</span>
+                      <span>{t.recStop}</span>
+                    </>
+                  ) : (
+                    <span>{t.recStart}</span>
+                  )}
+                </button>
+              )}
+
+              <div
+                className="st-view-corner"
+                ref={viewMenuRef}
+                onPointerEnter={openViewHover}
+                onPointerLeave={scheduleViewClose}
+              >
               <button
                 type="button"
                 className={`st-view-trigger${viewMenuOpen ? " on" : ""}${viewPinned ? " pinned" : ""}`}
@@ -967,10 +1113,74 @@ export function SpeakStudio() {
                   </div>
                 </div>
               )}
+              </div>
             </div>
 
+            {/* Recorded clip tray (preview, save, share) */}
+            {recClip && (
+              <div className="st-rec-tray" data-layout="overlay" aria-live="polite">
+                {recPreviewOpen && (
+                  <div className="st-rec-preview-box">
+                    <video className="st-rec-video" src={recClip.url} controls playsInline autoPlay />
+                  </div>
+                )}
+                <div className="st-rec-bar">
+                  <span className="st-rec-meta">
+                    {recClip.ext.toUpperCase()} · {formatRecordDuration(recClip.durationMs)} · {formatFileSize(recClip.file.size)}
+                  </span>
+                  <div className="st-rec-actions">
+                    <button
+                      type="button"
+                      className={`st-chip${recPreviewOpen ? " on" : ""}`}
+                      onClick={() => setRecPreviewOpen((v) => !v)}
+                    >
+                      {recPreviewOpen ? t.recHidePreview : t.recPreview}
+                    </button>
+                    <a className="st-rec-save" href={recClip.url} download={recClip.file.name}>
+                      {t.recSave}
+                    </a>
+                    {typeof navigator.canShare === "function" && navigator.canShare({ files: [recClip.file] }) && (
+                      <button
+                        type="button"
+                        className="st-chip"
+                        onClick={() => void navigator.share({ files: [recClip.file] }).catch(() => {})}
+                      >
+                        {t.recShare}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="st-icon-close"
+                      onClick={() => {
+                        setRecPreviewOpen(false);
+                        setRecClip(null);
+                      }}
+                      aria-label={t.recDismiss}
+                      title={t.recDismiss}
+                    >
+                      ×
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {recError && !recClip && (
+              <div className="st-rec-error" data-layout="overlay" role="alert">
+                <span>{recError}</span>
+                <button
+                  type="button"
+                  className="st-icon-close"
+                  onClick={() => setRecError(null)}
+                  aria-label={t.recDismiss}
+                >
+                  ×
+                </button>
+              </div>
+            )}
+
             {/* Subtle interaction hint when overlays are clean */}
-            {realistic && view.threeD && !view.partsMap && !view.calipers && (
+            {realistic && view.threeD && !view.partsMap && !view.calipers && !recClip && !recError && (
               <span className="st-stage-hint">{t.stageHint}</span>
             )}
           </div>
