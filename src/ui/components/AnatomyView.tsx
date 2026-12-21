@@ -131,10 +131,10 @@ export function AnatomyView(props: { slots?: SlotsFn; info?: InfoFn; showFormant
   const pick = (e: React.PointerEvent): HandleId | null => {
     const r = rendererRef.current;
     const m = model.current;
-    if (!r || !m) return null;
+    const st = useStore.getState();
+    if (!r || !m || st.view.handles === false) return null;
     const rect = canvasRef.current!.getBoundingClientRect();
     const p = r.toBody(e.clientX - rect.left, e.clientY - rect.top);
-    const st = useStore.getState();
     const tele = engine.latest && sameBody(engine.latest.body, st.body) ? engine.latest : null;
     const a = tele ? VoiceModel.articFromArray(tele.t.artic) : st.artic;
     const f = m.frame(a);

@@ -5,7 +5,7 @@
 import { create } from "zustand";
 import { inPlugin } from "../audio/pluginBridge.ts";
 import type { BodyMix, Intonation, SpeechTuning, VoiceProfile } from "../wasm/types.ts";
-import { EnglishG2P, MandarinLexicon, applyEmotion, finnishPhrases, hasHan, hasKana, jaSeg, japanesePhrases, mandarinPhrases, planEnglishWithG384, planJapaneseWithProsodyJa, planMandarinWithProsodyZh, planPhrases, rephraseEnglishRaw, tokenizeIpa, turkishPhrases, type Emotion, type Lang, type Phrase, type Plan, type Segment } from "../wasm/engine.ts";
+import { EnglishG2P, MandarinLexicon, applyEmotion, finnishPhrases, hasHan, hasKana, jaSeg, japanesePhrases, mandarinPhrases, planEnglishWithG384, planJapaneseWithProsodyJa, planMandarinWithProsodyZh, planPhrases, refineEnglishPhrases, tokenizeIpa, turkishPhrases, type Emotion, type Lang, type Phrase, type Plan, type Segment } from "../wasm/engine.ts";
 import { engine } from "../audio/AudioEngine.ts";
 import type { Gesture } from "../wasm/types.ts";
 import { ipaPhraseTexts } from "./skipped.ts";
@@ -13,7 +13,7 @@ import { wordSpans, type WordSpan } from "./words.ts";
 import { profilePlanExtras, voicePresetById } from "./voicePresets.ts";
 
 /** English reading rate from the CLI (`READING_RATE`). The Speak slider starts here; a later move is kept. */
-export const READING_RATE = 1.02;
+export const READING_RATE = 1.06;
 
 export const g2p = new EnglishG2P();
 /** the Mandarin front end's lexicon, loaded when lyrics first have Han characters */
@@ -22,16 +22,19 @@ export const zh = new MandarinLexicon();
 /** Speak's language. `zh` is Han/toned pinyin, `ja` is kana; Sing keeps en/tr/fi for Latin script. */
 export type SpeakLang = Lang | "zh" | "ja";
 
-/** Spoken-English baseline tuning for a body (Wave 3.2b: Holmberg modal OQ −0.10 male / −0.08 female, 3D lip rad 1.35). */
+/** Spoken-English baseline tuning for a body (mirrors Rust `HumanVoice::set_spoken_english(true)`). */
 export function spokenDefaultsFor(body: BodyMix): SpeechTuning {
-  const male = body.female < 0.15 && body.child < 0.15;
+  const f = Number.isFinite(body.female) ? Math.min(1, Math.max(0, body.female)) : 0;
+  const c = Number.isFinite(body.child) ? Math.min(1, Math.max(0, body.child)) : 0;
+  // Mirrors Rust `male_anatomy(open_phase < 0.065)` where male has open_phase=0 and female/child 0.13.
+  const male = (1 - c) * (1 - f) > 0.5;
   return {
     chinkScale: 0.0,
-    oqOffset: male ? -0.10 : -0.08,
+    oqOffset: male ? -0.10 : -0.12,
     f0PerCm: 0.525,
     effortSharp: 0.4,
-    sheenScale: 1.0,
-    phraseRough: 0.15,
+    sheenScale: male ? 0.40 : 0.18,
+    phraseRough: male ? 0.15 : 0.05,
     articZeta: 1.10,
     lipRad: 1.35,
     wallDamping: 1.0,
@@ -61,6 +64,22 @@ export const DEFAULT_PLANNER_TUNING = {
   phraseTaper: 0.025,
 };
 
+/**
+ * Extract only the user-modified SpeechTuning fields (plus nasalOpen, which always applies on top of
+ * any VoiceProfile). Applying this patch *after* `setVoiceProfile` preserves calibrated preset values
+ * while ensuring every Airway Physics slider actually takes effect on Speak.
+ */
+export function userTuningOverrides(
+  tuning: SpeechTuning,
+  modified: Partial<Record<keyof SpeechTuning, true>>,
+): Partial<SpeechTuning> {
+  const out: Partial<SpeechTuning> = { nasalOpen: tuning.nasalOpen };
+  for (const k of Object.keys(modified) as (keyof SpeechTuning)[]) {
+    if (modified[k]) out[k] = tuning[k];
+  }
+  return out;
+}
+
 interface SpeechState {
   text: string;
   /** the text is IPA */
@@ -74,9 +93,13 @@ interface SpeechState {
   voicePresetId: string;
   /** Pure-physical English spoken emotion overlay */
   emotion: Emotion;
+  /** Continuous spoken emotion intensity (0.0 = neutral, 1.0 = nominal, up to 1.5) */
+  emotionIntensity: number;
   /** live engine tuning variables */
   tuning: SpeechTuning;
-  /** whether the user manually customized oqOffset (otherwise tracks Male -0.10 / Female -0.08) */
+  /** keys explicitly modified by the user via setTuning (override active VoiceProfile on speak) */
+  modifiedTuning: Partial<Record<keyof SpeechTuning, true>>;
+  /** whether the user manually customized oqOffset (otherwise tracks Male -0.10 / Female -0.12) */
   customOq: boolean;
   /** planner prosody variables: pitch excursion, gesture overlap, phrase-final taper (cm²) */
   accent: number;
@@ -89,6 +112,7 @@ interface SpeechState {
   setSpokenProfile: (on: boolean, body?: BodyMix) => void;
   setVoicePreset: (id: string) => void;
   setEmotion: (e: Emotion) => void;
+  setEmotionIntensity: (v: number) => void;
   setTuning: (v: Partial<SpeechTuning>) => void;
   setPlanner: (v: { accent?: number; overlap?: number; phraseTaper?: number }) => void;
   syncBodyOq: (body: BodyMix) => void;
@@ -104,7 +128,9 @@ export const useSpeech = create<SpeechState>((set, get) => ({
   spokenProfile: true,
   voicePresetId: "default",
   emotion: "neutral",
+  emotionIntensity: 1.0,
   tuning: spokenDefaultsFor({ female: 0, child: 0 }),
+  modifiedTuning: {},
   customOq: false,
   accent: DEFAULT_PLANNER_TUNING.accent,
   overlap: DEFAULT_PLANNER_TUNING.overlap,
@@ -117,11 +143,14 @@ export const useSpeech = create<SpeechState>((set, get) => ({
   },
   setSpokenProfile: (on, body = { female: 0, child: 0 }) => {
     const next = on ? spokenDefaultsFor(body) : { ...LEGACY_TUNING };
+    const pid = get().voicePresetId;
+    const preset = pid !== "default" ? voicePresetById(pid) : undefined;
     set({
       spokenProfile: on,
-      voicePresetId: "default",
-  emotion: "neutral",
+      emotion: "neutral",
+      emotionIntensity: 1.0,
       tuning: next,
+      modifiedTuning: {},
       customOq: false,
       accent: on ? DEFAULT_PLANNER_TUNING.accent : 0.14,
       overlap: on ? DEFAULT_PLANNER_TUNING.overlap : 1.0,
@@ -129,46 +158,82 @@ export const useSpeech = create<SpeechState>((set, get) => ({
     });
     engine.clearVoiceProfile?.();
     engine.setSpokenEnglish(on);
-    engine.setSpeechTuning?.(next);
+    if (preset) {
+      engine.setVoiceProfile?.(preset.profile);
+      engine.setSpeechTuning?.({ nasalOpen: next.nasalOpen });
+    } else {
+      engine.setSpeechTuning?.(next);
+    }
   },
   setVoicePreset: (id) => {
     set({ voicePresetId: id });
+    const st = get();
     if (id === "default") {
       engine.clearVoiceProfile?.();
+      engine.setSpeechTuning?.(st.tuning);
     } else {
       const preset = voicePresetById(id);
-      if (preset) engine.setVoiceProfile?.(preset.profile);
+      if (preset) {
+        engine.clearVoiceProfile?.();
+        engine.setVoiceProfile?.(preset.profile);
+        const overrides = userTuningOverrides(st.tuning, st.modifiedTuning);
+        if (overrides) engine.setSpeechTuning?.(overrides);
+      }
     }
   },
   setEmotion: (emotion) => set({ emotion }),
+  setEmotionIntensity: (v) => set({ emotionIntensity: Math.max(0, Math.min(1.5, Number.isFinite(v) ? v : 1.0)) }),
   setTuning: (v) => {
     const next = { ...get().tuning, ...v };
-    set({ tuning: next, customOq: get().customOq || v.oqOffset !== undefined });
+    const mod = { ...get().modifiedTuning };
+    for (const k of Object.keys(v) as (keyof SpeechTuning)[]) {
+      if (v[k] !== undefined) mod[k] = true;
+    }
+    set({ tuning: next, modifiedTuning: mod, customOq: get().customOq || v.oqOffset !== undefined });
     engine.setSpeechTuning?.(v);
   },
   setPlanner: (v) => set(v),
   syncBodyOq: (body) => {
-    if (!get().spokenProfile || get().customOq) return;
-    const oqOffset = spokenDefaultsFor(body).oqOffset;
-    if (get().tuning.oqOffset !== oqOffset) {
-      set((s) => ({ tuning: { ...s.tuning, oqOffset } }));
+    const st = get();
+    if (!st.spokenProfile) return;
+    const defs = spokenDefaultsFor(body);
+    const patch: Partial<SpeechTuning> = {};
+    if (!st.customOq && !st.modifiedTuning.oqOffset && st.tuning.oqOffset !== defs.oqOffset) {
+      patch.oqOffset = defs.oqOffset;
+    }
+    if (!st.modifiedTuning.sheenScale && st.tuning.sheenScale !== defs.sheenScale) {
+      patch.sheenScale = defs.sheenScale;
+    }
+    if (!st.modifiedTuning.phraseRough && st.tuning.phraseRough !== defs.phraseRough) {
+      patch.phraseRough = defs.phraseRough;
+    }
+    if (Object.keys(patch).length > 0) {
+      set((s) => ({ tuning: { ...s.tuning, ...patch } }));
     }
   },
   resetTuning: (body) => {
     const on = get().spokenProfile;
     const next = on ? spokenDefaultsFor(body) : { ...LEGACY_TUNING };
+    const pid = get().voicePresetId;
+    const preset = pid !== "default" ? voicePresetById(pid) : undefined;
     set({
-      voicePresetId: "default",
-  emotion: "neutral",
+      emotion: "neutral",
+      emotionIntensity: 1.0,
       tuning: next,
+      modifiedTuning: {},
       customOq: false,
-      accent: on ? DEFAULT_PLANNER_TUNING.accent : 0.14,
+      accent: on ? (preset?.accent ?? DEFAULT_PLANNER_TUNING.accent) : 0.14,
       overlap: on ? DEFAULT_PLANNER_TUNING.overlap : 1.0,
       phraseTaper: on ? DEFAULT_PLANNER_TUNING.phraseTaper : 0.0,
     });
     engine.clearVoiceProfile?.();
     engine.setSpokenEnglish(on);
-    engine.setSpeechTuning?.(next);
+    if (preset) {
+      engine.setVoiceProfile?.(preset.profile);
+      engine.setSpeechTuning?.({ nasalOpen: next.nasalOpen });
+    } else {
+      engine.setSpeechTuning?.(next);
+    }
   },
   setCursor: (i) => {
     set({ cursor: i });
@@ -180,7 +245,14 @@ export const useSpeech = create<SpeechState>((set, get) => ({
 export function preloadEnglishDict(): void {
   if (inPlugin || g2p.loaded) return;
   const run = () => {
-    if (!g2p.loaded) void g2p.load().catch(() => {});
+    if (!g2p.loaded) {
+      void g2p
+        .load()
+        .then(() => {
+          if (g2p.cavityBytes) engine.setCavityWeights?.(g2p.cavityBytes);
+        })
+        .catch(() => {});
+    }
   };
   if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: 1500 });
   else setTimeout(run, 300);
@@ -240,6 +312,7 @@ export function speakPhrases(
     f0: number;
     englishSpeech?: boolean;
     spokenVoice?: boolean;
+    cavityLang?: number;
     ipaInput?: boolean;
     accent?: number;
     overlap?: number;
@@ -249,6 +322,7 @@ export function speakPhrases(
     profilePatch?: Partial<VoiceProfile>;
     bodyOverride?: BodyMix;
     emotion?: Emotion;
+    emotionIntensity?: number;
   },
 ): SpokenPlan {
   const st = useSpeech.getState();
@@ -265,55 +339,79 @@ export function speakPhrases(
     engine.setBody(o.body);
     activeBodyOverride = null;
   }
+  const cjkLang = o.cavityLang ?? 0;
+  const useCjkCavity = cjkLang > 0 && useSpokenVoice && g2p.cavityBytes !== null && g2p.cjkLoraBytes !== null;
+  engine.setCavityLang?.(useCjkCavity ? cjkLang : 0);
+  if (g2p.cavityBytes) engine.setCavityWeights?.(g2p.cavityBytes);
+  if (g2p.cjkLoraBytes) engine.setCavityCjkLora?.(g2p.cjkLoraBytes);
   engine.setSpokenEnglish(useSpokenVoice);
-  engine.setCavityWeights?.(applyWordTuning ? g2p.cavityBytes : null);
-  engine.setCavityEmotion?.(applyWordTuning && o.emotion ? EMO_IDS[o.emotion] : 0);
-  engine.setSpeechTuning?.(o.tuning ?? st.tuning);
+  const emoInt = o.emotionIntensity ?? st.emotionIntensity;
+  const emoActive = applyWordTuning && !!o.emotion && o.emotion !== "neutral" && emoInt > 1e-4;
+  engine.setCavityEnabled?.((applyWordTuning && g2p.cavityBytes !== null) || useCjkCavity);
+  engine.setCavityEmotion?.(emoActive && o.emotion ? EMO_IDS[o.emotion] : 0, emoActive ? emoInt : 0.0);
   let baseProfile: Partial<VoiceProfile> | undefined;
   const preset = st.voicePresetId !== "default" ? voicePresetById(st.voicePresetId) : undefined;
   if (preset) baseProfile = o.profilePatch ? { ...o.profilePatch, ...preset.profile } : preset.profile;
   else if (o.profilePatch) baseProfile = o.profilePatch;
   const female = (o.body.female ?? 0) >= 0.5 || o.f0 > 145;
   const activeProfile =
-    applyWordTuning && o.emotion && o.emotion !== "neutral"
-      ? applyEmotion(baseProfile as VoiceProfile | undefined, o.emotion, female)
+    emoActive && o.emotion
+      ? applyEmotion(baseProfile ? ({ ...baseProfile, f0Hz: o.f0 } as VoiceProfile) : undefined, o.emotion, female, emoInt)
       : baseProfile;
   if (activeProfile) {
-    if (o.profilePatch || (o.emotion && o.emotion !== "neutral")) engine.clearVoiceProfile?.();
+    if (o.profilePatch || emoActive) engine.clearVoiceProfile?.();
     engine.setVoiceProfile?.(activeProfile);
+    if (o.tuning) {
+      engine.setSpeechTuning?.(o.tuning);
+    } else {
+      const overrides = userTuningOverrides(st.tuning, st.modifiedTuning);
+      if (overrides) engine.setSpeechTuning?.(overrides);
+    }
   } else {
     engine.clearVoiceProfile?.();
+    engine.setSpeechTuning?.(o.tuning ?? st.tuning);
   }
   const readingDefaults = applyWordTuning
     ? { f0Decl: 0.20932, vowelDurScale: 0.99, breathDyn: 0.05598, breathSpan: 1.09243 }
     : {};
   const profileExtras = applyWordTuning && activeProfile ? profilePlanExtras(activeProfile) : {};
-  const effRate = applyWordTuning && o.emotion && o.emotion !== "neutral" && activeProfile?.rate !== undefined
+  const effRate = emoActive && activeProfile?.rate !== undefined
     ? o.rate * activeProfile.rate
     : o.rate;
-  const effF0 = applyWordTuning && o.emotion && o.emotion !== "neutral" && activeProfile?.f0Hz !== undefined
+  const effF0 = emoActive && activeProfile?.f0Hz !== undefined
     ? activeProfile.f0Hz
     : o.f0;
+  const effAccent = o.accent ?? (
+    emoActive && activeProfile?.accent !== undefined
+      ? activeProfile.accent
+      : (applyWordTuning ? st.accent : undefined)
+  );
   const plan = o.preplanned ?? planPhrases(phrases, {
     ...o,
     rate: effRate,
     f0: effF0,
     englishSpeech: o.ipaInput ? o.englishSpeech : useSpoken,
-    accent: o.accent ?? (applyWordTuning ? st.accent : undefined),
+    accent: effAccent,
     overlap: o.overlap ?? (applyWordTuning ? st.overlap : undefined),
     phraseTaper: o.phraseTaper ?? (applyWordTuning ? st.phraseTaper : undefined),
     ...readingDefaults,
     ...profileExtras,
-    ...(applyWordTuning && o.emotion && o.emotion !== "neutral" ? { emotion: o.emotion } : {}),
+    ...(emoActive && o.emotion ? { emotion: o.emotion, emotionIntensity: emoInt } : {}),
     t0: 0,
   });
-  const id = engine.schedule({
+  const chcv8ApplyUrl =
+    applyWordTuning && preset?.custom && preset.chcvVoiceId && typeof window !== "undefined"
+      ? `${window.location.origin}/api/voice-clone/apply-chcv8?voiceId=${encodeURIComponent(preset.chcvVoiceId)}`
+      : undefined;
+  const payload = {
     gestures: plan.gestures.map((g: Gesture) => ({ ...g, targets: { ...g.targets } })),
     segments: plan.segments,
     end: plan.end,
     srcSpans: plan.srcSpans,
-    cavitySpans: plan.cavitySpans,
-  });
+    cavitySpans: useCjkCavity ? [] : plan.cavitySpans,
+    ...(chcv8ApplyUrl ? { chcv8ApplyUrl } : {}),
+  };
+  const id = engine.scheduleSpeech ? engine.scheduleSpeech(payload) : engine.schedule(payload);
   const intonations = phrases.map((p) => p.intonation ?? "statement");
   const hasFocus = phrases.some((p) => p.segments.some((s) => s.pitchRole === 1));
   current = { plan, offset: null, id, transcription: transcribe(phrases), intonations, hasFocus, words: wordSpans(phrases, plan) };
@@ -322,7 +420,7 @@ export function speakPhrases(
 }
 
 /** Say text: IPA, Chinese (Han or the ZH chip), Japanese (kana or JA chip), or words read as `lang`. */
-export async function speakText(text: string, o: { ipa: boolean; lang?: SpeakLang; body: BodyMix; rate: number; f0: number; emotion?: Emotion }): Promise<SpokenPlan | null> {
+export async function speakText(text: string, o: { ipa: boolean; lang?: SpeakLang; body: BodyMix; rate: number; f0: number; emotion?: Emotion; emotionIntensity?: number }): Promise<SpokenPlan | null> {
   if (!text.trim()) return null;
   let phrases: Phrase[];
   const japanese = !o.ipa && (o.lang === "ja" || (hasKana(text) && !/[A-Za-z]/.test(text)));
@@ -331,10 +429,14 @@ export async function speakText(text: string, o: { ipa: boolean; lang?: SpeakLan
   else if (japanese) {
     const st = useSpeech.getState();
     if (st.spokenProfile) {
+      await Promise.all([
+        g2p.loadProsody().catch(() => {}),
+        g2p.loadCjkCavityLora().catch(() => null),
+      ]);
       const jaRate = Math.max(0.65, Math.min(1.5, o.rate / READING_RATE));
       const pja = await planJapaneseWithProsodyJa(text, { ...o, englishSpeech: false, rate: jaRate, t0: 0 });
       if (pja) {
-        return speakPhrases(pja.phrases, { ...o, ipaInput: false, englishSpeech: false, spokenVoice: true, preplanned: pja.plan });
+        return speakPhrases(pja.phrases, { ...o, ipaInput: false, englishSpeech: false, spokenVoice: true, cavityLang: 2, preplanned: pja.plan });
       }
     }
     try {
@@ -363,10 +465,14 @@ export async function speakText(text: string, o: { ipa: boolean; lang?: SpeakLan
     }
     const st = useSpeech.getState();
     if (st.spokenProfile) {
+      await Promise.all([
+        g2p.loadProsody().catch(() => {}),
+        g2p.loadCjkCavityLora().catch(() => null),
+      ]);
       const zhRate = Math.max(0.65, Math.min(1.5, o.rate / READING_RATE));
       const pzh = await planMandarinWithProsodyZh(text, { ...o, englishSpeech: false, rate: zhRate, t0: 0 }, "/api/prosody-zh", st.voicePresetId === "default");
       if (pzh) {
-        return speakPhrases(pzh.phrases, { ...o, ipaInput: false, englishSpeech: false, spokenVoice: true, preplanned: pzh.plan, profilePatch: pzh.profilePatch, bodyOverride: pzh.bodyMix });
+        return speakPhrases(pzh.phrases, { ...o, ipaInput: false, englishSpeech: false, spokenVoice: true, cavityLang: 1, preplanned: pzh.plan, profilePatch: pzh.profilePatch, bodyOverride: pzh.bodyMix });
       }
     }
     phrases = mandarinPhrases(text, o.f0);
@@ -384,27 +490,31 @@ export async function speakText(text: string, o: { ipa: boolean; lang?: SpeakLan
       if (rawPhrases.length) {
         const preset = st.voicePresetId !== "default" ? voicePresetById(st.voicePresetId) : undefined;
         const female = (o.body.female ?? 0) >= 0.5 || o.f0 > 145;
-        // Primary path: Pure-Rust CHCF0002 (zero-auto-cut HeadPause + UTMOST 6-head incl. head_src + CHCV0002 hybrid WOLA)!
+        // Primary path: Pure-Rust CHCF0002 + syntactic-safe neural phrasing (merges non-obstruent short Flat cuts
+        // while keeping stop/affricate + obstruent/h boundaries and heavy-subject Continuation pauses).
         if (g2p.prosodyLoaded) {
-          const rustNeural = rephraseEnglishRaw(rawPhrases, female);
+          const synPhrases = g2p.toPhrases(text);
+          const rustNeural = synPhrases.length ? refineEnglishPhrases(synPhrases) : null;
           if (rustNeural && rustNeural.length) {
             return speakPhrases(rustNeural, { ...o, ipaInput: false, englishSpeech: true });
           }
         }
         // Fallback when local CHCF weights are unavailable: local GPU G384 server (/api/prosody-g384)
+        const emoInt = o.emotionIntensity ?? st.emotionIntensity;
+        const emoActive = !!o.emotion && o.emotion !== "neutral" && emoInt > 1e-4;
         const activeProfile =
-          o.emotion && o.emotion !== "neutral"
-            ? applyEmotion(preset?.profile, o.emotion, female)
+          emoActive && o.emotion
+            ? applyEmotion(preset?.profile ? { ...preset.profile, f0Hz: o.f0 } : undefined, o.emotion, female, emoInt)
             : preset?.profile;
         const profileExtras = activeProfile ? profilePlanExtras(activeProfile) : {};
-        const effRate = o.emotion && o.emotion !== "neutral" && activeProfile?.rate !== undefined ? o.rate * activeProfile.rate : o.rate;
-        const effF0 = o.emotion && o.emotion !== "neutral" && activeProfile?.f0Hz !== undefined ? activeProfile.f0Hz : o.f0;
+        const effRate = emoActive && activeProfile?.rate !== undefined ? o.rate * activeProfile.rate : o.rate;
+        const effF0 = emoActive && activeProfile?.f0Hz !== undefined ? activeProfile.f0Hz : o.f0;
         const g384 = await planEnglishWithG384(text, rawPhrases, {
           ...o,
           rate: effRate,
           f0: effF0,
           englishSpeech: true,
-          accent: st.accent,
+          accent: emoActive && activeProfile?.accent !== undefined ? activeProfile.accent : st.accent,
           overlap: st.overlap,
           phraseTaper: st.phraseTaper,
           f0Decl: 0.20932,
@@ -412,7 +522,7 @@ export async function speakText(text: string, o: { ipa: boolean; lang?: SpeakLan
           breathDyn: 0.05598,
           breathSpan: 1.09243,
           ...profileExtras,
-          ...(o.emotion && o.emotion !== "neutral" ? { emotion: o.emotion } : {}),
+          ...(emoActive && o.emotion ? { emotion: o.emotion, emotionIntensity: emoInt } : {}),
           t0: 0,
         });
         if (g384) {
@@ -423,7 +533,12 @@ export async function speakText(text: string, o: { ipa: boolean; lang?: SpeakLan
     phrases = g2p.toPhrases(text);
   }
   if (!phrases.length) return null;
-  return speakPhrases(phrases, { ...o, ipaInput: o.ipa, englishSpeech: !chinese && !japanese && (o.ipa || (o.lang ?? "en") === "en") });
+  return speakPhrases(phrases, {
+    ...o,
+    ipaInput: o.ipa,
+    englishSpeech: !chinese && !japanese && (o.ipa || (o.lang ?? "en") === "en"),
+    ...(chinese ? { spokenVoice: true, cavityLang: 1 } : japanese ? { spokenVoice: true, cavityLang: 2 } : {}),
+  });
 }
 
 export function stopSpeaking(): void {
@@ -435,7 +550,7 @@ export function stopSpeaking(): void {
 /** Whether an utterance is sounding: scheduled (or waiting for the worklet) and not over or stopped. */
 export function speakingNow(): boolean {
   const p = current;
-  if (!p || p.id === cutId) return false;
+  if (!p || p.id === cutId || p.id < -999) return false;
   const t = engine.voiceClock();
   if (p.offset === null || t === null) return true;
   return t - p.offset < p.plan.end;

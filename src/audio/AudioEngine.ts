@@ -11,6 +11,8 @@ import type { ToWorklet, FromWorklet, TelemetryMessage, PlannedMessage, Creature
 import type { BodyMix } from "../wasm/types.ts";
 import type { HumanArtic } from "../wasm/types.ts";
 import type { VoiceSource, SpeechTuning, VoiceProfile } from "../wasm/types.ts";
+import { SpeakClient } from "../worker/speakClient.ts";
+import { SPEAK_SAMPLE_RATE, type FromSpeakWorker, type SpeakStats } from "../worker/speakProtocol.ts";
 
 type Listener = (t: TelemetryMessage) => void;
 
@@ -76,10 +78,33 @@ export class AudioEngine {
   /** most recent planned utterance (for timelines) */
   lastPlan: PlannedMessage | null = null;
   private speakId = 0;
+  private speakClient: SpeakClient | null = null;
+  private speakStreamId = 0;
+  private speakActiveStreamId = 0;
+  private speakWaitingForStart = false;
+  private speakLastStartAt = 0;
+  /** End-to-end ms from `scheduleSpeech()` to AudioWorklet emitting the first acoustic PCM frame. */
+  speakFirstAudioMs = -1;
+  /** Most recent Speak Web Worker render metrics (RTF, firstChunkMs, latencySamples, renderMode). */
+  speakWorkerStats: SpeakStats | null = null;
+  private cachedBody: BodyMix = { female: 0, child: 0 };
+  private cachedSource: Partial<VoiceSource> = {};
+  private cachedArtic: Partial<HumanArtic> = {};
+  private cachedTipFree = true;
+  private cachedSpokenEnglish = false;
+  private cachedCavityLang = 0;
+  private cachedCavityEmotion = 0;
+  private cachedCavityEmotionIntensity = 1.0;
+  private cachedVoiceProfile: VoiceProfile | null = null;
+  private cachedSpeechTuning: Partial<SpeechTuning> | null = null;
+  private cavityVersion = 0;
+  private cjkLoraWeightsSent: Uint8Array | null = null;
+  private cjkLoraVersion = 0;
   error: string | null = null;
 
   /** The human voice's clock now (s), extrapolated from the latest telemetry; null if none. */
   voiceClock(): number | null {
+    if (this.speakWaitingForStart) return null;
     if (!this.latest) return null;
     return this.latest.t.clock + Math.min(0.25, (performance.now() - this.latestAt) / 1000);
   }
@@ -139,10 +164,42 @@ export class AudioEngine {
     this.latest = null;
     this.latestCreature = null;
     this.lastPlan = null;
-    this.cavityWeightsSent = null;
+    this.speakActiveStreamId = 0;
+    this.speakWaitingForStart = false;
     this.builtAt = this.loadAt = performance.now();
     this.slowLoad = 0;
     if (old) void old.close().catch(() => {});
+    // Attach (or lazily spawn) the dedicated 48 kHz Speak Web Worker with a direct MessageChannel
+    // to this AudioWorklet so CHCV0007/CHCV0008 never run on the 2.667 ms audio thread.
+    if (!inPlugin && typeof Worker === "function" && typeof MessageChannel === "function") {
+      try {
+        if (!this.speakClient) {
+          const client = new SpeakClient(chimeraModule(), SPEAK_SAMPLE_RATE);
+          client.onMessage((m) => this.receiveSpeakWorker(m));
+          this.speakClient = client;
+        }
+        const ch = new MessageChannel();
+        node.port.postMessage({ type: "speakPort", port: ch.port1 } satisfies ToWorklet, [ch.port1]);
+        this.speakClient.attachPort(ch.port2);
+        if (this.cavityWeightsSent) {
+          this.speakClient.setCavityWeights(this.cavityVersion, this.cavityWeightsSent);
+        }
+        if (this.cjkLoraWeightsSent) {
+          this.speakClient.setCavityCjkLora(this.cjkLoraVersion, this.cjkLoraWeightsSent);
+        }
+      } catch (e) {
+        console.warn("speak worker unavailable, falling back to AudioWorklet:", e);
+        this.speakClient?.dispose();
+        this.speakClient = null;
+        if (this.cavityWeightsSent) {
+          node.port.postMessage({ type: "cavityWeights", bytes: this.cavityWeightsSent } satisfies ToWorklet);
+          node.port.postMessage({ type: "cavityEnabled", on: this.cachedUseCavity } satisfies ToWorklet);
+        }
+      }
+    } else if (this.cavityWeightsSent && !inPlugin) {
+      node.port.postMessage({ type: "cavityWeights", bytes: this.cavityWeightsSent } satisfies ToWorklet);
+      node.port.postMessage({ type: "cavityEnabled", on: this.cachedUseCavity } satisfies ToWorklet);
+    }
     const master = ctx.createGain();
     master.gain.value = 0.8;
     this.master = master;
@@ -269,9 +326,32 @@ export class AudioEngine {
     else this.watchLoad(load);
   }
 
+  /** A message from the Speak Web Worker (metrics, readiness, errors). */
+  private receiveSpeakWorker(m: FromSpeakWorker): void {
+    if (m.type === "stats") {
+      if (m.streamId === this.speakStreamId) this.speakWorkerStats = m;
+    } else if (m.type === "needCpuCavityWeights") {
+      if (this.speakClient && m.version === this.cavityVersion && this.cavityWeightsSent) {
+        this.speakClient.sendCpuCavityWeights(m.version, this.cavityWeightsSent);
+      }
+    } else if (m.type === "error") {
+      if (m.streamId !== undefined && m.streamId < this.speakStreamId) return;
+      this.error = m.message;
+      if (m.streamId === this.speakActiveStreamId) {
+        this.speakActiveStreamId = 0;
+        this.speakWaitingForStart = false;
+      }
+      console.error("speak-worker:", m.message);
+    }
+  }
+
   /** A message from the engine: the worklet's, or the plugin's as the page's poll decodes it. */
   receive(m: FromWorklet): void {
     if (m.type === "telemetry") {
+      if (m.streamId !== undefined) {
+        if (m.streamId < this.speakStreamId) return;
+        if (m.streamId === this.speakActiveStreamId) this.speakWaitingForStart = false;
+      }
       this.latest = m;
       this.latestAt = performance.now();
       this.latestCreature = null;
@@ -282,8 +362,19 @@ export class AudioEngine {
       this.latest = null;
       this.noteLoad(m.load);
     } else if (m.type === "planned") {
+      if (m.streamId !== undefined) {
+        if (m.streamId < this.speakStreamId) return;
+        if (m.streamId === this.speakActiveStreamId && this.speakFirstAudioMs < 0 && this.speakLastStartAt > 0) {
+          this.speakFirstAudioMs = performance.now() - this.speakLastStartAt;
+        }
+      }
       this.lastPlan = m;
       for (const l of this.plannedListeners) l(m);
+    } else if (m.type === "speakStreamEnded") {
+      if (m.streamId === this.speakActiveStreamId) {
+        this.speakActiveStreamId = 0;
+        this.speakWaitingForStart = false;
+      }
     } else if (m.type === "ready") {
       for (const l of this.readyListeners) l();
     } else if (m.type === "error") {
@@ -302,15 +393,76 @@ export class AudioEngine {
     return () => this.plannedListeners.delete(l);
   }
 
-  /** Send a gestural plan (times relative to now). Returns the request id. */
+  /** Send a gestural plan (times relative to now) to the AudioWorklet (used by Sing). Returns request id. */
   schedule(plan: { gestures: import("../wasm/types.ts").Gesture[]; segments: import("../wasm/types.ts").PlannedSegment[]; end: number; srcSpans?: number[][]; cavitySpans?: number[][] }, replace = true): number {
+    this.cancelSpeakStream();
     const id = ++this.speakId;
     this.send({ type: "schedule", gestures: plan.gestures, segments: plan.segments, end: plan.end, srcSpans: plan.srcSpans, cavitySpans: plan.cavitySpans, id, replace });
     return id;
   }
 
+  /**
+   * Render and stream a Speak utterance asynchronously in the dedicated 48 kHz Web Worker
+   * (keeping the AudioWorklet free for Play / Sing / Beatbox / Creature). Falls back to
+   * `schedule()` when no Web Worker is available (e.g. plugin or headless unit tests).
+   */
+  scheduleSpeech(plan: { gestures: import("../wasm/types.ts").Gesture[]; segments: import("../wasm/types.ts").PlannedSegment[]; end: number; srcSpans?: number[][]; cavitySpans?: number[][]; chcv8ApplyUrl?: string }, replace = true): number {
+    if (inPlugin || !this.speakClient || !this.node) {
+      return this.schedule(plan, replace);
+    }
+    this.flushPending();
+    const id = ++this.speakId;
+    const streamId = ++this.speakStreamId;
+    this.speakActiveStreamId = streamId;
+    this.speakWaitingForStart = true;
+    this.speakLastStartAt = performance.now();
+    this.speakFirstAudioMs = -1;
+    // Immediately silence any prior Speak stream on the audio thread (64-sample fade, <= 1.33 ms).
+    this.send({ type: "speakStreamStop", minStreamId: streamId });
+    this.send({ type: "stopSpeech" });
+    this.speakClient.setCavityWeights(this.cavityVersion, this.cavityWeightsSent);
+    if (this.cjkLoraWeightsSent) {
+      this.speakClient.setCavityCjkLora(this.cjkLoraVersion, this.cjkLoraWeightsSent);
+    }
+    this.speakClient.speak({
+      streamId,
+      planId: id,
+      state: {
+        body: { ...this.cachedBody },
+        source: { ...this.cachedSource },
+        artic: { ...this.cachedArtic },
+        tipFree: this.cachedTipFree,
+        spokenEnglish: this.cachedSpokenEnglish,
+        useCavity: this.cachedUseCavity && this.cavityWeightsSent !== null,
+        cavityLang: this.cachedCavityLang,
+        cavityEmotion: this.cachedCavityEmotion,
+        cavityEmotionIntensity: this.cachedCavityEmotionIntensity,
+        voiceProfile: this.cachedVoiceProfile ? { ...this.cachedVoiceProfile } : null,
+        speechTuning: this.cachedSpeechTuning ? { ...this.cachedSpeechTuning } : null,
+        cavityVersion: this.cavityVersion,
+      },
+      gestures: plan.gestures,
+      segments: plan.segments,
+      end: plan.end,
+      srcSpans: plan.srcSpans,
+      cavitySpans: plan.cavitySpans,
+      chcv8ApplyUrl: plan.chcv8ApplyUrl,
+    });
+    return id;
+  }
+
+  private cancelSpeakStream(): void {
+    if (this.speakActiveStreamId === 0 && !this.speakWaitingForStart) return;
+    const next = ++this.speakStreamId;
+    this.speakActiveStreamId = 0;
+    this.speakWaitingForStart = false;
+    this.speakClient?.stop(next);
+    if (!inPlugin) this.send({ type: "speakStreamStop", minStreamId: next });
+  }
+
   /** Switch voice ("human" or a creature id), starting the creature from the given settings. */
   setCreature(id: string, params?: Record<string, number>): void {
+    if (id !== "human") this.cancelSpeakStream();
     // settings still waiting for the next frame belong to the previous creature
     this.pendingCParams = null;
     this.send({ type: "creature", id, params });
@@ -330,6 +482,13 @@ export class AudioEngine {
   }
 
   stopSpeech(): void {
+    if (!inPlugin && (this.speakClient || this.speakActiveStreamId > 0)) {
+      const next = ++this.speakStreamId;
+      this.speakActiveStreamId = 0;
+      this.speakWaitingForStart = false;
+      this.speakClient?.stop(next);
+      this.send({ type: "speakStreamStop", minStreamId: next });
+    }
     this.send({ type: "stopSpeech" });
   }
 
@@ -427,6 +586,7 @@ export class AudioEngine {
   }
 
   setBeat(m: { steps?: import("../wasm/types.ts").BeatStep[] | (import("../wasm/types.ts").BeatStep | null)[]; bpm?: number; swing?: number; playing?: boolean; preset?: string | null }): void {
+    if (m.playing) this.cancelSpeakStream();
     this.send({ type: "beat", ...m });
   }
 
@@ -437,10 +597,12 @@ export class AudioEngine {
 
   /** Gestures planned on the main thread, times relative to arrival + lead (live playing). */
   scheduleGestures(gestures: import("../wasm/types.ts").Gesture[], lead = 0.006): void {
+    this.cancelSpeakStream();
     this.send({ type: "schedule", gestures, segments: [], end: 0, id: ++this.speakId, replace: false, lead });
   }
 
   beatHit(id: string, note?: number, accent?: number): void {
+    this.cancelSpeakStream();
     this.send({ type: "beatHit", id, note, accent });
   }
 
@@ -450,15 +612,19 @@ export class AudioEngine {
   }
 
   setBody(body: BodyMix): void {
+    this.cachedBody = { female: body.female, child: body.child };
     this.send({ type: "body", body });
   }
 
   gate(level: number): void {
+    if (level > 0) this.cancelSpeakStream();
     this.send({ type: "gate", level });
   }
 
   /** Coalesced: many calls within a frame become one message. (In the plugin Rust merges them.) */
   setArtic(values: Partial<HumanArtic>, tipFree?: boolean): void {
+    this.cachedArtic = { ...this.cachedArtic, ...values };
+    if (tipFree !== undefined) this.cachedTipFree = tipFree;
     if (inPlugin) return this.send({ type: "artic", values, tipFree });
     this.pendingArtic = { ...(this.pendingArtic ?? {}), ...values };
     if (tipFree !== undefined) this.pendingTipFree = tipFree;
@@ -466,41 +632,82 @@ export class AudioEngine {
   }
 
   setSource(values: Partial<VoiceSource>): void {
+    this.cachedSource = { ...this.cachedSource, ...values };
     if (inPlugin) return this.send({ type: "source", values });
     this.pendingSource = { ...(this.pendingSource ?? {}), ...values };
     this.scheduleFlush();
   }
 
   private cavityWeightsSent: Uint8Array | null = null;
+  private cachedUseCavity = true;
 
   /**
    * Spoken-English voice profile (CLI `say_phrases`). Off restores the constructor voice.
    * Queued artic/source land first, so a start-up `sendState` cannot overwrite breathiness or epilarynx.
+   * When the Speak Web Worker is active, spoken-English cavity processing stays off the AudioWorklet.
    */
   setSpokenEnglish(on: boolean): void {
+    this.cachedSpokenEnglish = on;
     this.flushPending();
-    this.send({ type: "spokenEnglish", on });
+    if (!this.speakClient) this.send({ type: "spokenEnglish", on });
   }
 
-  /** Load or clear optional CHCV0002 causal WOLA acoustic cavity weights on the audio worklet. */
+  /** Load or clear optional CHCV0002..CHCV0008 acoustic cavity weights (routed to the Speak Worker). */
   setCavityWeights(bytes: Uint8Array | null): void {
     if (inPlugin) return;
     if (bytes === this.cavityWeightsSent) return;
     this.cavityWeightsSent = bytes;
+    this.cavityVersion++;
     this.flushPending();
-    this.send({ type: "cavityWeights", bytes });
+    if (this.speakClient) {
+      this.speakClient.setCavityWeights(this.cavityVersion, bytes);
+    } else if (this.node) {
+      // Fallback only when no Speak Worker could be created.
+      this.send({ type: "cavityWeights", bytes });
+    }
   }
 
-  /** Set the spoken-English cavity emotion id (0=neutral, 1=happy, 2=angry, 3=sad, 4=surprise). */
-  setCavityEmotion(emoId: number): void {
+  /** Enable or bypass the loaded acoustic cavity without dropping weights or WebGPU state. */
+  setCavityEnabled(on: boolean): void {
     if (inPlugin) return;
+    if (on === this.cachedUseCavity) return;
+    this.cachedUseCavity = on;
     this.flushPending();
-    this.send({ type: "cavityEmotion", emoId });
+    if (!this.speakClient && this.node) {
+      this.send({ type: "cavityEnabled", on });
+    }
+  }
+
+  /** Load or clear optional `CHCL0003` CJK LoRA acoustic cavity adapter weights. */
+  setCavityCjkLora(bytes: Uint8Array | null): void {
+    if (inPlugin) return;
+    if (bytes === this.cjkLoraWeightsSent) return;
+    this.cjkLoraWeightsSent = bytes;
+    this.cjkLoraVersion++;
+    if (this.speakClient) {
+      this.speakClient.setCavityCjkLora(this.cjkLoraVersion, bytes);
+    }
+  }
+
+  /** Select active cavity language (`0` = English bit-identical, `1` = Mandarin, `2` = Japanese). */
+  setCavityLang(lang: number): void {
+    if (inPlugin) return;
+    this.cachedCavityLang = Math.max(0, Math.min(2, lang | 0));
+  }
+
+  /** Set the spoken-English cavity emotion id (0=neutral, 1=happy, 2=angry, 3=sad, 4=surprise) and optional intensity (0.0..1.5). */
+  setCavityEmotion(emoId: number, intensity = 1.0): void {
+    if (inPlugin) return;
+    this.cachedCavityEmotion = emoId;
+    this.cachedCavityEmotionIntensity = emoId === 0 ? 0.0 : Math.max(0.0, Math.min(1.5, intensity));
+    this.flushPending();
+    if (!this.speakClient) this.send({ type: "cavityEmotion", emoId, intensity: this.cachedCavityEmotionIntensity });
   }
 
   /** Apply live spoken-English tuning variables (chink, OQ, Psub→F0, sheen, damping, walls, turbulence). */
   setSpeechTuning(values: Partial<SpeechTuning>): void {
     if (inPlugin) return;
+    this.cachedSpeechTuning = { ...(this.cachedSpeechTuning ?? {}), ...values };
     this.flushPending();
     this.send({ type: "speechTuning", values });
   }
@@ -508,6 +715,8 @@ export class AudioEngine {
   /** Apply a pure-physical speaker identity profile (zero allocation). */
   setVoiceProfile(profile: VoiceProfile): void {
     if (inPlugin) return;
+    this.cachedVoiceProfile = { ...profile };
+    this.cachedSpeechTuning = null;
     this.flushPending();
     this.send({ type: "voiceProfile", profile });
   }
@@ -515,6 +724,8 @@ export class AudioEngine {
   /** Clear active physical speaker profile back to the current body's baseline. */
   clearVoiceProfile(): void {
     if (inPlugin) return;
+    this.cachedVoiceProfile = null;
+    this.cachedSpeechTuning = null;
     this.flushPending();
     this.send({ type: "clearVoiceProfile" });
   }

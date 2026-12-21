@@ -12,8 +12,14 @@ import { initChimera } from "../src/wasm/chimera.ts";
 mock.module("../src/audio/AudioEngine.ts", () => ({
   engine: {
     onPlanned: () => () => undefined,
+    onStatus: () => () => undefined,
+    onRebuilt: () => () => undefined,
     voiceClock: () => 0,
     schedule: () => 1,
+    stopSpeech: () => undefined,
+    setBody: () => undefined,
+    setSource: () => undefined,
+    gate: () => undefined,
     setSpokenEnglish: () => undefined,
     setSpeechTuning: () => undefined,
   },
@@ -182,16 +188,25 @@ describe("engine_set_speech_tuning (WASM)", () => {
       expect(energy).toBeGreaterThan(1e-5);
       x.engine_free(h);
 
-      // Verify Chassis v9-phys planner extras (vowelAffine / f0Decl / vowelDurScale / endBreath) plan cleanly via WASM
+      // Verify planner extras plan cleanly via WASM: female presets preserve their Chassis v9-phys
+      // vowelAffine/endBreath untouched, while male presets inherit clean Phase 4 modern defaults.
       const extras = profilePlanExtras(preset.profile);
-      expect(extras.vowelAffine).toBeDefined();
       expect(extras.f0Decl).toBeDefined();
       expect(extras.vowelDurScale).toBeDefined();
-      expect(extras.endBreath).toBeDefined();
       const basePlan = planPhrases(phrase, { body, t0: 0, f0: preset.f0Hz, accent: preset.accent, englishSpeech: true });
       const v5Plan = planPhrases(phrase, { body, t0: 0, f0: preset.f0Hz, accent: preset.accent, englishSpeech: true, ...extras });
       expect(v5Plan.gestures.length).toBeGreaterThan(0);
-      expect(JSON.stringify(v5Plan.gestures)).not.toBe(JSON.stringify(basePlan.gestures));
+      if (preset.body === "female") {
+        expect(extras.vowelAffine).toBeDefined();
+        expect(extras.endBreath).toBeDefined();
+        expect(JSON.stringify(v5Plan.gestures)).not.toBe(JSON.stringify(basePlan.gestures));
+      } else {
+        expect(preset.profile.tailCreak!).toBeLessThanOrEqual(0.06);
+        expect(preset.profile.phraseRough!).toBeLessThanOrEqual(0.05);
+        expect(preset.profile.mucosaR).toBe(0.62);
+        expect(preset.profile.oralMucosa).toBe(0.32);
+        expect(preset.profile.overlap).toBe(0.75);
+      }
     }
   });
 });
@@ -202,17 +217,28 @@ describe("Spoken-English tuning presets & BiomechTracker", () => {
     await initChimera(bytes, (p) => phases.push(p.phase));
     const { spokenDefaultsFor, LEGACY_TUNING, useSpeech } = await import("../src/ui/speech.ts");
     const male = spokenDefaultsFor({ female: 0, child: 0 });
+    const blendedMale = spokenDefaultsFor({ female: 0.428, child: 0 });
     const female = spokenDefaultsFor({ female: 1, child: 0 });
     expect(male.chinkScale).toBe(0);
     expect(male.oqOffset).toBe(-0.10);
-    expect(female.oqOffset).toBe(-0.08);
+    expect(male.sheenScale).toBe(0.40);
+    expect(male.phraseRough).toBe(0.15);
+    expect(blendedMale.oqOffset).toBe(-0.10);
+    expect(blendedMale.sheenScale).toBe(0.40);
+    expect(female.oqOffset).toBe(-0.12);
+    expect(female.sheenScale).toBe(0.18);
+    expect(female.phraseRough).toBe(0.05);
     expect(male.articZeta).toBe(1.10);
     expect(male.lipRad).toBe(1.35);
     expect(male.f0PerCm).toBe(0.525);
     useSpeech.getState().syncBodyOq({ female: 1, child: 0 });
-    expect(useSpeech.getState().tuning.oqOffset).toBe(-0.08);
+    expect(useSpeech.getState().tuning.oqOffset).toBe(-0.12);
+    expect(useSpeech.getState().tuning.sheenScale).toBe(0.18);
+    expect(useSpeech.getState().tuning.phraseRough).toBe(0.05);
     useSpeech.getState().syncBodyOq({ female: 0, child: 0 });
     expect(useSpeech.getState().tuning.oqOffset).toBe(-0.10);
+    expect(useSpeech.getState().tuning.sheenScale).toBe(0.40);
+    expect(useSpeech.getState().tuning.phraseRough).toBe(0.15);
     expect(LEGACY_TUNING.chinkScale).toBe(1);
     expect(LEGACY_TUNING.articZeta).toBe(1);
     expect(phases.length).toBeGreaterThanOrEqual(0);
@@ -439,9 +465,19 @@ describe("Spoken-English tuning presets & BiomechTracker", () => {
     male.dispose();
   });
 
-  test("UI language switch toggles cleanly between zh and en with complete strings", async () => {
-    const { getUiLang, setUiLang, toggleUiLang, uiText } = await import("../src/ui/i18n.ts");
+  test("UI language switch toggles cleanly between zh, en, and ja and auto-detects browser/system language", async () => {
+    const { getUiLang, resolveBrowserLang, setUiLang, toggleUiLang, uiText } = await import("../src/ui/i18n.ts");
     const { ANATOMY_PARTS } = await import("../src/ui/render/partsOverlay3d.ts");
+    const { DEFAULT_ENGLISH_PRESET_ID, MANDARIN_VOICE_PRESETS } = await import("../src/ui/voicePresets.ts");
+
+    expect(DEFAULT_ENGLISH_PRESET_ID).toBe("fa");
+    expect(resolveBrowserLang(["ja-JP", "en-US"])).toBe("ja");
+    expect(resolveBrowserLang(["zh-CN", "en"])).toBe("zh");
+    expect(resolveBrowserLang(["zh-TW"])).toBe("zh");
+    expect(resolveBrowserLang(["en-GB"])).toBe("en");
+    expect(resolveBrowserLang(["fr-FR", "ja"])).toBe("ja");
+    expect(resolveBrowserLang(["de-DE"], "ko-KR", "ja-JP")).toBe("ja");
+    expect(resolveBrowserLang(["de-DE"], "fr-FR", "es-ES")).toBe("en");
 
     setUiLang("zh");
     expect(getUiLang()).toBe("zh");
@@ -455,14 +491,28 @@ describe("Spoken-English tuning presets & BiomechTracker", () => {
     expect(uiText().parts).toBe("Parts");
     expect(uiText().speak).toContain("Speak");
 
+    toggleUiLang();
+    expect(getUiLang()).toBe("ja");
+    expect(uiText().brandLead).toBe("声道物理エンジン");
+    expect(uiText().parts).toBe("部位ラベル");
+    expect(uiText().speak).toContain("再生");
+    expect(uiText().emotions.happy).toContain("喜び");
+
+    toggleUiLang();
+    expect(getUiLang()).toBe("zh");
+
     for (const p of ANATOMY_PARTS) {
       expect(p.zh.length).toBeGreaterThan(0);
       expect(p.en.length).toBeGreaterThan(0);
+      expect(p.ja.length).toBeGreaterThan(0);
+      expect(p.shortLabelJa.length).toBeGreaterThan(0);
       expect(p.detail.length).toBeGreaterThan(0);
       expect(p.detailEn.length).toBeGreaterThan(0);
+      expect(p.detailJa.length).toBeGreaterThan(0);
     }
-
-    setUiLang("zh");
+    for (const mp of MANDARIN_VOICE_PRESETS) {
+      expect((mp.labelJa ?? "").length).toBeGreaterThan(0);
+    }
   });
 
   test("selected cloned voice preset persists across EN, ZH, JA, TR, FI, and IPA without clearing", async () => {
@@ -530,16 +580,16 @@ describe("Spoken-English tuning presets & BiomechTracker", () => {
       expect(lastSetProfile).toBe(preset.profile);
 
       // 3. Japanese (JA), Turkish (TR), Finnish (FI) via speakText
-      for (const [lang, sample] of [
-        ["ja", "こんにちは"],
-        ["tr", "Merhaba"],
-        ["fi", "Hei"],
+      for (const [lang, sample, wantSpoken] of [
+        ["ja", "こんにちは", "spoken:true"],
+        ["tr", "Merhaba", "spoken:false"],
+        ["fi", "Hei", "spoken:false"],
       ] as const) {
         calls.length = 0;
         lastSetProfile = null;
         const p = await speakText(sample, { ipa: false, lang, body, rate: 0.86, f0: preset.f0Hz });
         expect(p).not.toBeNull();
-        expect(calls).toContain("spoken:false");
+        expect(calls).toContain(wantSpoken);
         expect(calls).toContain("setVoiceProfile");
         expect(calls).not.toContain("clearVoiceProfile");
         expect(lastSetProfile).toBe(preset.profile);
@@ -624,15 +674,186 @@ describe("Spoken-English tuning presets & BiomechTracker", () => {
       const s = await import("../src/ui/speech.ts");
       return { applyEmotion: e.applyEmotion, READING_RATE_CHECK: s.READING_RATE };
     })();
-    expect(READING_RATE_CHECK).toBe(1.02);
+    expect(READING_RATE_CHECK).toBe(1.06);
     const neut = applyEmotion(undefined, "neutral", true);
     expect(neut.pressure).toBeUndefined();
-    const happy = applyEmotion(undefined, "happy", true);
-    expect(happy.f0Hz!).toBeGreaterThan(210);
+    const happyZero = applyEmotion(undefined, "happy", true, 0.0);
+    expect(happyZero.pressure).toBeUndefined();
+    const happy05 = applyEmotion(undefined, "happy", true, 0.5);
+    const happy = applyEmotion(undefined, "happy", true, 1.0);
+    const happy14 = applyEmotion(undefined, "happy", true, 1.4);
+    expect(happy.f0Hz!).toBeGreaterThan(190);
+    expect(happy05.f0Hz!).toBeLessThan(happy.f0Hz!);
+    expect(happy.f0Hz!).toBeLessThan(happy14.f0Hz!);
     expect(happy.vowelLipRound!).toBeLessThan(0.9);
     const sad = applyEmotion(undefined, "sad", false);
     expect(sad.rate!).toBeLessThan(0.85);
-    expect(sad.epilarynx!).toBeLessThan(0.65);
+    expect(sad.epilarynx!).toBeLessThan(0.78);
     expect(() => applyEmotion(undefined, "bogus" as any, false)).toThrow();
+  });
+
+  test("BodyPad triangle morphs any voice preset without resetting it to default and GUI removes default option", async () => {
+    await initChimera(bytes);
+    const { readFileSync } = await import("node:fs");
+    const studioSrc = readFileSync(new URL("../src/ui/SpeakStudio.tsx", import.meta.url), "utf8");
+    expect(studioSrc).not.toContain('<option value="default">');
+
+    const { useStore } = await import("../src/ui/store.ts");
+    const { useSpeech } = await import("../src/ui/speech.ts");
+    const { engine } = await import("../src/audio/AudioEngine.ts");
+    const {
+      CLONED_VOICE_PRESETS,
+      MANDARIN_VOICE_PRESETS,
+      defaultEnglishPresetId,
+      morphedPresetF0,
+      presetBodyMix,
+    } = await import("../src/ui/voicePresets.ts");
+
+    expect(defaultEnglishPresetId({ female: 1, child: 0 })).toBe("fa");
+    expect(defaultEnglishPresetId({ female: 0, child: 0 })).toBe("mf");
+
+    const origSetBody = engine.setBody;
+    const origSetSpoken = engine.setSpokenEnglish;
+    const origSetProf = engine.setVoiceProfile;
+    const origClearProf = engine.clearVoiceProfile;
+    const origSetSource = engine.setSource;
+    const origSetTuning = engine.setSpeechTuning;
+
+    const prevPresetId = useSpeech.getState().voicePresetId;
+    const prevBody = useStore.getState().body;
+    const prevMode = useStore.getState().mode;
+
+    let appliedProfile: unknown = null;
+    (engine as any).setBody = () => {};
+    (engine as any).setSpokenEnglish = () => {};
+    (engine as any).setVoiceProfile = (p: unknown) => { appliedProfile = p; };
+    (engine as any).clearVoiceProfile = () => { appliedProfile = null; };
+    (engine as any).setSource = () => {};
+    (engine as any).setSpeechTuning = () => {};
+
+    try {
+      useStore.setState({ mode: "speak" });
+      for (const preset of [CLONED_VOICE_PRESETS[4], MANDARIN_VOICE_PRESETS[0]]) {
+        useSpeech.getState().setVoicePreset(preset.id);
+        const nativeBody = presetBodyMix(preset);
+        expect(morphedPresetF0(preset, nativeBody)).toBeCloseTo(preset.f0Hz, 1);
+
+        // Dragging triangle to child corner preserves active preset & raises pitch smoothly
+        appliedProfile = null;
+        useStore.getState().setBody({ female: 0.5, child: 1.0 });
+        expect(useSpeech.getState().voicePresetId).toBe(preset.id);
+        expect(appliedProfile).toBe(preset.profile);
+        expect(useStore.getState().source.f0).toBeGreaterThan(preset.f0Hz);
+
+        // Dragging triangle to male corner preserves active preset & lowers pitch smoothly
+        appliedProfile = null;
+        useStore.getState().setBody({ female: 0.0, child: 0.0 });
+        expect(useSpeech.getState().voicePresetId).toBe(preset.id);
+        expect(appliedProfile).toBe(preset.profile);
+        expect(useStore.getState().source.f0).toBeLessThan(preset.f0Hz);
+
+        // resetTuning & setSpokenProfile keep the active preset intact
+        useSpeech.getState().resetTuning({ female: 0.0, child: 0.0 });
+        expect(useSpeech.getState().voicePresetId).toBe(preset.id);
+        expect(appliedProfile).toBe(preset.profile);
+      }
+    } finally {
+      useSpeech.getState().setVoicePreset(prevPresetId);
+      useStore.setState({ body: prevBody, mode: prevMode });
+      (engine as any).setBody = origSetBody;
+      (engine as any).setSpokenEnglish = origSetSpoken;
+      (engine as any).setVoiceProfile = origSetProf;
+      (engine as any).clearVoiceProfile = origClearProf;
+      (engine as any).setSource = origSetSource;
+      (engine as any).setSpeechTuning = origSetTuning;
+    }
+  });
+
+  test("user physics slider edits override active VoiceProfile on Speak, survive setBody, and clear on Reset", async () => {
+    await initChimera(bytes);
+    const { useStore } = await import("../src/ui/store.ts");
+    const { speakPhrases, useSpeech } = await import("../src/ui/speech.ts");
+    const { engine } = await import("../src/audio/AudioEngine.ts");
+    const { CLONED_VOICE_PRESETS } = await import("../src/ui/voicePresets.ts");
+    const { tokenizeIpa } = await import("../src/wasm/engine.ts");
+
+    const origSetBody = engine.setBody;
+    const origSetSpoken = engine.setSpokenEnglish;
+    const origSetProf = engine.setVoiceProfile;
+    const origClearProf = engine.clearVoiceProfile;
+    const origSetSource = engine.setSource;
+    const origSetTuning = engine.setSpeechTuning;
+
+    const prevPresetId = useSpeech.getState().voicePresetId;
+    const prevBody = useStore.getState().body;
+    const prevMode = useStore.getState().mode;
+
+    const events: { kind: string; val?: unknown }[] = [];
+    (engine as any).setBody = () => events.push({ kind: "body" });
+    (engine as any).setSpokenEnglish = (on: boolean) => events.push({ kind: "spoken", val: on });
+    (engine as any).setVoiceProfile = () => events.push({ kind: "profile" });
+    (engine as any).clearVoiceProfile = () => events.push({ kind: "clearProfile" });
+    (engine as any).setSource = () => {};
+    (engine as any).setSpeechTuning = (v: unknown) => events.push({ kind: "tuning", val: v });
+
+    try {
+      useStore.setState({ mode: "speak" });
+      const preset = CLONED_VOICE_PRESETS[1]; // MF
+      useSpeech.getState().setVoicePreset(preset.id);
+      useSpeech.getState().resetTuning({ female: 0.179, child: 0 });
+
+      const segs = [{ segments: tokenizeIpa("ˈhɛloʊ"), intonation: "statement" as const, pause: 0.2 }];
+
+      // 1. Unmodified preset: setVoiceProfile runs before setSpeechTuning, and only nasalOpen is overlaid
+      events.length = 0;
+      speakPhrases(segs, { body: { female: 0.179, child: 0 }, rate: 1.02, f0: preset.f0Hz, englishSpeech: true });
+      const profIdx1 = events.findIndex((e) => e.kind === "profile");
+      const tunIdx1 = events.findIndex((e) => e.kind === "tuning");
+      expect(profIdx1).toBeGreaterThanOrEqual(0);
+      expect(tunIdx1).toBeGreaterThan(profIdx1);
+      expect(events[tunIdx1].val).toEqual({ nasalOpen: 1 });
+
+      // 2. User drags wallDamping & chinkScale: both are sent AFTER setVoiceProfile on Speak and after setBody
+      useSpeech.getState().setTuning({ wallDamping: 1.75, chinkScale: 0.65 });
+      events.length = 0;
+      speakPhrases(segs, { body: { female: 0.179, child: 0 }, rate: 1.02, f0: preset.f0Hz, englishSpeech: true });
+      const profIdx2 = events.findIndex((e) => e.kind === "profile");
+      const tunIdx2 = events.findIndex((e) => e.kind === "tuning");
+      expect(tunIdx2).toBeGreaterThan(profIdx2);
+      expect(events[tunIdx2].val).toEqual({ nasalOpen: 1, wallDamping: 1.75, chinkScale: 0.65 });
+
+      events.length = 0;
+      useStore.getState().setBody({ female: 1, child: 0 });
+      const profIdx3 = events.findIndex((e) => e.kind === "profile");
+      const tunIdx3 = events.findIndex((e) => e.kind === "tuning");
+      expect(tunIdx3).toBeGreaterThan(profIdx3);
+      expect(events[tunIdx3].val).toEqual({ nasalOpen: 1, wallDamping: 1.75, chinkScale: 0.65 });
+
+      // 3. Reset clears user overrides back to calibrated preset defaults
+      useSpeech.getState().resetTuning({ female: 1, child: 0 });
+      events.length = 0;
+      speakPhrases(segs, { body: { female: 1, child: 0 }, rate: 1.02, f0: preset.f0Hz, englishSpeech: true });
+      const tunIdx4 = events.findIndex((e) => e.kind === "tuning");
+      expect(events[tunIdx4].val).toEqual({ nasalOpen: 1 });
+    } finally {
+      useSpeech.getState().setVoicePreset(prevPresetId);
+      useSpeech.getState().resetTuning(prevBody);
+      useStore.setState({ body: prevBody, mode: prevMode });
+      (engine as any).setBody = origSetBody;
+      (engine as any).setSpokenEnglish = origSetSpoken;
+      (engine as any).setVoiceProfile = origSetProf;
+      (engine as any).clearVoiceProfile = origClearProf;
+      (engine as any).setSource = origSetSource;
+      (engine as any).setSpeechTuning = origSetTuning;
+    }
+  });
+
+  test("SpeakStudio formats blended BodyMix cleanly (never \"null\") and scales BodyPad SVG to fit its container", async () => {
+    const { readFileSync } = await import("node:fs");
+    const studioSrc = readFileSync(new URL("../src/ui/SpeakStudio.tsx", import.meta.url), "utf8");
+    const studioCss = readFileSync(new URL("../src/ui/speakStudio.css", import.meta.url), "utf8");
+    expect(studioSrc).not.toContain('body: "${bodyKey}"');
+    expect(studioSrc).toContain("morphedPresetF0");
+    expect(studioCss).toContain(".st-body-group .body-pad svg");
   });
 });

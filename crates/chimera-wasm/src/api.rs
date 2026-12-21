@@ -10,7 +10,7 @@ use chimera::creatures::voice::CreatureVoice;
 use chimera::math;
 use chimera::phonetics::beatbox::{self, BeatStep};
 use chimera::phonetics::conformer::{
-    ConformerModel, EmotionProsodyConfig, ExternalProsodyOverride, ProsodyConfig,
+    CavitySpanProbe, ConformerModel, EmotionProsodyConfig, ExternalProsodyOverride, ProsodyConfig,
     apply_emotion_prosody, apply_external_override, build_cavity_text_spans, sample_plan_f0_frames,
 };
 use chimera::phonetics::planner::{self, PhraseInput, PlanOptions};
@@ -182,7 +182,7 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
         // raw CHCF0001/CHCF0002 bytes, base64, already decompressed by the page (prosody-en.chcf.gz)
         "enProsodyLoad" => {
             let raw = decode_b64(&arg::<String>(req, "b64")?)?;
-            st.en_prosody = Some(ConformerModel::from_bytes(&raw)?);
+            st.en_prosody = Some(ConformerModel::from_bytes_without_cavity(&raw)?);
             Ok(json!(true))
         }
         "enProsodyClear" => {
@@ -190,8 +190,12 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
             Ok(json!(true))
         }
         "enCavityLen" => {
-            let n = st.en_prosody.as_ref().and_then(|m| m.cavity()).map(|c| c.as_bytes().len()).unwrap_or(0);
+            let n = st.en_prosody.as_ref().map(|m| m.cavity_len()).unwrap_or(0);
             Ok(json!(n))
+        }
+        "enCavityOffset" => {
+            let off = st.en_prosody.as_ref().map(|m| m.cavity_offset()).unwrap_or(0);
+            Ok(json!(off))
         }
         // Pure-Rust CHCF0002 zero-auto-cut neural phrasing (returns null if HeadPause isn't loaded)
         "enRephraseRaw" => {
@@ -202,6 +206,10 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
             let phrases: Vec<chimera::phonetics::english::Phrase> = arg(req, "phrases")?;
             let female: bool = arg::<Option<bool>>(req, "female")?.unwrap_or(false);
             to_json(&model.rephrase_english_raw(&phrases, female))
+        }
+        "enRefinePhrases" => {
+            let phrases: Vec<chimera::phonetics::english::Phrase> = arg(req, "phrases")?;
+            to_json(&chimera::phonetics::conformer::refine_english_phrases_for_neural(&phrases))
         }
         "g2pPhrases" => to_json(&st.g2p.to_phrases(&arg::<String>(req, "text")?)),
         "g2pPhrasesRaw" => to_json(&st.g2p.to_phrases_raw(&arg::<String>(req, "text")?)),
@@ -275,7 +283,10 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
             let mut plan = planner::plan_phrases(&phrases, &options);
             apply_external_override(&mut plan, &ov);
             if let Some(emo_s) = arg::<Option<String>>(req, "emotion")? {
-                if let Some(ep) = Emotion::parse(&emo_s).and_then(EmotionProsodyConfig::for_emotion) {
+                let emo_int = arg::<Option<f64>>(req, "emotionIntensity")?.unwrap_or(1.0);
+                if let Some(ep) = Emotion::parse(&emo_s)
+                    .and_then(|e| EmotionProsodyConfig::for_emotion_with_intensity(e, emo_int))
+                {
                     let is_female = options.body.female >= 0.5 || options.f0.is_some_and(|f| f > 145.0);
                     let base_f0 = options.f0.unwrap_or(if is_female { 168.0 } else { 84.5 });
                     let full_phrases: Vec<Phrase> = phrases
@@ -354,7 +365,10 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
                 }
             }
             if let Some(emo_s) = arg::<Option<String>>(req, "emotion")? {
-                if let Some(ep) = Emotion::parse(&emo_s).and_then(EmotionProsodyConfig::for_emotion) {
+                let emo_int = arg::<Option<f64>>(req, "emotionIntensity")?.unwrap_or(1.0);
+                if let Some(ep) = Emotion::parse(&emo_s)
+                    .and_then(|e| EmotionProsodyConfig::for_emotion_with_intensity(e, emo_int))
+                {
                     let is_female = options.body.female >= 0.5 || options.f0.is_some_and(|f| f > 145.0);
                     let base_f0 = options.f0.unwrap_or(if is_female { 168.0 } else { 84.5 });
                     let full_phrases: Vec<Phrase> = phrases
@@ -385,7 +399,8 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
                 format!("unknown emotion {emo_str:?}; available: {}", Emotion::NAMES.join(", "))
             })?;
             let is_female = arg::<Option<bool>>(req, "isFemale")?.unwrap_or(false);
-            to_json(&prof.apply_emotion(emo, is_female))
+            let intensity = arg::<Option<f64>>(req, "intensity")?.unwrap_or(1.0);
+            to_json(&prof.apply_emotion_with_intensity(emo, is_female, intensity))
         }
         "planSong" => to_json(&sing::plan_song(&arg::<Vec<SungNote>>(req, "notes")?, &arg::<SongOptions>(req, "options")?)),
         "planNoteOn" => to_json(&sing::plan_note_on(&arg::<Syllable>(req, "syl")?, arg(req, "midi")?, &arg::<NoteOnOptions>(req, "options")?)),
@@ -481,4 +496,72 @@ pub extern "C" fn chimera_result_ptr() -> *const u8 {
 #[unsafe(no_mangle)]
 pub extern "C" fn chimera_result_len() -> usize {
     STATE.with(|s| s.borrow().result.len())
+}
+
+/// Probe a leading slice of a `CHCF0001`/`CHCF0002` prosody blob to locate the embedded cavity
+/// block without allocating or decoding any weights. Leaves JSON in the result buffer:
+/// `{"status":"cavity","offset":N,"len":M}`, `{"status":"none"}`, or `{"status":"more"}`.
+/// Returns 0 on success, 1 on invalid header.
+///
+/// # Safety
+/// `ptr..ptr+len` must be readable (a buffer from `chimera_alloc`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chimera_en_prosody_probe(ptr: *const u8, len: usize) -> u32 {
+    if ptr.is_null() || len == 0 {
+        return set_result(Ok(json!({ "status": "more" })));
+    }
+    let prefix = unsafe { core::slice::from_raw_parts(ptr, len) };
+    match ConformerModel::probe_cavity_span(prefix) {
+        CavitySpanProbe::NeedMore => set_result(Ok(json!({ "status": "more" }))),
+        CavitySpanProbe::NoCavity => set_result(Ok(json!({ "status": "none" }))),
+        CavitySpanProbe::Cavity { offset, len } => set_result(Ok(json!({ "status": "cavity", "offset": offset, "len": len }))),
+        CavitySpanProbe::Invalid(e) => set_result(Err(e)),
+    }
+}
+
+/// Load `CHCF0001`/`CHCF0002` prosody weights directly from raw WASM memory without base64/JSON
+/// encoding and without copying or parsing the embedded `CHCV*` cavity payload.
+/// - When `cav_len > 0`, `head_ptr[..head_len]` is `bytes[..cavity_offset]` and
+///   `tail_ptr[..tail_len]` is `bytes[cavity_offset + cav_len..]` (may be empty if no trailing V5).
+/// - When `cav_len == 0`, `head_ptr[..head_len]` is the entire `CHCF*` blob.
+/// Returns 0 on success, 1 on error (detail in result buffer).
+///
+/// # Safety
+/// `head_ptr..head_ptr+head_len` and (when `tail_len > 0`) `tail_ptr..tail_ptr+tail_len` must be readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chimera_en_prosody_load_split(
+    head_ptr: *const u8,
+    head_len: usize,
+    cav_len: usize,
+    tail_ptr: *const u8,
+    tail_len: usize,
+) -> u32 {
+    if head_ptr.is_null() || head_len == 0 {
+        return set_result(Err("empty prosody head buffer".into()));
+    }
+    let head = unsafe { core::slice::from_raw_parts(head_ptr, head_len) };
+    let tail = if tail_ptr.is_null() || tail_len == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(tail_ptr, tail_len) }
+    };
+    let parsed = if cav_len > 0 {
+        ConformerModel::from_bytes_split(head, cav_len, tail)
+    } else {
+        ConformerModel::from_bytes_without_cavity(head)
+    };
+    STATE.with(|s| {
+        let mut st = s.borrow_mut();
+        let (code, v) = match parsed {
+            Ok(m) => {
+                let off = m.cavity_offset();
+                let len = m.cavity_len();
+                st.en_prosody = Some(m);
+                (0, json!({ "offset": off, "len": len }))
+            }
+            Err(e) => (1, json!({ "error": e })),
+        };
+        st.result = serde_json::to_vec(&v).unwrap_or_else(|_| b"{\"error\":\"unserialisable result\"}".to_vec());
+        code
+    })
 }

@@ -133,6 +133,8 @@ pub struct Handle {
     /// the creature's telemetry (sized when it is chosen) and its flat block
     ctele: Option<chimera::creatures::voice::CreatureTelemetry>,
     ctele_block: Vec<f64>,
+    /// Active hybrid WASM-DSP + WebGPU-Neural `CHCV0008` phrase session.
+    chcv8_gpu: Option<chimera::voice::cavity::Chcv8GpuSession>,
 }
 
 #[unsafe(no_mangle)]
@@ -148,6 +150,7 @@ pub extern "C" fn engine_new(sample_rate: f64) -> *mut Handle {
         tele_labels: vec![0u8; TELE_LABELS],
         ctele: None,
         ctele_block: Vec::new(),
+        chcv8_gpu: None,
     });
     // size every telemetry buffer once, so later snapshots reuse them
     h.engine.telemetry(&mut h.tele);
@@ -271,7 +274,7 @@ pub unsafe extern "C" fn engine_set_spoken_english(h: *mut Handle, on: u32) {
     handle!(h).engine.set_spoken_english(on != 0);
 }
 
-/// Load or clear spoken-English `CHCV0002` causal WOLA acoustic cavity weights.
+/// Load or clear spoken-English `CHCV0002`..`CHCV0008` acoustic cavity weights.
 /// Pass `ptr = null` or `len = 0` to clear. Returns 1 on success, 0 on parse failure.
 ///
 /// # Safety
@@ -291,6 +294,260 @@ pub unsafe extern "C" fn engine_set_cavity_weights(h: *mut Handle, ptr: *const u
         }
         Err(_) => 0,
     }
+}
+
+/// Load `CHCV0008` in DSP-only mode (embedded `CHCV0004` + ~207 KB DSP tables and spectral stem,
+/// skipping ~165 MB of CPU neural weights when WebGPU executes `S1 + RFM + SymVocosW`).
+/// Non-`CHCV0008` blobs load normally. Returns 1 on success, 0 on parse failure.
+///
+/// # Safety
+/// `h` must be a live handle and `ptr[..len]` must be valid for reads when non-empty.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_set_cavity_weights_dsp_only(h: *mut Handle, ptr: *const u8, len: usize) -> u32 {
+    let h = handle!(h);
+    if ptr.is_null() || len == 0 {
+        h.engine.set_cavity_weights(None);
+        return 1;
+    }
+    let slice = unsafe { core::slice::from_raw_parts(ptr, len) };
+    match chimera::voice::cavity::CavityWeights::from_bytes_dsp_only(slice) {
+        Ok(w) => {
+            h.engine.set_cavity_weights(Some(w));
+            1
+        }
+        Err(_) => 0,
+    }
+}
+
+/// Enable (`on != 0`) or bypass (`on == 0`) the loaded acoustic cavity without dropping weights.
+///
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_set_cavity_enabled(h: *mut Handle, on: u32) {
+    handle!(h).engine.set_cavity_enabled(on != 0);
+}
+
+/// Load or clear optional `CHCL0003` CJK LoRA acoustic cavity adapter weights (gunzipped bytes).
+/// Returns 1 on success, 0 on parse failure.
+///
+/// # Safety
+/// `h` must be a live handle and `ptr[..len]` must be valid for reads when non-empty.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_set_cavity_cjk_lora(h: *mut Handle, ptr: *const u8, len: usize) -> u32 {
+    let h = handle!(h);
+    if ptr.is_null() || len == 0 {
+        h.engine.set_cjk_lora_weights(None);
+        return 1;
+    }
+    let slice = unsafe { core::slice::from_raw_parts(ptr, len) };
+    match chimera::voice::cavity::ChclWeights::from_bytes(slice) {
+        Ok(w) => {
+            h.engine.set_cjk_lora_weights(Some(std::sync::Arc::new(w)));
+            1
+        }
+        Err(_) => 0,
+    }
+}
+
+/// Select active cavity language (`0` = English bit-identical, `1` = Mandarin, `2` = Japanese).
+///
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_set_cavity_lang(h: *mut Handle, lang: u32) {
+    handle!(h).engine.set_cavity_lang((lang.min(2)) as u8);
+}
+
+/// Algorithmic lookahead latency (samples at the engine's output rate) of the active acoustic
+/// cavity (0 when inactive). Used by the Speak Web Worker to trim pre-roll silence and align
+/// telemetry/lip-sync to acoustic playback sample 0.
+///
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_cavity_latency_samples(h: *mut Handle) -> u32 {
+    handle!(h).engine.voice().cavity_latency_samples() as u32
+}
+
+/// Returns 1 when the loaded acoustic cavity expects whole-phrase non-causal rendering
+/// (`CHCV0008` active at 48 kHz in spoken-English mode), or 0 for streaming rendering.
+///
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_has_noncausal_cavity(h: *mut Handle) -> u32 {
+    u32::from(handle!(h).engine.voice().has_noncausal_cavity())
+}
+
+/// Apply whole-phrase non-causal `CHCV0008` processing in-place to a raw 48 kHz FDTD buffer
+/// `ptr[..len]` (`sample-0` aligned starting at engine clock `t0_sec`).
+/// Returns 1 if `CHCV0008` processed the buffer, or 0 if inactive (buffer left untouched).
+///
+/// # Safety
+/// `h` must be a live handle and `ptr[..len]` must be valid mutable `f32` memory when `len > 0`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_process_noncausal_phrase(
+    h: *mut Handle,
+    ptr: *mut f32,
+    len: usize,
+    t0_sec: f64,
+    seed: u32,
+) -> u32 {
+    if ptr.is_null() || len == 0 {
+        return 0;
+    }
+    let slice = unsafe { core::slice::from_raw_parts_mut(ptr, len) };
+    if let Some(out) = handle!(h).engine.voice().process_noncausal_phrase(slice, t0_sec, seed) {
+        let n = out.len().min(len);
+        slice[..n].copy_from_slice(&out[..n]);
+        if n < len {
+            slice[n..].fill(0.0);
+        }
+        1
+    } else {
+        0
+    }
+}
+
+/// Begin hybrid WASM-DSP + WebGPU-Neural `CHCV0008` processing on raw 48 kHz FDTD audio `ptr[..len]`.
+/// Returns `t_len` (> 0) when ready for WebGPU, or 0 if `CHCV0008` is inactive / NSF-only.
+///
+/// # Safety
+/// `h` must be a live handle and `ptr[..len]` must be valid readable `f32` memory when `len > 0`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_chcv8_gpu_begin(
+    h: *mut Handle,
+    ptr: *const f32,
+    len: usize,
+    t0_sec: f64,
+    seed: u32,
+    skip_s1: u32,
+) -> u32 {
+    let h = handle!(h);
+    h.chcv8_gpu = None;
+    if ptr.is_null() || len == 0 {
+        return 0;
+    }
+    let slice = unsafe { core::slice::from_raw_parts(ptr, len) };
+    if let Some(sess) = h.engine.voice().chcv8_gpu_stage1(slice, t0_sec, seed, skip_s1 != 0) {
+        let t_len = sess.t_len() as u32;
+        h.chcv8_gpu = Some(sess);
+        t_len
+    } else {
+        0
+    }
+}
+
+/// Returns 1 if the active `CHCV0008` GPU session includes an RFM stage.
+///
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_chcv8_gpu_has_rfm(h: *mut Handle) -> u32 {
+    u32::from(handle!(h).chcv8_gpu.as_ref().is_some_and(|s| s.has_rfm()))
+}
+
+fn chcv8_gpu_slice(h: &Handle, which: u32) -> &[f32] {
+    let Some(s) = h.chcv8_gpu.as_ref() else {
+        return &[];
+    };
+    match which {
+        0 => s.m_s1_sh(),
+        1 => s.env_mel(),
+        2 => s.r0(),
+        3 => s.cond_in(),
+        4 => s.harm3(),
+        5 => s.u_padded(),
+        6 => s.mel_raw(),
+        7 => s.f0_vec(),
+        _ => &[],
+    }
+}
+
+/// Pointer to staged `CHCV0008` `f32` buffer (`0=m_s1_sh, 1=env_mel, 2=r0, 3=cond_in, 4=harm3`).
+///
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_chcv8_gpu_buf_ptr(h: *mut Handle, which: u32) -> *const f32 {
+    chcv8_gpu_slice(handle!(h), which).as_ptr()
+}
+
+/// Length (in `f32` elements) of staged `CHCV0008` buffer `which`.
+///
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_chcv8_gpu_buf_len(h: *mut Handle, which: u32) -> u32 {
+    chcv8_gpu_slice(handle!(h), which).len() as u32
+}
+
+/// Feed WebGPU draft Vocos head `[t_len, 1026]` into Stage 2 (`istft + viterbi_yin + harm3 + cond_in`).
+/// Returns 1 on success, 0 on failure.
+///
+/// # Safety
+/// `h` must be a live handle and `head_ptr[..head_len]` must be valid readable `f32` memory.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_chcv8_gpu_after_draft(
+    h: *mut Handle,
+    head_ptr: *const f32,
+    head_len: usize,
+) -> u32 {
+    let h = handle!(h);
+    if head_ptr.is_null() || head_len == 0 {
+        return 0;
+    }
+    let Some(mut sess) = h.chcv8_gpu.take() else {
+        return 0;
+    };
+    let slice = unsafe { core::slice::from_raw_parts(head_ptr, head_len) };
+    let ok = h.engine.voice().chcv8_gpu_stage2(&mut sess, slice).is_ok();
+    h.chcv8_gpu = Some(sess);
+    u32::from(ok)
+}
+
+/// Feed WebGPU final Vocos head `[t_len, 1026]` into Stage 3 (`istft + Kaiser merge + gain`) and
+/// write the 48 kHz PCM result into `out_ptr[..out_len]`. Clears the active session.
+/// Returns 1 on success, 0 on failure.
+///
+/// # Safety
+/// `h` must be a live handle; `head_ptr` and `out_ptr` must be valid for their respective lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_chcv8_gpu_finish(
+    h: *mut Handle,
+    head_ptr: *const f32,
+    head_len: usize,
+    out_ptr: *mut f32,
+    out_len: usize,
+) -> u32 {
+    let h = handle!(h);
+    let Some(sess) = h.chcv8_gpu.take() else {
+        return 0;
+    };
+    if head_ptr.is_null() || out_ptr.is_null() || head_len == 0 || out_len == 0 {
+        return 0;
+    }
+    let head = unsafe { core::slice::from_raw_parts(head_ptr, head_len) };
+    let Ok(pcm) = h.engine.voice().chcv8_gpu_stage3(&sess, head) else {
+        return 0;
+    };
+    let out = unsafe { core::slice::from_raw_parts_mut(out_ptr, out_len) };
+    let n = pcm.len().min(out_len);
+    out[..n].copy_from_slice(&pcm[..n]);
+    if n < out_len {
+        out[n..].fill(0.0);
+    }
+    1
+}
+
+/// Clear any in-flight `CHCV0008` GPU session.
+///
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_chcv8_gpu_clear(h: *mut Handle) {
+    handle!(h).chcv8_gpu = None;
 }
 
 /// Upload per-syllable glottal source dynamics spans (`count` rows of 5 f64: `[t0, t1, d_oq, d_asym, d_asp]`)
@@ -337,7 +594,7 @@ pub unsafe extern "C" fn engine_set_cavity_spans(h: *mut Handle, ptr: *const f64
     h.engine.set_cavity_spans(&spans, t0_offset);
 }
 
-/// Set spoken-English `CHCV0002` cavity emotion id (`0=neutral, 1=happy, 2=angry, 3=sad, 4=surprise`).
+/// Set spoken-English `CHCV0002`..`CHCV0008` cavity emotion id (`0=neutral, 1=happy, 2=angry, 3=sad, 4=surprise`).
 ///
 /// # Safety
 /// `h` must be a live handle.
@@ -352,6 +609,15 @@ pub unsafe extern "C" fn engine_set_cavity_emotion(h: *mut Handle, emo_id: u32) 
         _ => Emotion::Neutral,
     };
     handle!(h).engine.set_cavity_emotion(emo);
+}
+
+/// Set continuous spoken-English cavity emotion intensity (`0.0`..=`1.5`, default `1.0`).
+///
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_set_cavity_emotion_intensity(h: *mut Handle, intensity: f32) {
+    handle!(h).engine.set_cavity_emotion_intensity(intensity);
 }
 
 /// Spoken-English live tuning overrides in the value area (NaN: unchanged):

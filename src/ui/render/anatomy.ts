@@ -58,6 +58,7 @@ export interface ViewFlags {
   grid: boolean;
   calipers: boolean;
   realistic?: boolean;
+  handles?: boolean;
 }
 
 interface Particle {
@@ -381,7 +382,7 @@ export class AnatomyRenderer {
 
     if (tele) this.drawTurbulence(ctx, model, f, tele);
     if (view.calipers) this.drawCalipers(ctx, f);
-    this.drawHandles(ctx, model, f, a, opts.hover, opts.drag);
+    if (view.handles !== false) this.drawHandles(ctx, model, f, a, opts.hover, opts.drag);
     this.drawReadouts(ctx, opts.formants, opts.info, opts.slots);
   }
 

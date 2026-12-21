@@ -2,9 +2,10 @@
 //! Matches `LargeJointConformerNet` (`d_model`, `n_blocks`, 8-head MHA, kernel-7 GLU-Conv,
 //! 2-layer BiGRU, 4 MLP heads). Runs strictly off the audio thread at utterance plan time,
 //! uses only `crate::math::{exp, tanh}` for transcendentals, deterministic across native & wasm32.
+//! `CHCF0005` (`flags & 32`) adds [`ProsodyBrainV5`], which refines only F0, duration, and breath.
 
 use crate::control::score::{ControlKey, Gesture, GestureScore, Targets};
-use crate::math::{exp, ln, pow, tanh};
+use crate::math::{exp, ln, pow, tanh, Rng as Mulberry32};
 use crate::phonetics::english::Phrase;
 use crate::phonetics::pos_tagger;
 use crate::phonetics::{Intonation, Plan};
@@ -164,6 +165,23 @@ struct PauseHead {
     l3: Linear,
 }
 
+/// Residual semantic/syntactic conditioner + 8-dim conditional style sample (`CHCF0005`).
+/// Touches only `[f0_on, f0_mid, f0_off]`, `log_dur`, and breath. The shared encoder and the
+/// articulator / source / pause heads stay on `hs`.
+struct ProsodyBrainV5 {
+    sem_proj: Linear,
+    sem_ln: LayerNorm,
+    prior_l1: Linear,
+    prior_l2: Linear,
+    z_proj: Linear,
+    gru_f: GruDir,
+    gru_r: GruDir,
+    pros_ln: LayerNorm,
+    head_f0: MlpHead,
+    head_dur: MlpHead,
+    head_br: MlpHead,
+}
+
 pub struct ConformerModel {
     pub d_model: usize,
     pub n_blocks: usize,
@@ -191,6 +209,23 @@ pub struct ConformerModel {
     head_pause: Option<PauseHead>,
     head_src: Option<MlpHead>,
     cavity: Option<Arc<CavityWeights>>,
+    cavity_offset: usize,
+    cavity_len: usize,
+    has_full_prosody: bool,
+    prosody_v5: Option<ProsodyBrainV5>,
+}
+
+/// Result of probing a prefix of a `CHCF0001`/`CHCF0002` blob for an embedded `CHCV*` cavity block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CavitySpanProbe {
+    /// Prefix ended before the cavity header was reached; supply more leading bytes.
+    NeedMore,
+    /// Valid header with no embedded cavity (`CHCF0001` or `CHCF0002` without `flags & 8`).
+    NoCavity,
+    /// Embedded cavity block starts at `offset` (relative to file start) and spans `len` bytes.
+    Cavity { offset: usize, len: usize },
+    /// Malformed header.
+    Invalid(String),
 }
 
 struct Reader<'a> {
@@ -276,7 +311,159 @@ impl<'a> Reader<'a> {
 }
 
 impl ConformerModel {
+    /// Inspect the leading bytes of a `CHCF0001`/`CHCF0002` blob to locate the embedded cavity
+    /// block `(offset, len)` without decoding or allocating any weight matrices.
+    pub fn probe_cavity_span(prefix: &[u8]) -> CavitySpanProbe {
+        if prefix.len() < 8 {
+            return CavitySpanProbe::NeedMore;
+        }
+        match &prefix[0..8] {
+            b"CHCF0001" => return CavitySpanProbe::NoCavity,
+            b"CHCF0002" => {}
+            _ => return CavitySpanProbe::Invalid("Invalid CHCF0001/CHCF0002 header".into()),
+        }
+        let body = &prefix[8..];
+        let mut pos = 0usize;
+        let read_u32 = |pos: &mut usize| -> Option<u32> {
+            let end = pos.checked_add(4)?;
+            if end > body.len() {
+                return None;
+            }
+            let v = u32::from_le_bytes(body[*pos..end].try_into().unwrap());
+            *pos = end;
+            Some(v)
+        };
+        let skip = |pos: &mut usize, n: usize| -> Option<()> {
+            let end = pos.checked_add(n)?;
+            if end > body.len() {
+                return None;
+            }
+            *pos = end;
+            Some(())
+        };
+        let skip_fmat = |pos: &mut usize, r: usize, c: usize| -> Option<()> {
+            skip(pos, r.checked_mul(c)?.checked_mul(4)?)
+        };
+        let skip_qmat = |pos: &mut usize, r: usize, c: usize| -> Option<()> {
+            let scales = r.checked_mul(4)?;
+            let data = r.checked_mul(c)?;
+            skip(pos, scales.checked_add(data)?)
+        };
+        let skip_linear = |pos: &mut usize, out_d: usize, in_d: usize| -> Option<()> {
+            skip_qmat(pos, out_d, in_d)?;
+            skip(pos, out_d.checked_mul(4)?)
+        };
+        let skip_ln = |pos: &mut usize, d: usize| -> Option<()> {
+            skip(pos, d.checked_mul(8)?)
+        };
+        let skip_gru = |pos: &mut usize, in_d: usize, hid: usize| -> Option<()> {
+            let h3 = hid.checked_mul(3)?;
+            skip_qmat(pos, h3, in_d)?;
+            skip_qmat(pos, h3, hid)?;
+            skip(pos, h3.checked_mul(8)?)
+        };
+        let probe = (|| -> Option<CavitySpanProbe> {
+            let d_model = read_u32(&mut pos)? as usize;
+            let n_blocks = read_u32(&mut pos)? as usize;
+            let _n_heads = read_u32(&mut pos)? as usize;
+            let kernel = read_u32(&mut pos)? as usize;
+            let n_base = read_u32(&mut pos)? as usize;
+            let n_man = read_u32(&mut pos)? as usize;
+            let n_tone = read_u32(&mut pos)? as usize;
+            let n_stress = read_u32(&mut pos)? as usize;
+            let n_pr = read_u32(&mut pos)? as usize;
+            let n_pos = read_u32(&mut pos)? as usize;
+
+            skip_fmat(&mut pos, n_base, 32)?;
+            skip_fmat(&mut pos, n_man, 12)?;
+            skip_fmat(&mut pos, n_tone, 12)?;
+            skip_fmat(&mut pos, n_stress, 8)?;
+            skip_fmat(&mut pos, n_pr, 12)?;
+            skip_fmat(&mut pos, n_pos, 20)?;
+            let in_dim = 32 + 12 + 12 + 8 + 12 + 20 + 24;
+            skip_linear(&mut pos, d_model, in_dim)?;
+            skip_ln(&mut pos, d_model)?;
+
+            for _ in 0..n_blocks {
+                skip_ln(&mut pos, d_model)?;
+                skip_linear(&mut pos, d_model.checked_mul(2)?, d_model)?;
+                skip_linear(&mut pos, d_model, d_model.checked_mul(2)?)?;
+                skip_ln(&mut pos, d_model)?;
+                skip_linear(&mut pos, d_model.checked_mul(3)?, d_model)?;
+                skip_linear(&mut pos, d_model, d_model)?;
+                skip_ln(&mut pos, d_model)?;
+                skip_linear(&mut pos, d_model.checked_mul(2)?, d_model)?;
+                skip_fmat(&mut pos, d_model, kernel)?;
+                skip(&mut pos, d_model.checked_mul(12)?)?; // conv_dw_b + conv_gn_w + conv_gn_b
+                skip_linear(&mut pos, d_model, d_model)?;
+                skip_ln(&mut pos, d_model)?;
+                skip_linear(&mut pos, d_model.checked_mul(2)?, d_model)?;
+                skip_linear(&mut pos, d_model, d_model.checked_mul(2)?)?;
+                skip_ln(&mut pos, d_model)?;
+            }
+
+            let hid = d_model / 2;
+            for _ in 0..4 {
+                skip_gru(&mut pos, d_model, hid)?;
+            }
+            skip_ln(&mut pos, d_model)?;
+
+            skip_linear(&mut pos, 128, d_model)?;
+            skip_linear(&mut pos, 3, 128)?;
+            skip_linear(&mut pos, 128, d_model)?;
+            skip_linear(&mut pos, 1, 128)?;
+            skip_linear(&mut pos, 64, d_model)?;
+            skip_linear(&mut pos, 1, 64)?;
+            skip_linear(&mut pos, 128, d_model)?;
+            skip_linear(&mut pos, 12, 128)?;
+
+            let flags = read_u32(&mut pos)?;
+            if (flags & 1) != 0 {
+                skip_linear(&mut pos, 128, d_model)?;
+                skip_linear(&mut pos, 12, 128)?;
+            }
+            if (flags & 2) != 0 {
+                skip_linear(&mut pos, 160, d_model)?;
+                skip_linear(&mut pos, 80, 160)?;
+                skip_linear(&mut pos, 2, 80)?;
+            }
+            if (flags & 4) != 0 {
+                skip_linear(&mut pos, 64, d_model)?;
+                skip_linear(&mut pos, 3, 64)?;
+            }
+            if (flags & 8) != 0 {
+                let n_bytes = read_u32(&mut pos)? as usize;
+                let offset = 8 + pos;
+                Some(CavitySpanProbe::Cavity { offset, len: n_bytes })
+            } else {
+                Some(CavitySpanProbe::NoCavity)
+            }
+        })();
+        probe.unwrap_or(CavitySpanProbe::NeedMore)
+    }
+
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        Self::from_bytes_inner(bytes, None, true)
+    }
+
+    /// Parse `CHCF0001`/`CHCF0002` prosody weights (including trailing `ProsodyBrainV5`) without
+    /// parsing the embedded `CHCV*` cavity block, recording only `(cavity_offset, cavity_len)`.
+    pub fn from_bytes_without_cavity(bytes: &[u8]) -> Result<Self, String> {
+        Self::from_bytes_inner(bytes, None, false)
+    }
+
+    /// Parse `CHCF0002` from disjoint `head` (`bytes[..cavity_offset]`) and `tail`
+    /// (`bytes[cavity_offset + cav_len..]`) slices so the caller never has to copy the large
+    /// embedded `CHCV*` cavity payload into the planner's address space.
+    pub fn from_bytes_split(head: &[u8], cav_len: usize, tail: &[u8]) -> Result<Self, String> {
+        Self::from_bytes_inner(head, Some((cav_len, tail)), false)
+    }
+
+    fn from_bytes_inner(
+        bytes: &[u8],
+        split_tail: Option<(usize, &[u8])>,
+        parse_cavity: bool,
+    ) -> Result<Self, String> {
         if bytes.len() < 8 {
             return Err("Invalid CHCF header".into());
         }
@@ -345,7 +532,7 @@ impl ConformerModel {
         let head_br = MlpHead { l1: rd.linear(64, d_model)?, l2: rd.linear(1, 64)? };
         let head_art = MlpHead { l1: rd.linear(128, d_model)?, l2: rd.linear(12, 128)? };
 
-        let (head_art4_extra, head_pause, head_src, cavity) = if is_v2 {
+        let (head_art4_extra, head_pause, head_src, cavity, cavity_offset, cavity_len, has_full_prosody, prosody_v5) = if is_v2 {
             let flags = rd.u32()?;
             let ex = if (flags & 1) != 0 {
                 Some(MlpHead { l1: rd.linear(128, d_model)?, l2: rd.linear(12, 128)? })
@@ -366,16 +553,63 @@ impl ConformerModel {
             } else {
                 None
             };
-            let cav = if (flags & 8) != 0 {
+            let (cav, cav_off, cav_len) = if (flags & 8) != 0 {
                 let n_bytes = rd.u32()? as usize;
-                let slice = rd.take(n_bytes)?;
-                Some(CavityWeights::from_bytes(slice)?)
+                let off = 8 + rd.pos;
+                if let Some((expected_len, tail)) = split_tail {
+                    if n_bytes != expected_len {
+                        return Err(format!("CHCF0002 split cavity length mismatch: header={n_bytes}, arg={expected_len}"));
+                    }
+                    if rd.pos != rd.buf.len() {
+                        return Err(format!("CHCF0002 split head length mismatch: pos={}, buf={}", rd.pos, rd.buf.len()));
+                    }
+                    rd = Reader::new(tail);
+                    (None, off, n_bytes)
+                } else {
+                    let slice = rd.take(n_bytes)?;
+                    let cav = if parse_cavity {
+                        Some(CavityWeights::from_bytes(slice)?)
+                    } else {
+                        if slice.len() < 8 {
+                            return Err("CHCF0002 truncated cavity header".into());
+                        }
+                        None
+                    };
+                    (cav, off, n_bytes)
+                }
+            } else {
+                (None, 0, 0)
+            };
+            // `flags & 16` is CHCF0004 full prosody: no extra payload.
+            let full_pros = (flags & 16) != 0;
+            // `flags & 32` is CHCF0005, read immediately after the cavity block.
+            let v5 = if (flags & 32) != 0 {
+                let sem_dim = rd.u32()? as usize;
+                let z_dim = rd.u32()? as usize;
+                if sem_dim != 8 || z_dim != 8 {
+                    return Err(format!(
+                        "CHCF0005 ProsodyBrainV5 requires sem_dim=8 and z_dim=8, got {sem_dim} and {z_dim}"
+                    ));
+                }
+                Some(ProsodyBrainV5 {
+                    sem_proj: rd.linear(d_model, d_model + sem_dim)?,
+                    sem_ln: rd.ln(d_model)?,
+                    prior_l1: rd.linear(64, d_model)?,
+                    prior_l2: rd.linear(2 * z_dim, 64)?,
+                    z_proj: rd.linear(d_model, z_dim)?,
+                    gru_f: rd.gru_dir(d_model, d_model / 2)?,
+                    gru_r: rd.gru_dir(d_model, d_model / 2)?,
+                    pros_ln: rd.ln(d_model)?,
+                    head_f0: MlpHead { l1: rd.linear(128, d_model)?, l2: rd.linear(3, 128)? },
+                    head_dur: MlpHead { l1: rd.linear(128, d_model)?, l2: rd.linear(1, 128)? },
+                    head_br: MlpHead { l1: rd.linear(64, d_model)?, l2: rd.linear(1, 64)? },
+                })
             } else {
                 None
             };
-            (ex, hp, hs, cav)
+            (ex, hp, hs, cav, cav_off, cav_len, full_pros, v5)
         } else {
-            (None, None, None, None)
+            (None, None, None, None, 0, 0, false, None)
         };
 
         Ok(Self {
@@ -384,7 +618,8 @@ impl ConformerModel {
             in_l, in_ln, blocks,
             gru_l0_f, gru_l0_r, gru_l1_f, gru_l1_r, post_ln,
             head_f0, head_dur, head_br, head_art,
-            head_art4_extra, head_pause, head_src, cavity,
+            head_art4_extra, head_pause, head_src, cavity, cavity_offset, cavity_len, has_full_prosody,
+            prosody_v5,
         })
     }
 
@@ -402,6 +637,19 @@ impl ConformerModel {
 
     pub fn has_cavity(&self) -> bool {
         self.cavity.is_some()
+    }
+    pub fn cavity_offset(&self) -> usize {
+        self.cavity_offset
+    }
+    pub fn cavity_len(&self) -> usize {
+        self.cavity_len
+    }
+    pub fn has_full_prosody(&self) -> bool {
+        self.has_full_prosody
+    }
+
+    pub fn has_prosody_v5(&self) -> bool {
+        self.prosody_v5.is_some()
     }
 
     pub fn cavity(&self) -> Option<Arc<CavityWeights>> {
@@ -656,10 +904,24 @@ impl ConformerModel {
     /// Forward pass from pre-encoded categorical `[6]` and continuous `[24]` features per segment.
     /// Returns `[f32; 17]` per segment plus optional `[f32; 12]` 4-ch extra vowel splines (`flags & 1`)
     /// and optional `[f32; 3]` per-syllable glottal source dynamics (`flags & 4`: `[d_oq, d_asym, d_asp]`).
+    /// Delegates to [`Self::predict_encoded_all_v5`] with no semantic features, so callers that
+    /// predate `CHCF0005` keep the same signature. A model without `ProsodyBrainV5` is unchanged.
     pub fn predict_encoded_all(
         &self,
         cat: &[[usize; 6]],
         cont: &[[f32; 24]],
+    ) -> (Vec<[f32; 17]>, Option<Vec<[f32; 12]>>, Option<Vec<[f32; 3]>>) {
+        self.predict_encoded_all_v5(cat, cont, None)
+    }
+
+    /// [`Self::predict_encoded_all`] plus optional 8-dim semantic features for `CHCF0005`.
+    /// `sem` aligns 1-to-1 with `cat`. Missing rows are zeros. When `prosody_v5` is absent the
+    /// numeric path is the legacy head stack.
+    pub fn predict_encoded_all_v5(
+        &self,
+        cat: &[[usize; 6]],
+        cont: &[[f32; 24]],
+        sem: Option<&[[f32; 8]]>,
     ) -> (Vec<[f32; 17]>, Option<Vec<[f32; 12]>>, Option<Vec<[f32; 3]>>) {
         let hs = self.encode_hidden(cat, cont);
         let t_len = hs.len();
@@ -722,11 +984,125 @@ impl ConformerModel {
                 src_vec.push([
                     0.15 * tanh_f32(out_src[0]),
                     0.35 * tanh_f32(out_src[1]),
-                    0.04 * tanh_f32(out_src[2]),
+                    0.055 * tanh_f32(out_src[2]),
                 ]);
             }
         }
+        if let Some(v5) = &self.prosody_v5 {
+            Self::refine_prosody_v5(v5, self.d_model, cat, &hs, sem, &mut preds);
+        }
         (preds, extras, srcs)
+    }
+
+    /// Replace `row[0..5]` with the `CHCF0005` prosody brain. `row[5..17]` is left as `head_art` wrote it.
+    fn refine_prosody_v5(
+        v5: &ProsodyBrainV5,
+        d: usize,
+        cat: &[[usize; 6]],
+        hs: &[Vec<f32>],
+        sem: Option<&[[f32; 8]]>,
+        preds: &mut [[f32; 17]],
+    ) {
+        let t_len = hs.len();
+        if t_len == 0 || preds.len() != t_len || d == 0 {
+            return;
+        }
+        let mut sem_rows = vec![[0.0f32; 8]; t_len];
+        if let Some(src) = sem {
+            for (dst, row) in sem_rows.iter_mut().zip(src.iter()) {
+                *dst = *row;
+            }
+        }
+
+        let mut concat = vec![0.0f32; d + 8];
+        let mut proj = vec![0.0f32; d];
+        let mut ln_buf = vec![0.0f32; d];
+        let mut h_sem = Vec::with_capacity(t_len);
+        for t in 0..t_len {
+            concat[..d].copy_from_slice(&hs[t]);
+            concat[d..d + 8].copy_from_slice(&sem_rows[t]);
+            v5.sem_proj.apply(&concat, &mut proj);
+            v5.sem_ln.apply_into(&proj, &mut ln_buf);
+            for v in ln_buf.iter_mut() {
+                *v = silu_f32(*v);
+            }
+            h_sem.push(ln_buf.clone());
+        }
+
+        let mut h_pool = vec![0.0f32; d];
+        for row in &h_sem {
+            for c in 0..d {
+                h_pool[c] += row[c];
+            }
+        }
+        let inv_t = 1.0 / (t_len as f32);
+        for c in 0..d {
+            h_pool[c] *= inv_t;
+        }
+
+        let mut prior_h = vec![0.0f32; 64];
+        v5.prior_l1.apply(&h_pool, &mut prior_h);
+        for v in prior_h.iter_mut() {
+            *v = silu_f32(*v);
+        }
+        let mut prior_out = vec![0.0f32; 16];
+        v5.prior_l2.apply(&prior_h, &mut prior_out);
+
+        let seed = prosody_v5_style_seed(cat, &sem_rows);
+        let mut rng = Mulberry32::new(seed);
+        let mut z = [0.0f32; 8];
+        for k in 0..8 {
+            let r0 = rng.next();
+            let r1 = rng.next();
+            let r2 = rng.next();
+            let r3 = rng.next();
+            let u = ((r0 + r1 + r2 + r3 - 2.0) * 1.7320508075688772).clamp(-1.5, 1.5);
+            let std_k = exp(f64::from(prior_out[8 + k].clamp(-4.0, 0.5))) as f32;
+            z[k] = prior_out[k] + 0.90 * std_k * (u as f32);
+        }
+
+        let mut z_emb = vec![0.0f32; d];
+        v5.z_proj.apply(&z, &mut z_emb);
+        for row in &mut h_sem {
+            for c in 0..d {
+                row[c] += z_emb[c];
+            }
+        }
+
+        let fwd = Self::run_gru_dir(&v5.gru_f, &h_sem, false);
+        let rev = Self::run_gru_dir(&v5.gru_r, &h_sem, true);
+        let hid = d / 2;
+        let mut mixed = vec![0.0f32; d];
+        let mut h_pros = vec![0.0f32; d];
+        let mut m128 = vec![0.0f32; 128];
+        let mut m64 = vec![0.0f32; 64];
+        let mut out_f0 = [0.0f32; 3];
+        let mut out_dur = [0.0f32; 1];
+        let mut out_br = [0.0f32; 1];
+        for t in 0..t_len {
+            mixed[..hid].copy_from_slice(&fwd[t]);
+            mixed[hid..].copy_from_slice(&rev[t]);
+            for c in 0..d {
+                mixed[c] += h_sem[t][c];
+            }
+            v5.pros_ln.apply_into(&mixed, &mut h_pros);
+
+            v5.head_f0.l1.apply(&h_pros, &mut m128);
+            for v in m128.iter_mut() { *v = silu_f32(*v); }
+            v5.head_f0.l2.apply(&m128, &mut out_f0);
+
+            v5.head_dur.l1.apply(&h_pros, &mut m128);
+            for v in m128.iter_mut() { *v = silu_f32(*v); }
+            v5.head_dur.l2.apply(&m128, &mut out_dur);
+
+            v5.head_br.l1.apply(&h_pros, &mut m64);
+            for v in m64.iter_mut() { *v = silu_f32(*v); }
+            v5.head_br.l2.apply(&m64, &mut out_br);
+
+            preds[t][0..3].copy_from_slice(&out_f0);
+            preds[t][3] = out_dur[0];
+            preds[t][4] = 0.20 * tanh_f32(out_br[0]);
+        }
     }
 
     /// Forward pass from pre-encoded categorical `[6]` and continuous `[24]` features per segment.
@@ -969,11 +1345,15 @@ impl ConformerModel {
             return false;
         }
 
-        let (preds, extras, srcs) = self.predict_encoded_all(&cat, &cont);
+        let sem = if self.prosody_v5.is_some() {
+            Some(encode_english_semantic_features(phrases, plan))
+        } else {
+            None
+        };
+        let (preds, extras, srcs) = self.predict_encoded_all_v5(&cat, &cont, sem.as_deref());
 
-        // Optional duration-weighted zero-mean vowel timing contrast (preserves ~1.000x total
-        // utterance duration and exact 1.000x consonant durations; refreshes flat t0/t1 before F0/splines).
-        if cfg.a_dur_zm > 0.0 && !plan.segments.is_empty() {
+        // Optional duration-weighted vowel (+ full all-segment when `flags & 16` CHCF0004) timing contrast.
+        if (cfg.a_dur_zm > 0.0 || self.has_full_prosody) && !plan.segments.is_empty() {
             let mut v_idx = Vec::new();
             for (i, s) in flat.iter().enumerate() {
                 if s.is_vowel {
@@ -981,37 +1361,103 @@ impl ConformerModel {
                 }
             }
             if v_idx.len() >= 3 {
+                let eff_a_dur = if self.has_full_prosody { 0.90 } else { cfg.a_dur_zm };
                 let mut w_sum = 0.0f64;
                 let mut wl_sum = 0.0f64;
                 for &i in &v_idx {
                     let bd = (flat[i].t1 - flat[i].t0).max(0.02);
-                    let dl = cfg.a_dur_zm * (preds[i][3] as f64);
+                    let dl = eff_a_dur * (preds[i][3] as f64);
                     w_sum += bd;
                     wl_sum += bd * dl;
                 }
                 let mean_log = wl_sum / w_sum.max(1e-6);
                 let mut seg_muls = vec![1.0f64; plan.segments.len()];
                 let mut si = 0usize;
-                let d_lo = cfg.dur_lo.clamp(0.62, 0.95);
-                let d_hi = cfg.dur_hi.clamp(1.05, 1.55);
+                let d_lo = if self.has_full_prosody { 0.55 } else { cfg.dur_lo.clamp(0.62, 0.95) };
+                let d_hi = if self.has_full_prosody { 1.85 } else { cfg.dur_hi.clamp(1.05, 1.55) };
+                let mut son_mu = 0.0f64;
+                let mut son_n = 0usize;
+                if cfg.a_dur_son > 1e-4 {
+                    for (i, s) in flat.iter().enumerate() {
+                        if s.is_sonorant && !s.is_vowel {
+                            son_mu += preds[i][3] as f64;
+                            son_n += 1;
+                        }
+                    }
+                    if son_n > 0 {
+                        son_mu /= son_n as f64;
+                    }
+                }
                 for (i, s) in flat.iter().enumerate() {
                     let n_sub = if s.is_diph { 2 } else { 1 };
                     if s.is_vowel {
                         let bd = (s.t1 - s.t0).max(0.015);
-                        let dl = (cfg.a_dur_zm * (preds[i][3] as f64) - mean_log).clamp(-0.28, 0.34);
+                        let dl = if self.has_full_prosody {
+                            (eff_a_dur * (preds[i][3] as f64) - 0.35 * mean_log).clamp(-0.55, 0.62)
+                        } else {
+                            (eff_a_dur * (preds[i][3] as f64) - mean_log).clamp(-0.28, 0.34)
+                        };
                         let mut sc = crate::math::exp(dl);
-                        let fl = if s.is_diph {
+                        if let Some(ref sem_rows) = sem {
+                            if let Some(sr) = sem_rows.get(i) {
+                                if sr[6] > 0.5 && s.stress > 0 {
+                                    // Phrase-final stressed nuclear vowel unfolding (boy /ɔɪ/, dry /aɪ/, field)
+                                    // without over-stretching unstressed final schwa (e.g. "lonesome").
+                                    sc *= 1.10;
+                                } else if sr[2] > 0.5 {
+                                    // Pre-boundary lengthening at syntactic clause pivots (rug|onto, book|informs, water|in)
+                                    sc *= 1.08;
+                                }
+                            }
+                        }
+                        let fl = if self.has_full_prosody {
+                            if s.is_diph { 0.085 } else if s.stress > 0 { 0.065 } else { 0.042 }
+                        } else if s.is_diph {
                             0.095
                         } else if s.stress > 0 {
                             0.075
                         } else {
                             0.045
                         };
-                        sc = sc.clamp(fl / bd, 0.250 / bd).clamp(d_lo, d_hi);
+                        let hi_cap = if self.has_full_prosody { 0.320 } else { 0.250 };
+                        sc = sc.clamp(fl / bd, hi_cap / bd).clamp(d_lo, d_hi);
                         for k in 0..n_sub {
                             if si + k < seg_muls.len() {
                                 seg_muls[si + k] = sc;
                             }
+                        }
+                    } else if self.has_full_prosody {
+                        let bd = (s.t1 - s.t0).max(0.015);
+                        let dl = (0.76 * (preds[i][3] as f64)).clamp(-0.42, 0.55);
+                        let fl = match s.manner_id {
+                            5 => 0.072,
+                            4 if s.is_sibilant => if s.is_voiceless { 0.058 } else { 0.048 },
+                            4 => if s.is_voiceless { 0.046 } else { 0.038 },
+                            2 => if s.is_voiceless { 0.048 } else { 0.040 },
+                            3 => 0.040,
+                            8 | 10 => 0.022,
+                            _ => 0.034,
+                        };
+                        let mut sc = crate::math::exp(dl);
+                        if s.is_sonorant {
+                            if let Some(ref sem_rows) = sem {
+                                if let Some(sr) = sem_rows.get(i) {
+                                    if sr[6] > 0.5 {
+                                        // Phrase-final sonorant coda unfolding (/ɫ, m, n, ŋ, ɹ/ decay)
+                                        sc *= 1.16;
+                                    }
+                                }
+                            }
+                        }
+                        let sc = sc.clamp(fl / bd, 0.220 / bd).clamp(0.58, 1.75);
+                        if si < seg_muls.len() {
+                            seg_muls[si] = sc;
+                        }
+                    } else if cfg.a_dur_son > 1e-4 && s.is_sonorant && son_n >= 2 {
+                        let dl = (cfg.a_dur_son * ((preds[i][3] as f64) - son_mu)).clamp(-0.24, 0.26);
+                        let sc = crate::math::exp(dl).clamp(0.78, 1.28);
+                        if si < seg_muls.len() {
+                            seg_muls[si] = sc;
                         }
                     }
                     si += n_sub;
@@ -1069,7 +1515,9 @@ impl ConformerModel {
                 son_ys.push(preds[i][1] as f64);
             }
         }
-        let use_detrend = son_ts.len() >= 3 && (cfg.slope_gain - cfg.f0_gain).abs() > 1e-4;
+        let eff_slope_gain = if self.has_full_prosody { 1.0 } else { cfg.slope_gain };
+        let eff_f0_gain = if self.has_full_prosody { 1.0 } else { cfg.f0_gain };
+        let use_detrend = son_ts.len() >= 3 && (eff_slope_gain - eff_f0_gain).abs() > 1e-4;
         let (t_mu, b_sl, a_ic) = if use_detrend {
             let n = son_ts.len() as f64;
             let tm = son_ts.iter().sum::<f64>() / n;
@@ -1093,10 +1541,12 @@ impl ConformerModel {
             if !s.is_sonorant {
                 continue;
             }
-            let mut eff_a = cfg.a_f0;
-            if let Some(a_str) = cfg.a_f0_str {
-                if s.is_vowel && s.stress == 1 {
-                    eff_a = a_str;
+            let mut eff_a = if self.has_full_prosody { 0.98 } else { cfg.a_f0 };
+            if !self.has_full_prosody {
+                if let Some(a_str) = cfg.a_f0_str {
+                    if s.is_vowel && s.stress == 1 {
+                        eff_a = a_str;
+                    }
                 }
             }
             if cfg.q_guard
@@ -1113,9 +1563,9 @@ impl ConformerModel {
                 let raw_st = preds[i][col] as f64;
                 let st_val = if use_detrend {
                     let trend = a_ic + b_sl * (tk - t_mu);
-                    cfg.slope_gain * trend + cfg.f0_gain * (raw_st - trend)
+                    eff_slope_gain * trend + eff_f0_gain * (raw_st - trend)
                 } else {
-                    cfg.f0_gain * raw_st
+                    eff_f0_gain * raw_st
                 };
                 let nn_hz = med_f0 * pow(2.0, st_val.clamp(-8.5, 10.0) / 12.0);
                 t_anc.push(tk);
@@ -1162,7 +1612,8 @@ impl ConformerModel {
         }
 
         let mut log_blend = vec![0.0; m];
-        if let Some(a_mac) = cfg.a_macro {
+        let eff_a_macro = if self.has_full_prosody { None } else { cfg.a_macro };
+        if let Some(a_mac) = eff_a_macro {
             // Frequency-split Macro/Local F0 blending:
             // High neural weight on slow phrase-level macro declination (curing Q1 spike + Q3 bulge)
             // while keeping stress-adaptive moderate weight on local word pitch accents (zero WER cost!).
@@ -1208,7 +1659,8 @@ impl ConformerModel {
         }
 
         // Post-blend AC variance restoration (linear phrase slope untouched)
-        if (cfg.post_ac_gain - 1.0).abs() > 1e-4 && m >= 4 {
+        let eff_post_ac = if self.has_full_prosody { 1.0 } else { cfg.post_ac_gain };
+        if (eff_post_ac - 1.0).abs() > 1e-4 && m >= 4 {
             let mf = m as f64;
             let t_mu_g = grid_t.iter().sum::<f64>() / mf;
             let y_mu_g = log_blend.iter().sum::<f64>() / mf;
@@ -1222,18 +1674,25 @@ impl ConformerModel {
             let b_g = num / den;
             for k in 0..m {
                 let trend_g = y_mu_g + b_g * (grid_t[k] - t_mu_g);
-                let eff_g = if alpha_curve[k] > 0.01 { cfg.post_ac_gain } else { 1.0 };
+                let eff_g = if alpha_curve[k] > 0.01 { eff_post_ac } else { 1.0 };
                 log_blend[k] = trend_g + eff_g * (log_blend[k] - trend_g);
             }
         }
 
         let lo_hz = med_f0 * 0.64;
         let hi_hz = med_f0 * 1.78;
-        let knots: Vec<[f64; 2]> = grid_t
+        let mut knots: Vec<[f64; 2]> = grid_t
             .iter()
             .zip(log_blend.iter())
             .map(|(&tk, &lb)| [tk, exp(lb).clamp(lo_hz, hi_hz)])
             .collect();
+        if self.prosody_v5.is_some() {
+            // Hold the final F0 cleanly past breath ramp-out + cavity lookahead flush so
+            // score.blend(F0) never expires early and snaps pitch back up to base_f0!
+            if let Some(&[_, last_hz]) = knots.last() {
+                knots.push([plan.end + 0.35, last_hz]);
+            }
+        }
 
         plan.gestures.retain(|g| !g.targets.has(ControlKey::F0));
         push_f0_spline_knots(&mut plan.gestures, &knots, cfg.f0_strength);
@@ -1255,11 +1714,20 @@ impl ConformerModel {
             if v_br.len() >= 2 {
                 let mu = sum_b / v_br.len() as f64;
                 let mut bmuls: Vec<[f64; 3]> = Vec::with_capacity(v_br.len());
-                let floor_v = cfg.br_floor.clamp(0.68, 0.98);
+                let eff_a_br = if self.has_full_prosody { 2.35 } else { cfg.a_br };
+                let floor_v = if self.has_full_prosody { 0.60 } else { cfg.br_floor.clamp(0.50, 0.98) };
+                let hi_v = if self.has_full_prosody { 1.65 } else { cfg.br_hi.clamp(1.15, 1.55) };
+                let mu_scale = if self.has_full_prosody { 0.45 } else { 1.0 };
+                let last_v_idx = v_br.last().map(|&(idx, _)| idx);
                 for (i, b) in v_br {
                     let s = &flat[i];
                     if s.t1 > s.t0 + 0.010 {
-                        let mul = (1.0 + cfg.a_br * (b - mu)).clamp(floor_v, 1.38);
+                        let mut mul = (1.0 + eff_a_br * (b - mu_scale * mu)).clamp(floor_v, hi_v);
+                        if self.prosody_v5.is_some() && !has_q && Some(i) == last_v_idx {
+                            // Gently support ONLY the utterance-final vowel on its own span [s.t0, s.t1]
+                            // (never extend t1 past the vowel, or breath would bleed into silent pauses/stops).
+                            mul = mul.clamp(0.95, 1.38);
+                        }
                         bmuls.push([s.t0, s.t1, mul]);
                     }
                 }
@@ -1280,7 +1748,8 @@ impl ConformerModel {
                 let mut sum_oq = 0.0f64;
                 let mut sum_asym = 0.0f64;
                 for (i, s) in flat.iter().enumerate() {
-                    if s.is_vowel && i < src_preds.len() {
+                    let take = if cfg.src_all_sonorants { s.is_sonorant } else { s.is_vowel };
+                    if take && i < src_preds.len() {
                         let sp = [src_preds[i][0] as f64, src_preds[i][1] as f64, src_preds[i][2] as f64];
                         sum_oq += sp[0];
                         sum_asym += sp[1];
@@ -1289,17 +1758,42 @@ impl ConformerModel {
                 }
                 if v_src.len() >= 2 {
                     let n_v = v_src.len() as f64;
-                    let mu_oq = sum_oq / n_v;
-                    let mu_asym = sum_asym / n_v;
-                    let mut sspans: Vec<[f64; 5]> = Vec::with_capacity(v_src.len());
+                    let keep_c = 1.0 - cfg.src_uncenter.clamp(0.0, 1.0);
+                    let mu_oq = (sum_oq / n_v) * keep_c;
+                    let mu_asym = (sum_asym / n_v) * keep_c;
+                    let mut sspans: Vec<[f64; 5]> = Vec::with_capacity(v_src.len() + 2);
+                    let t_deph = (plan.end - 0.210).max(0.20);
+                    let mut covered_tail = false;
                     for (i, sp) in v_src {
                         let s = &flat[i];
                         if s.t1 > s.t0 + 0.010 {
-                            let d_oq = (cfg.a_src * (sp[0] - mu_oq)).clamp(-0.15, 0.15);
-                            let d_asym = (cfg.a_src * (sp[1] - mu_asym)).clamp(-0.36, 0.36);
-                            let d_asp = (cfg.a_src * sp[2]).clamp(0.0, 0.045);
+                            let mut d_oq = (cfg.a_src * (sp[0] - mu_oq)).clamp(-0.22, 0.26);
+                            let mut d_asym = (cfg.a_src * (sp[1] - mu_asym)).clamp(-0.45, 0.45);
+                            let mut d_asp = (cfg.a_src * sp[2]).clamp(0.0, 0.080);
+                            if self.prosody_v5.is_some() && !has_q && s.t1 > t_deph {
+                                let tm = 0.5 * (s.t0 + s.t1);
+                                let u = ((tm - t_deph) / (plan.end - t_deph).max(0.06)).clamp(0.0, 1.0);
+                                let sc_t = if s.stress == 0 { 0.35 } else { 1.0 };
+                                d_oq = (d_oq + 0.045 * sc_t * u).clamp(-0.22, 0.26);
+                                d_asym = (d_asym + 0.065 * sc_t * u).clamp(-0.45, 0.46);
+                                d_asp = (d_asp + 0.022 * sc_t * u).clamp(0.0, 0.082);
+                                if s.t1 >= plan.end - 0.09 {
+                                    covered_tail = true;
+                                }
+                            }
                             sspans.push([s.t0, s.t1, d_oq, d_asym, d_asp]);
                         }
+                    }
+                    // Also extend physiological glottal relaxation across phrase-final sonorant codas (/ɫ, m, n, ɹ/),
+                    // scaled gently so it does not double-count with tail_oq and choke nasal codas ("lonesome").
+                    if self.prosody_v5.is_some() && !has_q && !covered_tail {
+                        for s in flat.iter().rev().take(3) {
+                            if s.is_sonorant && !s.is_vowel && s.t1 > t_deph && s.t1 > s.t0 + 0.012 {
+                                sspans.push([s.t0, s.t1, 0.075 * 0.35, 0.090 * 0.35, 0.030 * 0.35]);
+                                break;
+                            }
+                        }
+                        sspans.sort_by(|a, b| a[0].total_cmp(&b[0]));
                     }
                     if !sspans.is_empty() {
                         plan.src_spans = sspans;
@@ -1308,12 +1802,26 @@ impl ConformerModel {
             }
         }
 
-        // 3-pt physically-clamped neural vowel splines ([TbX, TbY, Jaw] + CHCF0002 [LipAp, LipWidth, Root, Epilarynx])
-        if cfg.a_art > 0.0 {
+        // 3-pt physically-clamped neural vowel (+ optional sonorant) splines ([TbX, TbY, Jaw] + CHCF0002 [LipAp, LipWidth, Root, Epilarynx])
+        if cfg.a_art > 0.0 || cfg.a_son_art > 0.0 {
             let mut ssplines: Vec<ExternalSegSpline> = Vec::new();
             let mut si = 0usize;
             for (i, s) in flat.iter().enumerate() {
-                if s.is_vowel {
+                let is_son_c = s.is_sonorant && !s.is_vowel;
+                if (s.is_vowel && cfg.a_art > 0.0) || (is_son_c && cfg.a_son_art > 0.0) {
+                    let prom_art = if s.is_vowel {
+                        if let Some(sr) = sem.as_ref().and_then(|rows| rows.get(i)) {
+                            if sr[0] > 0.5 && s.stress == 1 { 1.06 } else if sr[0] < 0.5 && s.stress == 0 { 0.84 } else { 1.0 }
+                        } else {
+                            1.0
+                        }
+                    } else {
+                        1.0
+                    };
+                    let ga = (if s.is_vowel { cfg.a_art } else { cfg.a_son_art }) * prom_art;
+                    let ge = (if s.is_vowel { cfg.g_ex } else { cfg.a_son_art * 0.65 }) * prom_art;
+                    let dk = if s.is_vowel { cfg.dc_keep } else { 0.30 };
+                    let de = if s.is_vowel { cfg.dc_ex } else { 0.25 };
                     let mut v0 = [0.0f64; 8];
                     let mut v1 = [0.0f64; 8];
                     let mut v2 = [0.0f64; 8];
@@ -1322,19 +1830,19 @@ impl ConformerModel {
                         let p1 = preds[i][9 + j] as f64;
                         let p2 = preds[i][13 + j] as f64;
                         let dc = 0.25 * p0 + 0.50 * p1 + 0.25 * p2;
-                        v0[j] = cfg.a_art * ((p0 - dc) + cfg.dc_keep * dc);
-                        v1[j] = cfg.a_art * ((p1 - dc) + cfg.dc_keep * dc);
-                        v2[j] = cfg.a_art * ((p2 - dc) + cfg.dc_keep * dc);
+                        v0[j] = ga * ((p0 - dc) + dk * dc);
+                        v1[j] = ga * ((p1 - dc) + dk * dc);
+                        v2[j] = ga * ((p2 - dc) + dk * dc);
                     }
-                    if let (Some(ex12), true) = (&extras, cfg.g_ex > 0.0) {
+                    if let (Some(ex12), true) = (&extras, ge > 0.0) {
                         for j in 0..4 {
                             let e0 = ex12[i][j] as f64;
                             let e1 = ex12[i][4 + j] as f64;
                             let e2 = ex12[i][8 + j] as f64;
                             let edc = 0.25 * e0 + 0.50 * e1 + 0.25 * e2;
-                            v0[3 + j] = cfg.g_ex * ((e0 - edc) + cfg.dc_ex * edc);
-                            v1[3 + j] = cfg.g_ex * ((e1 - edc) + cfg.dc_ex * edc);
-                            v2[3 + j] = cfg.g_ex * ((e2 - edc) + cfg.dc_ex * edc);
+                            v0[3 + j] = ge * ((e0 - edc) + de * edc);
+                            v1[3 + j] = ge * ((e1 - edc) + de * edc);
+                            v2[3 + j] = ge * ((e2 - edc) + de * edc);
                         }
                     }
                     if s.is_diph {
@@ -1347,7 +1855,14 @@ impl ConformerModel {
                         ssplines.push(ExternalSegSpline { seg_idx: si, d_on: v0, d_mid: m0, d_off: v1, ..Default::default() });
                         ssplines.push(ExternalSegSpline { seg_idx: si + 1, d_on: v1, d_mid: m1, d_off: v2, ..Default::default() });
                     } else {
-                        ssplines.push(ExternalSegSpline { seg_idx: si, d_on: v0, d_mid: v1, d_off: v2, ..Default::default() });
+                        ssplines.push(ExternalSegSpline {
+                            seg_idx: si,
+                            d_on: v0,
+                            d_mid: v1,
+                            d_off: v2,
+                            allow_consonant: is_son_c,
+                            ..Default::default()
+                        });
                     }
                 }
                 si += if s.is_diph { 2 } else { 1 };
@@ -1359,14 +1874,23 @@ impl ConformerModel {
                 );
             }
         }
-        // Gentle statement-final breath taper (splits phrase-long carrier "breath" over the final 220 ms
-        // so Birkholz-Titze zipper glottis natural tail creak actually engages without touching earlier speech)
-        apply_statement_end_breath_taper(plan, cfg.end_br, has_q);
+        // Phrase-final breath support: smoothly counter English's steep final-quarter plateau drop
+        // (`bin 3`) over the last 260 ms so volume doesn't cliff-drop mid-word, while leaving
+        // legacy CHCF0002/0004 untouched and keeping pauses/stop closures 100% silent.
+        let eff_end_br = if self.prosody_v5.is_some() && !has_q && (cfg.end_br - 0.72).abs() < 1e-4 {
+            1.18
+        } else if self.has_full_prosody && (cfg.end_br - 0.72).abs() < 1e-4 {
+            0.90
+        } else {
+            cfg.end_br
+        };
+        apply_statement_end_breath_taper(plan, eff_end_br, has_q);
         true
     }
 }
 
-/// Apply a smooth cosine statement-final breath taper over the last 220 ms of `plan`.
+/// Apply a smooth cosine statement-final breath taper over the last 220 ms (or 260 ms when
+/// supporting tail energy with `end_br > 1.0`) of `plan`.
 /// Splits phrase-long carrier `BREATH` gestures (> 120 ms) into an untouched prefix plus smooth 25 ms
 /// partition-of-unity knots across `[t_start .. g.t1]`, avoiding the midpoint bug where phrase-long
 /// carriers were missed completely. Leaves `burst-breath` and `v-support` untouched.
@@ -1374,7 +1898,8 @@ fn apply_statement_end_breath_taper(plan: &mut Plan, end_br: f64, has_q: bool) {
     if (end_br - 1.0).abs() <= 1e-4 || has_q || plan.end <= 0.45 {
         return;
     }
-    let t_start = (plan.end - 0.220).max(0.20);
+    let win_s = if end_br > 1.0 { 0.260 } else { 0.220 };
+    let t_start = (plan.end - win_s).max(0.20);
     let span = (plan.end - t_start).max(0.05);
     let eval_mul = |t: f64| -> f64 {
         if t <= t_start {
@@ -1382,7 +1907,7 @@ fn apply_statement_end_breath_taper(plan: &mut Plan, end_br: f64, has_q: bool) {
         } else {
             let u = ((t - t_start) / span).clamp(0.0, 1.0);
             let s = 0.5 - 0.5 * crate::math::cos(std::f64::consts::PI * u);
-            (1.0 + (end_br - 1.0) * s).clamp(0.62, 1.35)
+            (1.0 + (end_br - 1.0) * s).clamp(0.42, 1.35)
         }
     };
 
@@ -1463,11 +1988,16 @@ pub struct ProsodyConfig {
     pub g_ex: f64,
     pub dc_ex: f64,
     pub a_dur_zm: f64,
+    pub a_dur_son: f64,
     pub dur_lo: f64,
     pub dur_hi: f64,
     pub a_br: f64,
     pub br_floor: f64,
+    pub br_hi: f64,
     pub a_src: f64,
+    pub a_son_art: f64,
+    pub src_all_sonorants: bool,
+    pub src_uncenter: f64,
     pub q_art_unlock: bool,
 }
 
@@ -1475,7 +2005,7 @@ impl Default for ProsodyConfig {
     fn default() -> Self {
         Self {
             a_f0: 0.89824,
-            a_f0_str: Some(0.34),
+            a_f0_str: Some(0.72),
             a_macro: Some(0.94064),
             macro_sigma_s: 0.26,
             slope_gain: 0.58021,
@@ -1484,17 +2014,22 @@ impl Default for ProsodyConfig {
             f0_strength: 4.0,
             f0_dt: 0.010,
             q_guard: true,
-            end_br: 0.8702,
-            a_art: 0.64915,
-            dc_keep: 0.15,
-            g_ex: 0.24182,
-            dc_ex: 0.12,
-            a_dur_zm: 0.80304,
+            end_br: 0.72,
+            a_art: 0.72,
+            dc_keep: 0.20,
+            g_ex: 0.32,
+            dc_ex: 0.16,
+            a_dur_zm: 0.48,
+            a_dur_son: 0.0,
             dur_lo: 0.72,
             dur_hi: 1.36,
-            a_br: 0.78,
-            br_floor: 0.83,
-            a_src: 1.25,
+            a_br: 1.05,
+            br_floor: 0.74,
+            br_hi: 1.48,
+            a_src: 1.45,
+            a_son_art: 0.0,
+            src_all_sonorants: false,
+            src_uncenter: 0.20,
             q_art_unlock: false,
         }
     }
@@ -1506,19 +2041,27 @@ impl Default for ProsodyConfig {
 pub struct EmotionProsodyConfig {
     /// Additional F0 shift in semitones on primary-stressed nuclei (`-6..+8`).
     pub stress_f0_st: f64,
+    /// Additional F0 valley shift in semitones on unstressed nuclei (`-4..+2`, adds bouncy lilt / contrast).
+    pub weak_f0_st: f64,
     /// Utterance onset-to-tail F0 tilt in semitones (`+` = rising tail / surprise, `-` = falling tail / angry).
     pub tail_f0_st: f64,
+    /// Concave late-phrase F0 rise/drop in semitones concentrated on the last 35% of the utterance.
+    pub late_rise_st: f64,
     /// Extra F0 lift in semitones on the single focal/salient nucleus (e.g., Surprise peak or Angry onset).
     pub focus_f0_st: f64,
     /// Focal vowel duration multiplier (`0.8..1.45`; >1 lengthens the surprised/emphatic peak).
     pub focus_dur_mul: f64,
-    /// Word-level stressed-vowel breath punch (`0.0..0.45`; adds punch to stressed syllables).
+    /// Phrase-final vowel duration multiplier (`0.8..1.45`; >1 adds Sad sigh or Surprise drawl).
+    pub tail_dur_mul: f64,
+    /// Word-level stressed-vowel breath punch (`-0.25..+0.45`; adds punch to stressed syllables).
     pub stress_breath_punch: f64,
-    /// Unstressed / inter-word breath dip (`0.0..0.30`; creates staccato energy contrast for Angry).
+    /// Unstressed / inter-word breath dip (`0.0..0.35`; creates staccato energy contrast for Angry).
     pub weak_breath_dip: f64,
+    /// Whole-utterance breath-energy arc (`+` sustains/builds energy to the end for Angry/Happy/Surprise; `-` sighs away for Sad).
+    pub breath_arc: f64,
     /// Scale on existing F0 excursion around phrase median (`0.5..1.8`).
     pub f0_excursion_scale: f64,
-    /// Where to place the focal peak: `0` = first stressed word, `1` = nuclear (last stressed), `2` = interjection/wh/first.
+    /// Where to place the focal peak: `0` = first stressed word, `1` = nuclear (last stressed), `2` = salient early-mid content word.
     pub focus_mode: u8,
 }
 
@@ -1526,11 +2069,15 @@ impl Default for EmotionProsodyConfig {
     fn default() -> Self {
         Self {
             stress_f0_st: 0.0,
+            weak_f0_st: 0.0,
             tail_f0_st: 0.0,
+            late_rise_st: 0.0,
             focus_f0_st: 0.0,
             focus_dur_mul: 1.0,
+            tail_dur_mul: 1.0,
             stress_breath_punch: 0.0,
             weak_breath_dip: 0.0,
+            breath_arc: 0.0,
             f0_excursion_scale: 1.0,
             focus_mode: 1,
         }
@@ -1539,39 +2086,100 @@ impl Default for EmotionProsodyConfig {
 
 impl EmotionProsodyConfig {
     pub fn for_emotion(emotion: Emotion) -> Option<Self> {
-        match emotion {
-            Emotion::Neutral => None,
-            Emotion::Angry => Some(Self {
-                stress_f0_st: 0.8,
-                tail_f0_st: -4.2,
-                focus_f0_st: 1.6,
-                focus_dur_mul: 1.06,
-                stress_breath_punch: 0.30,
-                weak_breath_dip: 0.18,
-                f0_excursion_scale: 0.96,
-                focus_mode: 0,
-            }),
-            Emotion::Surprise => Some(Self {
-                stress_f0_st: 1.8,
-                tail_f0_st: 5.8,
-                focus_f0_st: 5.2,
-                focus_dur_mul: 1.24,
-                stress_breath_punch: 0.25,
-                weak_breath_dip: 0.10,
-                f0_excursion_scale: 1.32,
-                focus_mode: 2,
-            }),
-            Emotion::Happy => Some(Self {
-                stress_f0_st: 1.4,
-                tail_f0_st: 1.8,
-                focus_f0_st: 1.8,
-                focus_dur_mul: 1.05,
-                stress_breath_punch: 0.14,
-                weak_breath_dip: 0.04,
-                f0_excursion_scale: 1.15,
+        Self::for_emotion_with_intensity(emotion, 1.0)
+    }
+
+    pub fn for_emotion_with_intensity(emotion: Emotion, intensity: f64) -> Option<Self> {
+        if !intensity.is_finite() || intensity <= 1e-4 {
+            return None;
+        }
+        let k = intensity.clamp(0.0, 1.5);
+        let base = match emotion {
+            Emotion::Neutral => return None,
+            Emotion::Angry => Self {
+                // Fierce percussive stressed thrusts across EVERY content word + hard peak-then-slam
+                // on the final stressed word (`to-MOR-row!`) + building breath intensity to the end.
+                stress_f0_st: 3.2,
+                weak_f0_st: -1.5,
+                tail_f0_st: -1.0,
+                late_rise_st: -4.4,
+                focus_f0_st: 2.6,
+                focus_dur_mul: 1.10,
+                tail_dur_mul: 0.94,
+                stress_breath_punch: 0.44,
+                weak_breath_dip: 0.30,
+                breath_arc: 0.28,
+                f0_excursion_scale: 1.02,
                 focus_mode: 1,
-            }),
-            Emotion::Sad => None,
+            },
+            Emotion::Surprise => Self {
+                // Startled energetic leap on the early content word + wide buoyant arch + unmistakable
+                // astonished final rise with clean headroom.
+                stress_f0_st: 2.7,
+                weak_f0_st: -1.0,
+                tail_f0_st: 4.2,
+                late_rise_st: 5.4,
+                focus_f0_st: 3.2,
+                focus_dur_mul: 1.15,
+                tail_dur_mul: 1.16,
+                stress_breath_punch: 0.30,
+                weak_breath_dip: 0.10,
+                breath_arc: 0.18,
+                f0_excursion_scale: 1.24,
+                focus_mode: 2,
+            },
+            Emotion::Happy => Self {
+                // Wide, joyful, evenly distributed musical bounce across EVERY stressed word all the
+                // way to a warm lifted (non-question) ending!
+                stress_f0_st: 3.8,
+                weak_f0_st: -1.6,
+                tail_f0_st: 2.0,
+                late_rise_st: -0.2,
+                focus_f0_st: 2.2,
+                focus_dur_mul: 1.08,
+                tail_dur_mul: 1.07,
+                stress_breath_punch: 0.24,
+                weak_breath_dip: 0.08,
+                breath_arc: 0.18,
+                f0_excursion_scale: 1.26,
+                focus_mode: 1,
+            },
+            Emotion::Sad => Self {
+                // Soft vulnerable onset, gentle heavy-hearted droop, progressive phrase-final
+                // rubato deceleration & tender sighing fade.
+                stress_f0_st: -0.4,
+                weak_f0_st: 0.0,
+                tail_f0_st: -1.8,
+                late_rise_st: -1.0,
+                focus_f0_st: -0.4,
+                focus_dur_mul: 1.08,
+                tail_dur_mul: 1.26,
+                stress_breath_punch: -0.14,
+                weak_breath_dip: 0.12,
+                breath_arc: -0.28,
+                f0_excursion_scale: 0.64,
+                focus_mode: 1,
+            },
+        };
+        Some(base.scaled(k))
+    }
+
+    /// Scale all prosodic deviations smoothly around neutral identity (`0.0` = no-op, `1.0` = nominal).
+    pub fn scaled(self, intensity: f64) -> Self {
+        let k = intensity.clamp(0.0, 1.5);
+        Self {
+            stress_f0_st: self.stress_f0_st * k,
+            weak_f0_st: self.weak_f0_st * k,
+            tail_f0_st: self.tail_f0_st * k,
+            late_rise_st: self.late_rise_st * k,
+            focus_f0_st: self.focus_f0_st * k,
+            focus_dur_mul: (1.0 + (self.focus_dur_mul - 1.0) * k).clamp(0.75, 1.50),
+            tail_dur_mul: (1.0 + (self.tail_dur_mul - 1.0) * k).clamp(0.75, 1.50),
+            stress_breath_punch: (self.stress_breath_punch * k).clamp(-0.30, 0.45),
+            weak_breath_dip: (self.weak_breath_dip * k).clamp(0.0, 0.35),
+            breath_arc: (self.breath_arc * k).clamp(-0.35, 0.35),
+            f0_excursion_scale: (1.0 + (self.f0_excursion_scale - 1.0) * k).clamp(0.50, 1.85),
+            focus_mode: self.focus_mode,
         }
     }
 
@@ -1579,11 +2187,15 @@ impl EmotionProsodyConfig {
     pub fn for_neutral_exclamation() -> Self {
         Self {
             stress_f0_st: 1.1,
+            weak_f0_st: 0.0,
             tail_f0_st: -0.6,
+            late_rise_st: 0.0,
             focus_f0_st: 2.0,
             focus_dur_mul: 1.06,
+            tail_dur_mul: 1.0,
             stress_breath_punch: 0.16,
             weak_breath_dip: 0.05,
+            breath_arc: 0.0,
             f0_excursion_scale: 1.12,
             focus_mode: 0,
         }
@@ -1616,14 +2228,17 @@ pub fn apply_emotion_prosody(
     if flat.is_empty() || plan.segments.is_empty() {
         return;
     }
-    // Locate stressed vowels & focal vowel index
+    // Locate stressed, unstressed, and focal vowel indices
     let mut stressed_v: Vec<usize> = Vec::new();
+    let mut weak_v: Vec<usize> = Vec::new();
     let mut all_v: Vec<usize> = Vec::new();
     for (i, s) in flat.iter().enumerate() {
         if s.is_vowel {
             all_v.push(i);
             if s.stress >= 1 {
                 stressed_v.push(i);
+            } else {
+                weak_v.push(i);
             }
         }
     }
@@ -1634,26 +2249,50 @@ pub fn apply_emotion_prosody(
         match cfg.focus_mode {
             0 => stressed_v[0],
             2 => {
-                // Early content/interjection/wh word (first stressed or second if first is very short)
-                stressed_v[0]
+                // Salient early-mid content nucleus: skip ultra-short first stressed syllable when a fuller second exists.
+                if stressed_v.len() >= 2 && (flat[stressed_v[0]].t1 - flat[stressed_v[0]].t0) < 0.065 {
+                    stressed_v[1]
+                } else {
+                    stressed_v[0]
+                }
             }
             _ => *stressed_v.last().unwrap(),
         }
     } else {
         all_v[0]
     };
+    let tail_v_i = *stressed_v.last().unwrap_or(all_v.last().unwrap());
 
-    // 1. Optional focal vowel duration lengthening
-    if (cfg.focus_dur_mul - 1.0).abs() > 1e-3 {
+    // 1. Optional focal & progressive phrase-final rubato vowel duration sculpting
+    if (cfg.focus_dur_mul - 1.0).abs() > 1e-3 || (cfg.tail_dur_mul - 1.0).abs() > 1e-3 {
         let mut seg_muls = vec![1.0f64; plan.segments.len()];
+        let n_all_v = all_v.len();
         let mut si = 0usize;
         for (i, s) in flat.iter().enumerate() {
             let n_sub = if s.is_diph { 2 } else { 1 };
+            let mut m = 1.0f64;
             if i == focus_i {
-                let m = cfg.focus_dur_mul.clamp(0.75, 1.50);
+                m *= cfg.focus_dur_mul.clamp(0.75, 1.50);
+            }
+            if cfg.tail_dur_mul > 1.15 && n_all_v >= 3 {
+                // Progressive melancholic/expressive rubato across the final 3 vowels
+                if i == all_v[n_all_v - 1] {
+                    m = m.max(cfg.tail_dur_mul.clamp(0.75, 1.50));
+                } else if i == all_v[n_all_v - 2] {
+                    m *= 1.0 + 0.50 * (cfg.tail_dur_mul - 1.0);
+                } else if i == all_v[n_all_v - 3] {
+                    m *= 1.0 + 0.25 * (cfg.tail_dur_mul - 1.0);
+                }
+            } else if i == tail_v_i && tail_v_i != focus_i {
+                m *= cfg.tail_dur_mul.clamp(0.75, 1.50);
+            } else if i == tail_v_i && (cfg.tail_dur_mul - 1.0).abs() > (cfg.focus_dur_mul - 1.0).abs() {
+                m = cfg.tail_dur_mul.clamp(0.75, 1.50);
+            }
+            if (m - 1.0).abs() > 1e-3 {
+                let mc = m.clamp(0.75, 1.55);
                 for k in 0..n_sub {
                     if si + k < seg_muls.len() {
-                        seg_muls[si + k] = m;
+                        seg_muls[si + k] = mc;
                     }
                 }
             }
@@ -1673,9 +2312,11 @@ pub fn apply_emotion_prosody(
     }
 
     // 2. Sculpt F0 contour on a 10 ms grid (preserving base/Conformer micro-contour while adding
-    //    emotion-specific onset/stress/focus/tail contour shape!)
+    //    emotion-specific onset/stress/valley/focus/tail/late-rise contour shape!)
     let has_f0_edit = cfg.stress_f0_st.abs() > 1e-3
+        || cfg.weak_f0_st.abs() > 1e-3
         || cfg.tail_f0_st.abs() > 1e-3
+        || cfg.late_rise_st.abs() > 1e-3
         || cfg.focus_f0_st.abs() > 1e-3
         || (cfg.f0_excursion_scale - 1.0).abs() > 1e-3;
     if has_f0_edit {
@@ -1687,14 +2328,31 @@ pub fn apply_emotion_prosody(
         voiced_log.sort_by(|a, b| a.total_cmp(b));
         let med_log = if !voiced_log.is_empty() { voiced_log[voiced_log.len() / 2] } else { ln(base_f0.max(40.0)) };
 
-        // Precompute Gaussian bumps for stressed nuclei and focal peak
-        let foc_t = 0.5 * (flat[focus_i].t0 + flat[focus_i].t1);
+        // Precompute Gaussian bumps for stressed nuclei, unstressed valleys, and focal peak.
+        // For fierce negative-tail anger (`late_rise_st < -2.0`), bias stressed peaks slightly
+        // earlier (`0.35` into vowel) for a percussive attack-then-thrust command contour.
+        let early_attack = cfg.late_rise_st < -2.0;
+        let foc_t = if early_attack {
+            flat[focus_i].t0 + 0.35 * (flat[focus_i].t1 - flat[focus_i].t0)
+        } else {
+            0.5 * (flat[focus_i].t0 + flat[focus_i].t1)
+        };
         let foc_sig = ((flat[focus_i].t1 - flat[focus_i].t0) * 1.15).clamp(0.055, 0.16);
         let mut stress_bumps: Vec<(f64, f64)> = Vec::with_capacity(stressed_v.len());
         for &vi in &stressed_v {
-            let tm = 0.5 * (flat[vi].t0 + flat[vi].t1);
+            let tm = if early_attack {
+                flat[vi].t0 + 0.35 * (flat[vi].t1 - flat[vi].t0)
+            } else {
+                0.5 * (flat[vi].t0 + flat[vi].t1)
+            };
             let sg = ((flat[vi].t1 - flat[vi].t0) * 0.85).clamp(0.04, 0.11);
             stress_bumps.push((tm, sg));
+        }
+        let mut weak_bumps: Vec<(f64, f64)> = Vec::with_capacity(weak_v.len());
+        for &vi in &weak_v {
+            let tm = 0.5 * (flat[vi].t0 + flat[vi].t1);
+            let sg = ((flat[vi].t1 - flat[vi].t0) * 0.75).clamp(0.03, 0.09);
+            weak_bumps.push((tm, sg));
         }
 
         let has_q = phrases
@@ -1705,27 +2363,68 @@ pub fn apply_emotion_prosody(
         } else {
             cfg.tail_f0_st
         };
+        let eff_late_st = if has_q && cfg.late_rise_st > 0.0 {
+            0.25 * cfg.late_rise_st
+        } else {
+            cfg.late_rise_st
+        };
         let mut knots: Vec<[f64; 2]> = Vec::new();
         let mut tk = 0.05;
-        let lo_hz = (base_f0 * 0.58).max(58.0);
+        let lo_hz = (base_f0 * 0.56).max(56.0);
         let hi_hz = if base_f0 > 145.0 {
-            (base_f0 * 1.65).min(355.0)
+            (base_f0 * 1.62).min(340.0)
         } else {
-            (base_f0 * 1.90).min(270.0)
+            (base_f0 * 1.90).min(275.0)
+        };
+        // Scale upward emotional F0 excursions smoothly on high-soprano voices (e.g. FC > 220 Hz)
+        // so high-register presets stay crisp and natural without riding the upper ceiling.
+        let hi_reg_scale = if base_f0 > 205.0 {
+            ((340.0 - base_f0) / (340.0 - 205.0)).clamp(0.55, 1.0)
+        } else {
+            1.0
+        };
+        let soft_cap = |hz: f64| -> f64 {
+            let knee = hi_hz * 0.88;
+            let hz_hi = if hz > knee {
+                knee + (hi_hz - knee) * tanh((hz - knee) / (hi_hz - knee).max(1.0))
+            } else {
+                hz
+            };
+            hz_hi.max(lo_hz)
         };
         while tk < plan.end + 0.01 {
             let idx = ((tk / 0.01 + 0.5) as usize).min(f0_frames.len().saturating_sub(1));
             let base_l = ln(f0_frames[idx].max(40.0));
-            let mut l = med_log + cfg.f0_excursion_scale * (base_l - med_log);
+            // Soft-compress extreme base-planner onset peaks (> +3.2 st above median) before
+            // applying emotional sculpting so the first stressed word never towers robotically
+            // over the rest of the utterance.
+            let raw_dev = base_l - med_log;
+            let knee_st = if cfg.f0_excursion_scale < 0.80 { 1.8 } else { 3.2 };
+            let knee_dev = knee_st * (ln(2.0) / 12.0);
+            let comp_dev = if raw_dev > knee_dev {
+                knee_dev + 0.35 * (raw_dev - knee_dev)
+            } else {
+                raw_dev
+            };
+            let mut l = med_log + cfg.f0_excursion_scale * comp_dev;
             let prog = ((tk - t_start) / span).clamp(0.0, 1.0);
-            // Smooth tilt across utterance (centered at 0.35 so onset isn't dragged down when tail rises)
-            let mut add_st = eff_tail_st * (prog - 0.35);
+            // Smooth tilt across utterance centered at midpoint 0.50 (preserves median register!)
+            let mut add_st = eff_tail_st * (prog - 0.50);
+            // Concave late-phrase rise/fall: fierce negative slam concentrates on the final 22%
+            // so the final stressed syllable hits hard and slams down; positive surprise rise
+            // sweeps smoothly across the final 38%.
+            let late_start = if eff_late_st < -2.0 { 0.78 } else { 0.62 };
+            if eff_late_st.abs() > 1e-3 && prog > late_start {
+                let u = (prog - late_start) / (1.0 - late_start);
+                add_st += eff_late_st * u * u;
+            }
             // Focal Gaussian peak
             if cfg.focus_f0_st.abs() > 1e-3 {
                 let d = (tk - foc_t) / foc_sig;
                 add_st += cfg.focus_f0_st * exp(-0.5 * d * d);
             }
-            // Stressed-nucleus pitch punches (peaks slightly early in syllable for forceful onset)
+            // Stressed-nucleus pitch waves (every stressed content word carries the emotion;
+            // slightly progressive boost on later stressed words counters natural declination fade!)
             if cfg.stress_f0_st.abs() > 1e-3 {
                 let mut best_b = 0.0f64;
                 for &(tm, sg) in &stress_bumps {
@@ -1735,10 +2434,26 @@ pub fn apply_emotion_prosody(
                         best_b = w;
                     }
                 }
-                add_st += cfg.stress_f0_st * best_b;
+                let sustain = 0.85 + 0.30 * prog;
+                add_st += cfg.stress_f0_st * sustain * best_b;
+            }
+            // Unstressed valley dips (creates cheerful bouncy lilt / emphatic contrast)
+            if cfg.weak_f0_st.abs() > 1e-3 {
+                let mut best_w = 0.0f64;
+                for &(tm, sg) in &weak_bumps {
+                    let d = (tk - tm) / sg;
+                    let w = exp(-0.5 * d * d);
+                    if w > best_w {
+                        best_w = w;
+                    }
+                }
+                add_st += cfg.weak_f0_st * best_w;
+            }
+            if add_st > 0.0 {
+                add_st *= hi_reg_scale;
             }
             l += add_st * (ln(2.0) / 12.0);
-            knots.push([tk, exp(l).clamp(lo_hz, hi_hz)]);
+            knots.push([tk, soft_cap(exp(l))]);
             tk += 0.010;
         }
         if knots.len() >= 2 {
@@ -1747,23 +2462,31 @@ pub fn apply_emotion_prosody(
         }
     }
 
-    // 3. Word-level stressed-vowel breath punch & unstressed dip (staccato energy contrast!)
-    if cfg.stress_breath_punch.abs() > 1e-3 || cfg.weak_breath_dip.abs() > 1e-3 {
+    // 3. Word-level stressed-vowel breath punch, unstressed dip, and whole-utterance breath arc!
+    if cfg.stress_breath_punch.abs() > 1e-3 || cfg.weak_breath_dip.abs() > 1e-3 || cfg.breath_arc.abs() > 1e-3 {
+        let t_start = flat.first().map_or(0.05, |s| s.t0);
+        let t_end = flat.last().map_or(plan.end, |s| s.t1).max(t_start + 0.10);
+        let span = (t_end - t_start).max(0.10);
         let mut bspans: Vec<[f64; 3]> = Vec::new();
         for &i in &all_v {
             let s = &flat[i];
             if s.t1 <= s.t0 + 0.010 {
                 continue;
             }
-            let val = if i == focus_i {
-                (1.0 + 1.25 * cfg.stress_breath_punch).clamp(0.65, 1.45)
+            let prog = ((0.5 * (s.t0 + s.t1) - t_start) / span).clamp(0.0, 1.0);
+            let arc = cfg.breath_arc * (prog - 0.35);
+            let base = if i == focus_i {
+                1.0 + 1.15 * cfg.stress_breath_punch
+            } else if i == tail_v_i && cfg.breath_arc > 0.0 {
+                1.0 + 1.15 * cfg.stress_breath_punch
             } else if s.stress == 1 {
-                (1.0 + cfg.stress_breath_punch).clamp(0.65, 1.45)
+                1.0 + cfg.stress_breath_punch
             } else if s.stress == 0 {
-                (1.0 - cfg.weak_breath_dip).clamp(0.65, 1.35)
+                1.0 - cfg.weak_breath_dip
             } else {
-                (1.0 + 0.45 * cfg.stress_breath_punch).clamp(0.65, 1.40)
+                1.0 + 0.45 * cfg.stress_breath_punch
             };
+            let val = (base + arc).clamp(0.60, 1.50);
             bspans.push([s.t0, s.t1, val]);
         }
         if !bspans.is_empty() {
@@ -1782,6 +2505,9 @@ pub struct FlatSegMeta {
     pub is_diph: bool,
     pub stress: u8,
     pub is_sonorant: bool,
+    pub manner_id: usize,
+    pub is_sibilant: bool,
+    pub is_voiceless: bool,
     pub word_end: bool,
     pub intonation: Intonation,
     pub pitch_role: u8,
@@ -2016,6 +2742,172 @@ pub fn build_cavity_text_spans(phrases: &[Phrase], plan: &Plan) -> Vec<[f64; 17]
     out
 }
 
+fn prosody_v5_style_seed(cat: &[[usize; 6]], sem: &[[f32; 8]]) -> u32 {
+    // FNV-1a 32. Width is fixed (not `usize`) so native and wasm32 hash the same bytes.
+    let mut h: u32 = 2166136261;
+    let feed = |h: &mut u32, b: u8| {
+        *h ^= u32::from(b);
+        *h = h.wrapping_mul(16777619);
+    };
+    let t_len = sem.len();
+    for b in (t_len as u32).to_le_bytes() {
+        feed(&mut h, b);
+    }
+    for row in cat.iter().take(t_len) {
+        for &id in row {
+            for b in (id as u32).to_le_bytes() {
+                feed(&mut h, b);
+            }
+        }
+    }
+    for row in sem {
+        for &v in row {
+            let q = (v.clamp(0.0, 1.0) * 255.0) as u32;
+            feed(&mut h, q.min(255) as u8);
+        }
+    }
+    if h == 0 { 1 } else { h }
+}
+
+fn is_lexical_verb(p: pos_tagger::Pos) -> bool {
+    matches!(
+        p,
+        pos_tagger::Pos::VerbBase | pos_tagger::Pos::VerbPast | pos_tagger::Pos::Verb3sg | pos_tagger::Pos::VerbIng
+    )
+}
+
+fn is_content_pos(p: pos_tagger::Pos) -> bool {
+    matches!(p, pos_tagger::Pos::Noun | pos_tagger::Pos::Adj | pos_tagger::Pos::Adv | pos_tagger::Pos::Num)
+        || is_lexical_verb(p)
+}
+
+fn is_noun_or_pronoun(p: pos_tagger::Pos) -> bool {
+    matches!(p, pos_tagger::Pos::Noun | pos_tagger::Pos::Pron)
+}
+
+/// 8-dim semantic/syntactic/salience features, one row per encoded segment.
+///
+/// The walk matches [`encode_english_phrases`]: the same diphthong pairing against
+/// `plan.segments`, so row `t` lines up with `cat[t]` and `cont[t]`.
+/// `Proper` and `Interj` are not tags in [`pos_tagger::Pos`]; content is
+/// Noun / lexical Verb / Adj / Adv / Num. Clause pivots are content words before
+/// Adp, Conj, or Aux, plus an NP→VP boundary (Noun or Pronoun before a lexical verb).
+/// The nuclear accent is the phrase's last content-word primary vowel that is not
+/// deaccented (`pitch_role != 4`). `content_words_left` counts content words at or
+/// after the current word.
+pub fn encode_english_semantic_features(phrases: &[Phrase], plan: &Plan) -> Vec<[f32; 8]> {
+    let segs_c = &plan.segments;
+    struct Seg {
+        wi: usize,
+        is_v: bool,
+        stress: u8,
+        pitch_role: u8,
+    }
+
+    let mut out = Vec::new();
+    let mut si = 0usize;
+    for ph in phrases {
+        let lower_words: Vec<String> = ph.words.iter().map(|w| w.to_lowercase()).collect();
+        let word_refs: Vec<&str> = lower_words.iter().map(|s| s.as_str()).collect();
+        let ptags: Vec<pos_tagger::Pos> = if word_refs.is_empty() {
+            Vec::new()
+        } else {
+            pos_tagger::tag_sentence(&word_refs)
+        };
+
+        let mut segs: Vec<Seg> = Vec::new();
+        let mut wi = 0usize;
+        for s in &ph.segments {
+            if si >= segs_c.len() {
+                break;
+            }
+            let diph = si + 1 < segs_c.len() && is_diph_ipa(&s.ipa);
+            let base = strip_diacritics(&s.ipa);
+            segs.push(Seg {
+                wi,
+                is_v: is_vowel_base(&base),
+                stress: s.stress.unwrap_or(0),
+                pitch_role: s.pitch_role,
+            });
+            if s.word_end.unwrap_or(false) {
+                wi += 1;
+            }
+            si += if diph { 2 } else { 1 };
+        }
+        let n_words = segs.last().map(|s| s.wi + 1).unwrap_or(0);
+        if n_words == 0 {
+            continue;
+        }
+
+        let mut content = vec![false; n_words];
+        for w in 0..n_words {
+            if let Some(&tag) = ptags.get(w) {
+                content[w] = is_content_pos(tag);
+            }
+        }
+        let mut remaining = vec![0u32; n_words];
+        let mut acc = 0u32;
+        for w in (0..n_words).rev() {
+            if content[w] {
+                acc += 1;
+            }
+            remaining[w] = acc;
+        }
+        let mut pivot = vec![false; n_words];
+        let mut modifier = vec![0.0f32; n_words];
+        for w in 0..n_words {
+            let Some(&curr) = ptags.get(w) else { continue };
+            let next = if w + 1 < n_words { ptags.get(w + 1).copied() } else { None };
+            let prev = if w > 0 { ptags.get(w - 1).copied() } else { None };
+            if let Some(nxt) = next {
+                let function_starter = matches!(nxt, pos_tagger::Pos::Adp | pos_tagger::Pos::Conj | pos_tagger::Pos::Aux);
+                let np_vp = is_noun_or_pronoun(curr) && is_lexical_verb(nxt);
+                pivot[w] = (content[w] && function_starter) || np_vp;
+            }
+            let followed_by_head = next.is_some_and(|nxt| {
+                matches!(nxt, pos_tagger::Pos::Noun | pos_tagger::Pos::Adj) || is_lexical_verb(nxt)
+            });
+            if matches!(curr, pos_tagger::Pos::Adj | pos_tagger::Pos::Adv) && followed_by_head {
+                modifier[w] = 1.0;
+            } else if (curr == pos_tagger::Pos::Noun || is_lexical_verb(curr))
+                && prev.is_some_and(|p| matches!(p, pos_tagger::Pos::Adj | pos_tagger::Pos::Adv))
+            {
+                modifier[w] = 0.5;
+            }
+        }
+
+        let mut nuclear: Option<usize> = None;
+        for (j, seg) in segs.iter().enumerate() {
+            let word_content = content.get(seg.wi).copied().unwrap_or(false);
+            if word_content && seg.is_v && seg.stress == 1 && seg.pitch_role != 4 {
+                nuclear = Some(j);
+            }
+        }
+
+        let denom = (n_words - 1).max(1) as f32;
+        for (j, seg) in segs.iter().enumerate() {
+            let w = seg.wi.min(n_words - 1);
+            let tag_content = content[w];
+            let w_txt = lower_words.get(w).map(String::as_str).unwrap_or("");
+            let mut srow = [0.0f32; 8];
+            srow[0] = if tag_content { 1.0 } else { 0.0 };
+            srow[1] = if tag_content {
+                ((w_txt.len() as f32 - 3.0).clamp(0.0, 8.0)) / 8.0
+            } else {
+                0.0
+            };
+            srow[2] = if pivot[w] { 1.0 } else { 0.0 };
+            srow[3] = if nuclear.is_some_and(|n| j > n) { 1.0 } else { 0.0 };
+            srow[4] = ((remaining[w] as f32) / 6.0).min(1.0);
+            srow[5] = (w as f32) / denom;
+            srow[6] = if w + 1 == n_words { 1.0 } else { 0.0 };
+            srow[7] = modifier[w];
+            out.push(srow);
+        }
+    }
+    out
+}
+
 pub fn encode_english_phrases(
     phrases: &[Phrase],
     plan: &Plan,
@@ -2219,6 +3111,9 @@ pub fn encode_english_phrases(
             is_diph: r.is_diph,
             stress: r.stress,
             is_sonorant,
+            manner_id: r.manner_id,
+            is_sibilant: is_sibilant(&r.base),
+            is_voiceless: is_voiceless_obstr(&r.base),
             word_end: r.word_end,
             intonation: r.intonation,
             pitch_role: r.pitch_role,
@@ -2599,8 +3494,8 @@ pub fn apply_external_override(plan: &mut Plan, ov: &ExternalProsodyOverride) {
                     let b = base_score.blend(ControlKey::BREATH, tm);
                     let base_val = if b.weight > 0.0 { b.value } else { 1.0 };
                     let base_w = if b.weight > 0.0 { b.weight } else { 1.0 };
-                    let m_clamped = mul.clamp(0.72, 1.38);
-                    let target = (base_val + (1.0 + base_w / w_n) * base_val * (m_clamped - 1.0)).clamp(0.58, 1.52);
+                    let m_clamped = mul.clamp(0.50, 1.52);
+                    let target = (base_val + (1.0 + base_w / w_n) * base_val * (m_clamped - 1.0)).clamp(0.42, 1.65);
                     let dur = t1 - t0;
                     let r = (0.35 * dur).clamp(0.015, 0.040);
                     let mut tg = Targets::default();
@@ -2616,4 +3511,63 @@ pub fn apply_external_override(plan: &mut Plan, ov: &ExternalProsodyOverride) {
     if let Some(end_br) = ov.end_br {
         apply_statement_end_breath_taper(plan, end_br, ov.has_q);
     }
+}
+
+fn strip_ipa_base(ipa: &str) -> String {
+    ipa.chars()
+        .filter(|&c| !matches!(c, 'ˈ' | 'ˌ' | 'ː' | '\u{0300}'..='\u{036F}'))
+        .collect()
+}
+
+fn is_stop_or_affricate_ipa(ipa: &str) -> bool {
+    matches!(
+        strip_ipa_base(ipa).as_str(),
+        "p" | "b" | "t" | "d" | "k" | "g" | "ɡ" | "tʃ" | "dʒ" | "ɾ" | "ʔ"
+    )
+}
+
+fn is_obstruent_or_h_ipa(ipa: &str) -> bool {
+    matches!(
+        strip_ipa_base(ipa).as_str(),
+        "p" | "b" | "t" | "d" | "k" | "g" | "ɡ" | "tʃ" | "dʒ" | "ɾ" | "ʔ"
+            | "f" | "v" | "θ" | "ð" | "s" | "z" | "ʃ" | "ʒ" | "h"
+    )
+}
+
+fn phrase_word_count(p: &Phrase) -> usize {
+    if !p.words.is_empty() {
+        p.words.len()
+    } else {
+        p.segments.iter().filter(|s| s.word_end == Some(true)).count().max(1)
+    }
+}
+
+/// Refine syntactic English phrases for connected neural prosody (`CHCF0002` + `ProsodyBrainV5`).
+///
+/// Merges short-clause (`<= 10` total words) `Intonation::Flat` internal cuts into a single
+/// fluid phrase whenever the cut does NOT separate a final stop/affricate from an initial
+/// obstruent or `/h/`. Keeping `stop/affricate + obstruent/h` flat cuts preserves the 40 ms
+/// articulatory onset lead that prevents cross-word devoicing (`/dʒ | t/`, `/d | h/`, `/p | k/`),
+/// while removing unnatural mid-clause pauses (`"canoe | slid"`, `"window | paints"`) and keeping
+/// heavy-subject `Continuation` breaks (`"The water in this well | is..."`) untouched.
+pub fn refine_english_phrases_for_neural(phrases: &[Phrase]) -> Vec<Phrase> {
+    let mut out: Vec<Phrase> = Vec::with_capacity(phrases.len());
+    for p in phrases {
+        if let Some(prev) = out.last_mut() {
+            if matches!(prev.intonation, Intonation::Flat) {
+                let tot_words = phrase_word_count(prev) + phrase_word_count(p);
+                let l_ipa = prev.segments.last().map(|s| s.ipa.as_str()).unwrap_or("");
+                let r_ipa = p.segments.first().map(|s| s.ipa.as_str()).unwrap_or("");
+                if tot_words <= 10 && !(is_stop_or_affricate_ipa(l_ipa) && is_obstruent_or_h_ipa(r_ipa)) {
+                    prev.segments.extend(p.segments.iter().cloned());
+                    prev.words.extend(p.words.iter().cloned());
+                    prev.intonation = p.intonation;
+                    prev.pause = p.pause;
+                    continue;
+                }
+            }
+        }
+        out.push(p.clone());
+    }
+    out
 }

@@ -49,7 +49,7 @@ const SPOKEN_NASAL_PERIMETER: f64 = 3.2;
 const SPOKEN_VOICED_NOISE_CUT: f64 = 0.50;
 /// Transient release burst gain multiplier for sealed voiceless spoken stops (/p t k/).
 /// Decays over ~18 ms so steady fricatives, voiced stops, and vowels are untouched.
-const SPOKEN_PTK_BURST: f64 = 1.2;
+const SPOKEN_PTK_BURST: f64 = 2.0;
 /// The band the teeth source's Re² gain was levelled on (Hz).
 const TEETH_LEVEL_HZ: f64 = 5000.0;
 const TEETH_HIGHPASS_HZ: f64 = 1200.0;
@@ -175,7 +175,11 @@ const SPOKEN_THERMAL_HZ: f64 = 2800.0;
 /// lossy subglottal trachea during the open phase while sealing completely when closed.
 const SPOKEN_FEMALE_GLOTTAL_LEN: f64 = 0.20;
 const SPOKEN_FEMALE_GLOTTAL_SLIT: f64 = 0.80;
-const SPOKEN_TRACHEA_RAD: f64 = 0.18;
+/// Spoken-English pharyngeal & oral wall radiation (lowered from constructor 0.55 so sealed
+/// voiced stops /b d g/ and taps /ɾ/ drop cleanly while keeping male /n/ murmur > -14 dB re /ɑ/).
+pub const SPOKEN_WALL_RADIATION: f64 = 0.26;
+/// Spoken-English trachea/chest-wall low-frequency radiation (keeps chest warmth without filling stop closures).
+const SPOKEN_TRACHEA_RAD: f64 = 0.08;
 /// Real 3D finite spherical-head lip radiation inertance factor (Levine & Schwinger 1948 /
 /// Caussé et al. 1984: unflanged/finite-head mouth end-correction is ~0.62× infinite rigid wall).
 const SPOKEN_LIP_BAFFLE: f64 = 0.50;
@@ -280,6 +284,7 @@ pub struct HumanAirway {
     profile_dyn_jaw: [f64; 3],
     profile_dyn_tbx: [f64; 2],
     profile_dyn_open_damp: f64,
+    pub mod0_mode: u8,
     spoken_bio: bool,
     profile_fold_scale: f64,
     profile_glottal_slit_scale: f64,
@@ -522,6 +527,7 @@ impl HumanAirway {
             profile_dyn_jaw: [0.0; 3],
             profile_dyn_tbx: [0.0; 2],
             profile_dyn_open_damp: 0.0,
+            mod0_mode: 0,
             spoken_bio: false,
             profile_fold_scale: 1.0,
             profile_glottal_slit_scale: 1.0,
@@ -640,8 +646,9 @@ impl HumanAirway {
             self.net.set_mucosa(&[self.pharynx], m, SPOKEN_MUCOSA_R, k);
             // Adult female/child piriform fossa is anatomically shallower (~1.45 cm vs 2.0 cm male,
             // Dang & Honda 1997), placing its antiresonance near ~4.8 kHz above female F4 (~3.9 kHz)
-            // instead of notching F4 at 3.8 kHz.
-            if self.body.open_phase >= 0.02 {
+            // instead of notching F4 at 3.8 kHz. Use open_phase >= 0.065 (female >= 0.50) so
+            // blended male presets keep adult male fossa geometry.
+            if self.body.open_phase >= 0.065 {
                 self.spoken_fossa_scale = 0.80;
                 let flen = js_max(self.fossa_len_base * self.spoken_fossa_scale, self.fossa.n as f64 * self.dx_stable);
                 self.net.set_tube_length(self.fossa, flen);
@@ -1388,6 +1395,80 @@ impl HumanAirway {
     }
 
     /// Register turbulence sources: glottis, narrowest supraglottal constriction, teeth obstacle.
+    pub fn set_mod0_mode(&mut self, mode: u8) {
+        self.mod0_mode = mode;
+        let n_nodes = self.net.n_nodes;
+        if mode == 0 || n_nodes == 0 {
+            for s in 0..3 {
+                self.net.set_rlc_branch(s, &[], 0.0, 0.0, 0.0, false);
+            }
+            return;
+        }
+        let k2 = self.body.scale * self.body.scale;
+        self.net.set_rlc_area_gate(0.16 * k2, 0.45 * k2);
+        let mut w0 = [0.0f64; 256];
+        let mut w1 = [0.0f64; 256];
+        let mut w2 = [0.0f64; 256];
+        let nn = n_nodes.min(256);
+        if (mode & 1) != 0 {
+            let d_ph = js_max(1.0, (self.pharynx.n.saturating_sub(1)) as f64);
+            for i in 0..self.pharynx.n {
+                let k = self.pharynx.node(i);
+                if k < nn {
+                    let u = i as f64 / d_ph;
+                    w0[k] = 0.65 * smooth(0.45, 0.88, u);
+                    w1[k] = 0.65 * smooth(0.55, 0.95, u);
+                }
+            }
+            let d_or = js_max(1.0, (self.oral.n.saturating_sub(1)) as f64);
+            for i in 0..self.oral.n {
+                let k = self.oral.node(i);
+                if k < nn {
+                    let u = i as f64 / d_or;
+                    w0[k] = 0.85 * (1.0 - smooth(0.40, 0.78, u));
+                    w1[k] = smooth(0.04, 0.20, u) * (1.0 - smooth(0.68, 0.90, u));
+                }
+            }
+            let f0 = 1760.0;
+            let q0 = 1.40;
+            let r0 = 760.0;
+            let w_b2 = 2.0 * PI * f0;
+            let m0 = q0 * r0 / w_b2;
+            let k0 = m0 * w_b2 * w_b2;
+            self.net.set_rlc_branch(0, &w0[..nn], m0, r0, k0, true);
+
+            let f1 = 2950.0;
+            let q1 = 2.25;
+            let r1 = 580.0;
+            let w_b3 = 2.0 * PI * f1;
+            let m1 = q1 * r1 / w_b3;
+            let k1 = m1 * w_b3 * w_b3;
+            self.net.set_rlc_branch(1, &w1[..nn], m1, r1, k1, true);
+        } else {
+            self.net.set_rlc_branch(0, &[], 0.0, 0.0, 0.0, true);
+            self.net.set_rlc_branch(1, &[], 0.0, 0.0, 0.0, true);
+        }
+        if (mode & 2) != 0 {
+            let d_tr = js_max(1.0, (self.trachea.n.saturating_sub(1)) as f64);
+            for i in 0..self.trachea.n {
+                let k = self.trachea.node(i);
+                if k < nn {
+                    let u = i as f64 / d_tr;
+                    w2[k] = 1.0 - 0.75 * smooth(0.35, 0.85, u);
+                }
+            }
+            let f2 = 1750.0;
+            let q2 = 0.85;
+            let r2 = 1500.0;
+            let w_tr = 2.0 * PI * f2;
+            let m2 = q2 * r2 / w_tr;
+            let k2_s = m2 * w_tr * w_tr;
+            self.net.set_rlc_branch(2, &w2[..nn], m2, r2, k2_s, false);
+        } else {
+            self.net.set_rlc_branch(2, &[], 0.0, 0.0, 0.0, false);
+        }
+    }
+
     fn update_noise(&mut self, f: &HumanFrame, lateral: f64, labiodental: f64) {
         let g = self.noise_gain;
         let mut list = core::mem::take(&mut self.noise_list);
@@ -1518,7 +1599,13 @@ impl HumanAirway {
                 } else {
                     fwd
                 };
+                let alv_s = self.spoken_noise && self.body.open_phase >= 0.065 && behind > 1.45 && behind < 2.10 && min_a < 0.25 * k2 && labiodental < 0.3 && lateral < 0.2;
                 let mut cgain = g.constriction * w_area * w_lat_c * comp * self_comp * burst_gain;
+                if alv_s {
+                    // Female alveolar /s/ has a short sub-dental front cavity: trim low 0.35-2.6 kHz
+                    // constriction rumble so /s/ does not shift down into postalveolar /ʃ/ ("shtunned").
+                    cgain *= 0.20;
+                }
                 if noise_vs != 1.0 {
                     cgain *= noise_vs;
                 }
@@ -1533,7 +1620,16 @@ impl HumanAirway {
                 let w_lat = 1.0 - smooth(0.15, 0.6, lateral);
                 let wt = w_dist * w_jet * w_lat;
                 if wt > 1e-3 {
-                    let teeth_i = n_ph_i + js_min((n_or - 2) as f64, js_max(0.0, js_round((f.teeth_s - self.ph_len) / dx_or))) as isize;
+                    let base_teeth = js_max(0.0, js_round((f.teeth_s - self.ph_len) / dx_or));
+                    // For female alveolar /s/, place the obstacle dipole on the outermost oral branch
+                    // (`n_or - 2`, right at the outer incisor edge / lip vestibule) so the short ~0.95 cm
+                    // front cavity peaks in 6.5-9.5 kHz instead of 4.5 kHz (/ʃ/).
+                    let teeth_off = if alv_s && wt > 0.45 {
+                        js_min((n_or - 2) as f64, base_teeth + 1.0)
+                    } else {
+                        js_min((n_or - 2) as f64, base_teeth)
+                    };
+                    let teeth_i = n_ph_i + teeth_off as isize;
                     let tb = to_branch(teeth_i);
                     if tb >= 0 {
                         // the band follows the jet as it reaches the teeth: within its core the jet's
@@ -1546,24 +1642,32 @@ impl HumanAirway {
                         let d_jet = 2.0 * sqrt(a_jet / PI);
                         let eddy = js_max(d_jet, JET_SPREAD * (f.teeth_s - s_min));
                         let mut top = TEETH_STROUHAL * (v_jet * d_jet / (eddy * eddy));
+                        let mut hp_teeth = TEETH_HIGHPASS_HZ;
+                        let mut alv_boost = 1.0;
                         if self.spoken_noise {
                             // Finite incisor-edge vortex scale caps sibilant turbulence near ~10.8 kHz
-                            // so narrow female jets do not push white hiss up into 14–22 kHz.
-                            top = js_min(top, 10800.0);
+                            // (13.8 kHz for crisp female alveolar /s/, whose short ~0.95 cm front cavity high-passes ~5.6 kHz).
+                            if alv_s && wt > 0.45 {
+                                top = js_min(top * 1.35, 11400.0);
+                                hp_teeth = 3400.0;
+                                alv_boost = 1.65;
+                            } else {
+                                top = js_min(top, 10800.0);
+                            }
                         }
                         // Anchor /s/ (about 10.5 kHz) at 0 dB. The extra √(10.5 kHz / f_top) — the
                         // kept teethRadExp of 0.5 — stops a slower jet (/ʃ/, a stop burst) being
                         // diluted by a band the lips then radiate harder (experiment 200).
-                        let mut spread = sqrt(TEETH_LEVEL_HZ / js_max(top, TEETH_HIGHPASS_HZ));
+                        let mut spread = sqrt(TEETH_LEVEL_HZ / js_max(top, hp_teeth));
                         spread *= sqrt(10500.0 / js_max(top, 4500.0));
-                        let mut tgain = g.teeth * wt * spread * (1.0 + 0.5 * SPOKEN_PTK_BURST * burst_w);
+                        let mut tgain = g.teeth * wt * spread * alv_boost * (1.0 + 0.5 * SPOKEN_PTK_BURST * burst_w);
                         if noise_vs != 1.0 {
                             tgain *= noise_vs;
                         }
                         let (top_s, hp_s) = if self.profile_sibilant_band_scale == 1.0 {
-                            (top, TEETH_HIGHPASS_HZ)
+                            (top, hp_teeth)
                         } else {
-                            (top * self.profile_sibilant_band_scale, TEETH_HIGHPASS_HZ * self.profile_sibilant_band_scale)
+                            (top * self.profile_sibilant_band_scale, hp_teeth * self.profile_sibilant_band_scale)
                         };
                         list.push(NoiseSpec::new(src as usize, tb as usize, bwd as usize, tgain).band(top_s, hp_s));
                     }

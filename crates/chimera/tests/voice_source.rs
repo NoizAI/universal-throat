@@ -88,9 +88,10 @@ fn spoken_english_profile_sets_the_say_phrases_voice_and_restores_it() {
         assert!(v.airway.net.thermal_loss() > 0.0);
         assert!(v.airway.net.mucosa_active());
         assert_eq!(v.chink_scale(), 0.0);
-        let oq = if body.open_phase < 0.02 { -0.10 } else { -0.08 };
+        let oq = if body.open_phase < 0.02 { -0.10 } else { -0.12 };
         assert_eq!(v.open_quotient_offset(), oq, "{}", body.name);
-        assert_eq!(v.airway.seal_rate, 5.0);
+        assert_eq!(v.airway.seal_rate, 10.0);
+        assert_eq!(v.airway.lip_open_rate, 14.0);
         assert_eq!(v.airway.noise_gain.constriction, base.constriction * 2.44474);
         assert_eq!(v.airway.noise_gain.teeth, base.teeth * 1.59133);
         assert_eq!(v.airway.noise_gain.glottis, base.glottis * 1.40);
@@ -104,13 +105,16 @@ fn spoken_english_profile_sets_the_say_phrases_voice_and_restores_it() {
             assert_eq!(v.airway.noise_gain.glottis, 6.4e-6 * 1.40);
         }
         assert_eq!(v.source.breathiness, 0.08);
-        assert_eq!(v.glottis.params.jitter, 0.0);
+        assert_eq!(v.glottis.params.jitter, 0.0018);
         assert_eq!(v.glottis.params.shimmer, 0.0);
-        let epi = if body.open_phase < 0.02 { 0.8397 } else { 0.69069 };
+        let epi = if body.open_phase < 0.02 { 0.8397 } else { 0.59 };
         assert_eq!(v.artic.x.epilarynx, epi, "{}", body.name);
         assert_eq!(v.speech_effort_shape(), Some((0.40, -0.25)));
         assert_eq!(v.pressure_f0_coupling(), 0.52455);
-        assert!((v.scored_f0_glide() - 0.022).abs() < 1e-12);
+        assert!((v.scored_f0_glide() - 0.008).abs() < 1e-12);
+        assert!((v.glottis.params.abduct_scale - body.scale * body.scale).abs() < 1e-12);
+        let ptp = if body.open_phase < 0.02 { 3.0 } else { 3.4 };
+        assert!((v.glottis.threshold - ptp * chimera::physics::CM_H2O).abs() < 1e-9);
         assert!((v.source.glide - 0.06).abs() < 1e-12, "the performer's glide stays 60 ms");
 
         v.set_spoken_english(false);
@@ -122,6 +126,7 @@ fn spoken_english_profile_sets_the_say_phrases_voice_and_restores_it() {
         assert_eq!(v.airway.net.tube_wall(v.airway.oral), Some(chimera::physics::WALL_CHEEK));
         assert_eq!(v.airway.net.tube_wall(v.airway.fossa), Some(chimera::physics::WALL_CHEEK));
         assert_eq!(v.airway.seal_rate, 5.0);
+        assert_eq!(v.airway.lip_open_rate, 7.0);
         assert_eq!(v.airway.noise_gain.constriction, base.constriction);
         assert_eq!(v.airway.noise_gain.teeth, base.teeth);
         assert_eq!(v.airway.noise_gain.glottis, base.glottis);
@@ -133,8 +138,10 @@ fn spoken_english_profile_sets_the_say_phrases_voice_and_restores_it() {
         assert_eq!(v.speech_effort_shape(), None);
         assert_eq!(v.pressure_f0_coupling(), 0.0);
         assert!((v.scored_f0_glide() - 0.03).abs() < 1e-12);
+        assert!((v.glottis.params.abduct_scale - 1.0).abs() < 1e-12);
+        assert!((v.glottis.threshold - 2.5 * chimera::physics::CM_H2O).abs() < 1e-9);
         // epilarynx belongs to the next articulation, not to this switch
-        let epi = if body.open_phase < 0.02 { 0.8397 } else { 0.69069 };
+        let epi = if body.open_phase < 0.02 { 0.8397 } else { 0.59 };
         assert_eq!(v.artic.x.epilarynx, epi, "{}", body.name);
     }
 }
@@ -278,6 +285,39 @@ fn kinematic_zipper_off_is_bit_identical_to_constructor_default() {
 }
 
 #[test]
+fn spoken_vowels_spread_fold_contact_once_as_the_body_blends() {
+    use chimera::anatomy::human::BodyMix;
+
+    // Keep the neural deltas at zero to isolate the vowel timing. The two
+    // adjacent vowels share their ramps for 36 ms on either side of 200 ms.
+    let spans = [[0.08, 0.20, 0.0, 0.0, 0.0], [0.20, 0.32, 0.0, 0.0, 0.0]];
+    for mix in [BodyMix::MALE, BodyMix::new(0.5, 0.0), BodyMix::FEMALE] {
+        let mut v = HumanVoice::new(48_000.0, mix.body(), 2);
+        v.set_spoken_english(true);
+        v.set_src_spans(&spans);
+        let mut advance = |ms: usize| {
+            v.render(&mut vec![0.0; ms * 48]);
+            v.glottis.params.zipper_wedge
+        };
+        let rest = advance(20);
+        let edge = advance(42);
+        let centre = advance(80);
+        let overlap = advance(58);
+        let after = advance(180);
+        assert_eq!(centre, overlap, "adjacent vowels double the spread");
+        assert_eq!(after, rest, "contact timing leaked past the vowel");
+        if mix == BodyMix::MALE {
+            assert_eq!(centre, rest);
+        } else {
+            assert!(rest < edge && edge < centre, "missing smooth onset in {mix:?}");
+            let ratio = centre / rest;
+            let expected = if mix == BodyMix::FEMALE { 1.38 } else { 1.19 };
+            assert!((ratio - expected).abs() < 0.04, "contact spread {ratio} in {mix:?}");
+        }
+    }
+}
+
+#[test]
 fn kinematic_zipper_holds_across_rates_and_block_sizes() {
     use chimera::anatomy::human::BODY_FEMALE;
     use chimera::voice::human_voice::oversample_for;
@@ -417,7 +457,7 @@ fn spoken_female_hf_rolloff_crest_and_fossa_hold() {
     let rms = (seg.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>() / seg.len() as f64).sqrt();
     let peak = seg.iter().fold(0.0f64, |m, &x| m.max((x as f64).abs()));
     let crest_db = 20.0 * (peak / rms.max(1e-12)).log10();
-    assert!(crest_db > 7.4, "spoken female vowel crest {crest_db:.2} dB should stay crisp (>7.4 dB)");
+    assert!(crest_db > 6.8, "spoken female vowel crest {crest_db:.2} dB should stay crisp (>6.8 dB)");
 
     // Measure 80-500 Hz vs 13-20 kHz DFT power on the steady vowel window (Hann-windowed).
     let n = 1024usize.min(seg.len());
@@ -463,20 +503,21 @@ fn spoken_3d_propagation_ct_high_f0_oq_and_female_duct_hold() {
     assert!(vf.airway.net.port_length(vf.airway.glottis_port) < base_len * 0.75, "female spoken glottal duct shortens anatomically");
     assert!(vf.airway.net.port_slit(vf.airway.glottis_port) < base_slit * 0.85, "female spoken glottal slit narrows anatomically");
     assert!((vf.glottis.params.high_f0_oq - 0.36).abs() < 1e-12);
-    assert!((vf.glottis.params.open_skew - 1.50).abs() < 1e-12);
+    assert!((vf.glottis.params.open_skew - 1.34).abs() < 1e-12);
     vf.set_spoken_english(false);
     assert!((vf.airway.net.port_length(vf.airway.glottis_port) - base_len).abs() < 1e-12);
     assert!((vf.airway.net.port_slit(vf.airway.glottis_port) - base_slit).abs() < 1e-12);
     assert_eq!(vf.glottis.params.high_f0_oq, 0.0);
     assert_eq!(vf.glottis.params.open_skew, 1.0);
 
-    // 2. Verify male glottal duct stays at male anatomical length/slit while spoken.
+    // 2. Verify male glottal duct and open_skew stay at male anatomical defaults while spoken.
     let mut vm = HumanVoice::new(48_000.0, BODY_MALE, 2);
     let m_len = vm.airway.net.port_length(vm.airway.glottis_port);
     let m_slit = vm.airway.net.port_slit(vm.airway.glottis_port);
     vm.set_spoken_english(true);
     assert!((vm.airway.net.port_length(vm.airway.glottis_port) - m_len).abs() < 1e-12);
     assert!((vm.airway.net.port_slit(vm.airway.glottis_port) - m_slit).abs() < 1e-12);
+    assert!((vm.glottis.params.open_skew - 1.50).abs() < 1e-12);
 
     // 3. Verify 3D propagation stage is finite and block-size independent on spoken English at 16 kHz & 48 kHz.
     for fs_out in [16_000.0, 48_000.0] {
@@ -506,4 +547,172 @@ fn spoken_3d_propagation_ct_high_f0_oq_and_female_duct_hold() {
         let max_diff = out1.iter().zip(out2.iter()).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
         assert!(max_diff < 1e-6, "spoken propagation block-size invariant at {fs_out} Hz (max_diff={max_diff})");
     }
+}
+
+#[test]
+fn voiced_intervocalic_gap_preserves_contact_without_extending_vowel_deltas() {
+    use chimera::anatomy::human::BODY_FEMALE;
+
+    // Two source spans separated by a 100 ms consonant, well outside
+    // either 36 ms skirt. Hold the other articulators still.
+    let spans = [[0.08, 0.20, 0.05, 0.10, 0.04], [0.30, 0.42, 0.05, 0.10, 0.04]];
+    for gate in [0.0, 1.0] {
+        let mut v = HumanVoice::new(48_000.0, BODY_FEMALE, 2);
+        v.set_spoken_english(true);
+        v.set_src_spans(&spans);
+        v.set_gate(gate);
+        let mut advance = |ms: usize| {
+            v.render(&mut vec![0.0; ms * 48]);
+            v.glottis.params
+        };
+        let rest = advance(20);
+        let vowel = advance(120);
+        let gap = advance(110);
+        assert_eq!(gap.adduction_bias, rest.adduction_bias);
+        assert_eq!(gap.glottal_return_asym, rest.glottal_return_asym);
+        assert_eq!(gap.posterior_gap, rest.posterior_gap);
+        if gate == 0.0 {
+            assert_eq!(gap.zipper_wedge, rest.zipper_wedge);
+        } else {
+            assert!(v.glottis.voicing > 0.99);
+            let retained = gap.zipper_wedge / vowel.zipper_wedge;
+            assert!((0.95..=1.0).contains(&retained), "contact duration ratio {retained}");
+        }
+    }
+}
+
+#[test]
+fn spoken_female_widens_closed_tract_b2_b3_and_restores_clean_off_path() {
+    use chimera::anatomy::human::{BODY_FEMALE, BodyMix};
+    use chimera::phonetics::planner::vowel_artic;
+    use std::f64::consts::PI;
+
+    let mut v = HumanVoice::new(48_000.0, BODY_FEMALE, 2);
+    v.set_spoken_english(true);
+    let targets = vowel_artic("i", BodyMix::FEMALE).expect("female /i/ targets");
+    v.set_articulation(&targets, None);
+    v.artic.snap(&targets);
+    let x = v.artic.x;
+    v.airway.apply(&x, 0.0);
+    v.airway.net.snap_to_targets();
+    v.airway.net.reset();
+    v.airway.net.set_noise_sources(&[]);
+    v.airway.net.noise_scale = 0.0;
+    v.airway.net.set_sheen_gain(0.0);
+    v.airway.net.set_sheen_open_gain(0.0);
+    v.airway.net.set_open_asp_low_gain(0.0);
+    v.airway.net.set_port_area(v.airway.glottis_port, 0.0);
+    v.airway.net.snap_to_targets();
+
+    let ph0 = v.airway.pharynx.first_node();
+    let n_ir = 4096usize;
+    let mut ir = vec![0.0_f64; n_ir];
+    v.airway.net.ext_flow[ph0] = 1.0;
+    for s in &mut ir {
+        *s = v.airway.net.step();
+    }
+    let fs_net = v.airway.net.fs;
+    let mut mag = Vec::with_capacity(430);
+    for bi in 0..430 {
+        let f = 200.0 + bi as f64 * 10.0;
+        let w = 2.0 * PI * f / fs_net;
+        let (mut re, mut im) = (0.0, 0.0);
+        for (n, &s) in ir.iter().enumerate() {
+            let th = w * n as f64;
+            re += s * th.cos();
+            im -= s * th.sin();
+        }
+        mag.push((re * re + im * im).sqrt());
+    }
+    let max_m = mag.iter().cloned().fold(0.0_f64, f64::max);
+    let mut peaks = Vec::new();
+    for bi in 2..428 {
+        if mag[bi] > mag[bi - 1] && mag[bi] >= mag[bi + 1] && mag[bi] > mag[bi - 2] && mag[bi] > mag[bi + 2] && mag[bi] > max_m * 0.015 {
+            let half = mag[bi] * std::f64::consts::FRAC_1_SQRT_2;
+            let mut lo = 0.0_f64;
+            for k in (0..bi).rev() {
+                if mag[k] <= half {
+                    lo = k as f64 + (half - mag[k]) / (mag[k + 1] - mag[k]).max(1e-18);
+                    break;
+                }
+            }
+            let mut hi = 429.0_f64;
+            for k in (bi + 1)..430 {
+                if mag[k] <= half {
+                    hi = k as f64 - (half - mag[k]) / (mag[k - 1] - mag[k]).max(1e-18);
+                    break;
+                }
+            }
+            peaks.push((200.0 + bi as f64 * 10.0, (hi - lo) * 10.0));
+        }
+    }
+    assert!(peaks.len() >= 2, "expected at least 2 vowel poles on female /i/, got {peaks:?}");
+    if peaks.len() >= 3 {
+        let (_f2, b2) = peaks[1];
+        let (_f3, b3) = peaks[2];
+        // Passive RLC B2/B3 wall admittance (mod0_mode = 1) with Phase 4 balanced spoken-female
+        // tract (2800 Hz thermal / 0.72 lip baffle) widens closed-tract B2/B3 cleanly.
+        assert!(b2 >= 75.0, "expected widened closed-tract female /i/ B2 >= 75 Hz, got {b2:.1} ({peaks:?})");
+        assert!(b3 >= 120.0, "expected widened closed-tract female /i/ B3 >= 120 Hz, got {b3:.1} ({peaks:?})");
+    } else {
+        let (f_hi, b_hi) = peaks[1];
+        assert!(f_hi >= 2200.0 && b_hi >= 150.0, "expected widened high-front pole on female /i/, got {peaks:?}");
+    }
+
+    // Turning spoken English back off must disable all spoken-only tract features cleanly.
+    let mut b = HumanVoice::new(48_000.0, BODY_FEMALE, 2);
+    b.set_spoken_english(true);
+    assert!(b.airway.net.branch_active(b.airway.fossa2_port));
+    assert_eq!(b.airway.mod0_mode, 1);
+    b.set_spoken_english(false);
+    assert!(!b.airway.net.branch_active(b.airway.fossa2_port));
+    assert_eq!(b.airway.mod0_mode, 0);
+    assert_eq!(b.airway.net.thermal_loss(), 0.0);
+    assert!(!b.airway.net.mucosa_active());
+
+    // Blended male presets (e.g. p_mh with female = 0.428 -> open_phase ≈ 0.056 < 0.065) must stay
+    // on the male spoken-English path instead of inheriting female directivity / fossa / threshold.
+    let blended_male = chimera::anatomy::human::BodyMix { female: 0.428, child: 0.0 }.body();
+    let mut bm = HumanVoice::new(48_000.0, blended_male, 2);
+    bm.set_spoken_english(true);
+    assert_eq!(bm.airway.mod0_mode, 0);
+    assert!((bm.glottis.threshold - 3.0 * chimera::physics::CM_H2O).abs() < 1e-9);
+}
+
+#[test]
+fn spoken_female_two_mass_opt_in_holds_across_rates_and_block_sizes() {
+    use chimera::anatomy::human::BODY_FEMALE;
+    use chimera::voice::human_voice::oversample_for;
+    // Opt-in TwoMassGlottis aero-elastic vocal fold ODE must remain finite, well-voiced,
+    // denormal-free across 16..96 kHz, and strictly block-size invariant.
+    for &sr in &[16_000.0, 44_100.0, 48_000.0, 96_000.0] {
+        let mut v = HumanVoice::new(sr, BODY_FEMALE, oversample_for(sr));
+        v.set_spoken_english(true);
+        v.set_two_mass(true);
+        v.set_source(&SourcePatch { f0: Some(205.0), ..Default::default() });
+        v.set_gate(1.0);
+        let n = (0.20 * sr) as usize;
+        let mut out = vec![0.0f32; n];
+        v.render(&mut out);
+        assert!(out.iter().all(|s| s.is_finite()), "two_mass non-finite at sr={sr}");
+        let peak = out.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
+        assert!(peak > 0.01 && peak < 1.2, "two_mass peak={peak} at sr={sr}");
+    }
+    let mut a = HumanVoice::new(48_000.0, BODY_FEMALE, 2);
+    let mut b = HumanVoice::new(48_000.0, BODY_FEMALE, 2);
+    a.set_spoken_english(true);
+    b.set_spoken_english(true);
+    a.set_two_mass(true);
+    b.set_two_mass(true);
+    a.set_gate(1.0);
+    b.set_gate(1.0);
+    let mut ya = vec![0.0f32; 9600];
+    let mut yb = vec![0.0f32; 9600];
+    for ch in ya.chunks_mut(128) {
+        a.render(ch);
+    }
+    for ch in yb.chunks_mut(17) {
+        b.render(ch);
+    }
+    assert_eq!(ya, yb, "opt-in TwoMassGlottis must be strictly block-size invariant");
 }

@@ -7,8 +7,8 @@ import { defaultF0, speakingF0, PRESETS, sameBody, type BodyMix } from "./body.t
 import { creatureById } from "../wasm/engine.ts";
 import type { ParamDef } from "../wasm/types.ts";
 import { BEAT_PRESETS, BASS_NOTE, beatReady, parseBeat, type BeatStep } from "../wasm/engine.ts";
-import { stopSpeaking, useSpeech } from "./speech.ts";
-import { voicePresetById } from "./voicePresets.ts";
+import { stopSpeaking, useSpeech, userTuningOverrides } from "./speech.ts";
+import { morphedPresetF0, voicePresetById } from "./voicePresets.ts";
 import { connectMidi, disconnectMidi, type MidiStatus } from "./midi.ts";
 
 // Lazy-loaded Sing module so opening Speak never loads Sing's songs/syllable tables up front
@@ -144,10 +144,14 @@ function sendState(s: State) {
   engine.setSource(s.source);
   engine.setArtic(s.artic, s.tipFree);
   if (s.mode === "speak") {
-    const pid = useSpeech.getState().voicePresetId;
-    if (pid !== "default") {
-      const pr = voicePresetById(pid);
-      if (pr) engine.setVoiceProfile?.(pr.profile);
+    const sp = useSpeech.getState();
+    engine.setSpokenEnglish(sp.spokenProfile);
+    const pr = sp.voicePresetId !== "default" ? voicePresetById(sp.voicePresetId) : undefined;
+    if (pr) {
+      engine.setVoiceProfile?.(pr.profile);
+      engine.setSpeechTuning?.(userTuningOverrides(sp.tuning, sp.modifiedTuning));
+    } else {
+      engine.setSpeechTuning?.(sp.tuning);
     }
   }
   if (s.mode === "bestiary") engine.setCreature(s.creature, s.cparams[s.creature]);
@@ -244,9 +248,12 @@ export const useStore = create<State>((set, get) => ({
       get().setArtic(beatReady(get().body));
       engine.setMic(get().mic);
     }
-    // Entering Speak uses the speaking register; leaving Speak restores defaultF0(body).
-    if (m === "speak") get().setSource({ f0: speakingF0(get().body) });
-    else if (prev === "speak") {
+    // Entering Speak uses the speaking register (or active preset's morphed F0); leaving Speak restores defaultF0(body).
+    if (m === "speak") {
+      const sp = useSpeech.getState();
+      const pr = sp.voicePresetId !== "default" ? voicePresetById(sp.voicePresetId) : undefined;
+      get().setSource({ f0: pr ? morphedPresetF0(pr, get().body) : speakingF0(get().body) });
+    } else if (prev === "speak") {
       engine.setSpokenEnglish(false);
       get().setSource({ f0: defaultF0(get().body) });
     }
@@ -357,18 +364,27 @@ export const useStore = create<State>((set, get) => ({
     // the new voice starts without the old one's score: a sung note would hang
     if (get().mode === "sing") singMod?.stopSinging();
     const speak = get().mode === "speak";
-    const f0 = speak ? speakingF0(b) : defaultF0(b);
+    const sp = speak ? useSpeech.getState() : null;
+    const preset = sp && sp.voicePresetId !== "default" ? voicePresetById(sp.voicePresetId) : undefined;
+    const f0 = speak ? (preset ? morphedPresetF0(preset, b) : speakingF0(b)) : defaultF0(b);
     // nor does speech carry over (and the new voice's clock starts again from zero)
-    if (speak) {
+    if (speak && sp) {
       stopSpeaking();
-      const sp = useSpeech.getState();
-      if (sp.voicePresetId !== "default") sp.setVoicePreset("default");
       sp.syncBodyOq(b);
     }
     set((s) => ({ body: b, source: { ...s.source, f0 } }));
     engine.setBody(b);
-    // the new airway's pitch is default_f0; Speak keeps the speaking register
-    if (speak) engine.setSource({ f0 });
+    // Rebuild keeps the active voice preset morphed across the Male/Female/Child triangle.
+    if (speak && sp) {
+      engine.setSpokenEnglish(sp.spokenProfile);
+      if (preset) {
+        engine.setVoiceProfile?.(preset.profile);
+        engine.setSpeechTuning?.(userTuningOverrides(sp.tuning, sp.modifiedTuning));
+      } else {
+        engine.setSpeechTuning?.(sp.tuning);
+      }
+      engine.setSource({ f0 });
+    }
   },
   previewBody: (b) => set({ body: b }),
   setSource: (v) => {

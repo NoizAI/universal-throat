@@ -3,8 +3,12 @@ use std::path::Path;
 
 use chimera::anatomy::human::{BODY_FEMALE, BODY_MALE, BodyMix};
 use chimera::control::score::ControlKey;
-use chimera::phonetics::conformer::{ConformerModel, ProsodyConfig};
-use chimera::phonetics::english::EnglishG2P;
+use chimera::phonetics::conformer::{
+    encode_english_phrases, encode_english_semantic_features, ConformerModel, ProsodyConfig,
+};
+use chimera::phonetics::english::{EnglishG2P, Phrase};
+use chimera::phonetics::pos_tagger::{self, Pos};
+use chimera::phonetics::Plan;
 use chimera::phonetics::planner::{PhraseInput, PlanOptions, plan_phrases};
 use chimera::voice::human_voice::HumanVoice;
 use flate2::read::GzDecoder;
@@ -213,38 +217,60 @@ fn chcf0002_zero_mean_vowel_duration_preserves_total_length_and_consonants() {
     assert!(applied);
     assert_eq!(base_plan.segments.len(), zm_plan.segments.len());
 
-    // Total utterance length stays nearly identical (~1.000x, within ±3%)
     let ratio = zm_plan.end / base_plan.end;
-    assert!(
-        (0.97..=1.03).contains(&ratio),
-        "zero-mean vowel timing must preserve total length: base={} zm={} ratio={ratio:.4}",
-        base_plan.end,
-        zm_plan.end
-    );
-
-    // Consonants keep exact 1.000x duration; vowels vary smoothly inside [0.78, 1.28]
-    let mut n_changed_v = 0usize;
-    for (bs, zs) in base_plan.segments.iter().zip(zm_plan.segments.iter()) {
-        let bd = (bs.t1 - bs.t0).max(1e-6);
-        let zd = (zs.t1 - zs.t0).max(1e-6);
-        let sc = zd / bd;
-        let is_v = bs.ipa.chars().next().is_some_and(|c| {
-            matches!(c, 'i' | 'ɪ' | 'e' | 'ɛ' | 'æ' | 'a' | 'ɑ' | 'ɒ' | 'ɔ' | 'o' | 'ʊ' | 'u' | 'ʌ' | 'ə' | 'ɚ' | 'ɝ' | 'ɨ' | 'ɐ')
-        });
-        if is_v {
-            assert!((0.71..=1.37).contains(&sc), "vowel {} scale out of range: {sc:.4}", bs.ipa);
+    if model.has_full_prosody() {
+        // CHCF0004 (`flags & 16`) unlocks ALL-segment neural timing (vowels + consonants) within safe physical bounds.
+        assert!(
+            (0.75..=1.35).contains(&ratio),
+            "full-prosody timing ratio out of range: base={} zm={} ratio={ratio:.4}",
+            base_plan.end,
+            zm_plan.end
+        );
+        let mut n_changed = 0usize;
+        for (bs, zs) in base_plan.segments.iter().zip(zm_plan.segments.iter()) {
+            let bd = (bs.t1 - bs.t0).max(1e-6);
+            let zd = (zs.t1 - zs.t0).max(1e-6);
+            let sc = zd / bd;
+            assert!(zd >= 0.025, "segment {} collapsed below physical floor: {zd:.5}", bs.ipa);
+            assert!((0.45..=2.05).contains(&sc), "segment {} scale out of range: {sc:.4}", bs.ipa);
             if (sc - 1.0).abs() > 0.015 {
-                n_changed_v += 1;
+                n_changed += 1;
             }
-        } else {
-            assert!(
-                (sc - 1.0).abs() < 1e-4,
-                "consonant {} duration must stay exact 1.0x: base={bd:.5} zm={zd:.5} sc={sc:.5}",
-                bs.ipa
-            );
         }
+        assert!(n_changed >= 3, "expected full-prosody timing to modulate segments (changed={n_changed})");
+    } else {
+        // Legacy CHCF0002: total utterance length stays nearly identical (~1.000x, within ±3%)
+        assert!(
+            (0.97..=1.03).contains(&ratio),
+            "zero-mean vowel timing must preserve total length: base={} zm={} ratio={ratio:.4}",
+            base_plan.end,
+            zm_plan.end
+        );
+
+        // Consonants keep exact 1.000x duration; vowels vary smoothly inside [0.71, 1.37]
+        let mut n_changed_v = 0usize;
+        for (bs, zs) in base_plan.segments.iter().zip(zm_plan.segments.iter()) {
+            let bd = (bs.t1 - bs.t0).max(1e-6);
+            let zd = (zs.t1 - zs.t0).max(1e-6);
+            let sc = zd / bd;
+            let is_v = bs.ipa.chars().next().is_some_and(|c| {
+                matches!(c, 'i' | 'ɪ' | 'e' | 'ɛ' | 'æ' | 'a' | 'ɑ' | 'ɒ' | 'ɔ' | 'o' | 'ʊ' | 'u' | 'ʌ' | 'ə' | 'ɚ' | 'ɝ' | 'ɨ' | 'ɐ')
+            });
+            if is_v {
+                assert!((0.71..=1.37).contains(&sc), "vowel {} scale out of range: {sc:.4}", bs.ipa);
+                if (sc - 1.0).abs() > 0.015 {
+                    n_changed_v += 1;
+                }
+            } else {
+                assert!(
+                    (sc - 1.0).abs() < 1e-4,
+                    "consonant {} duration must stay exact 1.0x: base={bd:.5} zm={zd:.5} sc={sc:.5}",
+                    bs.ipa
+                );
+            }
+        }
+        assert!(n_changed_v >= 2, "expected zero-mean vowel timing to modulate vowels (changed={n_changed_v})");
     }
-    assert!(n_changed_v >= 2, "expected zero-mean vowel timing to modulate vowels (changed={n_changed_v})");
     for g in &zm_plan.gestures {
         assert!(g.t1 >= g.t0 && g.t0.is_finite() && g.t1.is_finite(), "invalid warped gesture {:?}", g.label_str());
     }
@@ -380,7 +406,15 @@ fn chcf0002_chcv0002_cavity_loads_holds_at_16khz_and_bypasses_when_spoken_off() 
     let (model, g2p) = load_model_and_g2p();
     assert!(model.has_cavity(), "expected CHCF0002 model to carry CHCV0002 cavity weights (flags & 8)");
     let cav = model.cavity().expect("cavity weights");
-    assert!(cav.as_bytes().starts_with(chimera::voice::cavity::CAVITY_MAGIC));
+    assert!(
+        cav.raw_magic() == chimera::voice::cavity::CAVITY_MAGIC
+            || cav.raw_magic() == chimera::voice::cavity::CAVITY_MAGIC_V3
+            || cav.raw_magic() == chimera::voice::cavity::CAVITY_MAGIC_V4
+            || cav.raw_magic() == chimera::voice::cavity::CAVITY_MAGIC_V5
+            || cav.raw_magic() == chimera::voice::cavity::CAVITY_MAGIC_V6
+            || cav.raw_magic() == chimera::voice::cavity::CAVITY_MAGIC_V7
+            || cav.raw_magic() == chimera::voice::cavity::CAVITY_MAGIC_V8
+    );
 
     // 1. When set_spoken_english(false), cavity weights must be a 100% bit-identical no-op (singing/creatures safe!)
     let mut off_none = HumanVoice::new(48_000.0, BODY_MALE, 2);
@@ -410,7 +444,6 @@ fn chcf0002_chcv0002_cavity_loads_holds_at_16khz_and_bypasses_when_spoken_off() 
 
     for &fs in &[16_000.0, 48_000.0] {
         let os = chimera::voice::human_voice::oversample_for(fs);
-        let n = (fs * 0.45) as usize;
         let mut v_big = HumanVoice::new(fs, BODY_FEMALE, os);
         let mut v_small = HumanVoice::new(fs, BODY_FEMALE, os);
         for v in [&mut v_big, &mut v_small] {
@@ -419,6 +452,7 @@ fn chcf0002_chcv0002_cavity_loads_holds_at_16khz_and_bypasses_when_spoken_off() 
             v.schedule(&plan.gestures);
             v.set_src_spans(&plan.src_spans);
         }
+        let n = (fs * 0.45) as usize + v_big.cavity_latency_samples();
         let mut out_big = vec![0.0f32; n];
         v_big.render(&mut out_big);
         let mut out_small = vec![0.0f32; n];
@@ -430,4 +464,575 @@ fn chcf0002_chcv0002_cavity_loads_holds_at_16khz_and_bypasses_when_spoken_off() 
         let peak = out_big.iter().fold(0.0f32, |a, &b| a.max(b.abs()));
         assert!(peak > 0.01 && peak < 2.5, "unexpected cavity peak {peak} at fs={fs}");
     }
+}
+
+#[test]
+fn chcf0005_semantic_features_and_latent_brain_roundtrip_and_determinism() {
+    let (real, g2p) = load_model_and_g2p();
+    assert!(
+        real.has_prosody_v5(),
+        "shipped CHCF0005 (flags & 32) must load ProsodyBrainV5"
+    );
+
+    let sentences = [
+        "The quick brown fox jumps over the lazy dog.",
+        "The dog ran home and the cat sat down.",
+    ];
+    let mut encoded = Vec::new();
+    for text in sentences {
+        let (phrases, plan) = english_utterance(&g2p, text);
+        let (cat, cont, _) = encode_english_phrases(&phrases, &plan, false);
+        let sem = encode_english_semantic_features(&phrases, &plan);
+        assert_eq!(sem.len(), cat.len(), "semantic rows must align with cat for {text:?}");
+        assert_eq!(sem.len(), cont.len(), "semantic rows must align with cont for {text:?}");
+        assert!(!sem.is_empty(), "expected encoded segments for {text:?}");
+        assert_semantic_spec(&phrases, &plan, &sem, text);
+        encoded.push((cat, cont, sem));
+    }
+
+    let legacy = ConformerModel::from_bytes(&synth_chcf(4)).expect("parse synthetic CHCF0002");
+    assert!(!legacy.has_prosody_v5());
+    assert!(legacy.has_src(), "fixture keeps head_src so the bypass can be compared");
+
+    let v5 = ConformerModel::from_bytes(&synth_chcf(4 | 32)).expect("parse synthetic CHCF0005");
+    assert!(v5.has_prosody_v5());
+    assert!(v5.has_src());
+    assert!(!v5.has_7ch(), "fixture leaves head_art4_extra absent");
+    assert!(!v5.has_full_prosody(), "flags & 16 stays independent of flags & 32");
+
+    let (cat_a, cont_a, sem_a) = &encoded[0];
+    let (cat_b, cont_b, sem_b) = &encoded[1];
+
+    let (once, ex_once, src_once) = v5.predict_encoded_all_v5(cat_a, cont_a, Some(sem_a));
+    let (twice, ex_twice, src_twice) = v5.predict_encoded_all_v5(cat_a, cont_a, Some(sem_a));
+    assert_eq!(once, twice, "same sentence must reproduce the style sample");
+    assert_eq!(ex_once, ex_twice);
+    assert_eq!(src_once, src_twice);
+    assert!(once.iter().all(|r| r.iter().all(|v| v.is_finite())));
+
+    let (other, _, src_other) = v5.predict_encoded_all_v5(cat_b, cont_b, Some(sem_b));
+    assert_ne!(
+        once[0][0], other[0][0],
+        "different sentences must draw a distinct style latent (f0_on)"
+    );
+    // Encoder weights are zero, so every frame's articulator/source row is the shared-head
+    // bias. A leak from the style latent would move these with the sentence.
+    let art0 = &once[0][5..17];
+    assert!(
+        once.iter().chain(other.iter()).all(|r| &r[5..17] == art0),
+        "ProsodyBrainV5 must not move head_art when the sentence hash changes"
+    );
+    let src0 = src_once.as_ref().expect("head_src")[0];
+    assert!(
+        src_once.as_ref().unwrap().iter().chain(src_other.as_ref().unwrap().iter()).all(|s| *s == src0),
+        "ProsodyBrainV5 must not move head_src"
+    );
+
+    let (base, _, src_base) = legacy.predict_encoded_all(cat_a, cont_a);
+    assert_eq!(art_cols(&once), art_cols(&base), "head_art stays on the shared encoder hidden");
+    assert_eq!(src_once, src_base, "head_src stays on the shared encoder hidden");
+    assert_ne!(once[0][0], base[0][0], "v5 must replace base f0");
+    assert!(base.iter().all(|r| r[0] == 0.0 && r[3] == 0.0 && r[4] == 0.0));
+
+    // sem participates in the style hash. Zero semantic rows are a different sentence id.
+    let (no_sem, _, src_no_sem) = v5.predict_encoded_all(cat_a, cont_a);
+    assert_ne!(once[0][0], no_sem[0][0], "semantic features must change the z draw");
+    assert_eq!(art_cols(&once), art_cols(&no_sem));
+    assert_eq!(src_once, src_no_sem);
+    let (no_sem_again, _, _) = v5.predict_encoded_all_v5(cat_a, cont_a, None);
+    assert_eq!(no_sem, no_sem_again, "predict_encoded_all is predict_encoded_all_v5(..., None)");
+}
+
+#[test]
+fn prosody_v5_holds_final_f0_and_never_bleeds_breath_across_pauses() {
+    let v5 = ConformerModel::from_bytes(&synth_chcf(4 | 32)).expect("load v5");
+    let g2p = EnglishG2P::new();
+    // Multi-phrase utterance with a comma pause between two phrases:
+    let (phrases, mut plan) = english_utterance(&g2p, "Boards will warp, unless kept dry.");
+    assert!(phrases.len() >= 2, "expected multi-phrase utterance");
+    let applied = v5.apply_english_prosody(&phrases, &mut plan, false, 84.5, false, &ProsodyConfig::default());
+    assert!(applied);
+
+    // 1) Final F0 hold knot must extend well past plan.end so score.blend(F0) never snaps back up.
+    let f0_knots: Vec<(f64, f64)> = plan
+        .gestures
+        .iter()
+        .filter(|g| g.label_str() == "ctrl-f0")
+        .filter_map(|g| g.targets.get(ControlKey::F0).map(|v| (g.t0, v)))
+        .collect();
+    assert!(f0_knots.len() >= 3);
+    let last = *f0_knots.last().unwrap();
+    let prev = f0_knots[f0_knots.len() - 2];
+    assert!(last.0 >= plan.end + 0.25, "final ctrl-f0 knot must hold past plan.end: {last:?} vs {}", plan.end);
+    assert!((last.1 - prev.1).abs() < 1e-6, "final hold knot must match last contour pitch: {prev:?} vs {last:?}");
+
+    // 2) No single neural-breath gesture may span past the first phrase's end into the pause.
+    let p0_end = plan
+        .segments
+        .iter()
+        .take(phrases[0].segments.len())
+        .map(|s| s.t1)
+        .fold(0.0f64, f64::max);
+    for g in &plan.gestures {
+        if g.label_str() == "neural-breath" && g.t0 < p0_end {
+            assert!(
+                g.t1 <= p0_end + 0.05,
+                "first-phrase neural-breath bled into inter-phrase pause: [{:.3}..{:.3}] vs p0_end={:.3}",
+                g.t0,
+                g.t1,
+                p0_end
+            );
+        }
+    }
+}
+
+fn art_cols(rows: &[[f32; 17]]) -> Vec<[f32; 12]> {
+    rows.iter().map(|r| r[5..17].try_into().unwrap()).collect()
+}
+
+fn english_utterance(g2p: &EnglishG2P, text: &str) -> (Vec<Phrase>, Plan) {
+    let phrases = g2p.to_phrases(text);
+    let inputs: Vec<PhraseInput> = phrases
+        .iter()
+        .map(|p| PhraseInput {
+            segments: p.segments.clone(),
+            intonation: Some(p.intonation),
+            pause: Some(p.pause),
+        })
+        .collect();
+    let plan = plan_phrases(
+        &inputs,
+        &PlanOptions {
+            body: BodyMix::MALE,
+            t0: 0.05,
+            f0: Some(84.5),
+            rate: Some(1.18),
+            english_speech: true,
+            ..Default::default()
+        },
+    );
+    (phrases, plan)
+}
+
+fn assert_semantic_spec(phrases: &[Phrase], plan: &Plan, sem: &[[f32; 8]], text: &str) {
+    let rows = align_encoded(phrases, plan);
+    assert_eq!(rows.len(), sem.len(), "oracle walk drifted from the encoder for {text:?}");
+
+    let mut saw_pivot = false;
+    let mut saw_post = false;
+    let mut saw_final = false;
+    let mut saw_not_final = false;
+    let mut saw_modifier = false;
+    let mut cursor = 0usize;
+    for (pi, ph) in phrases.iter().enumerate() {
+        if cursor >= rows.len() || rows[cursor].phrase_id != pi {
+            continue;
+        }
+        let words: Vec<String> = ph.words.iter().map(|w| w.to_lowercase()).collect();
+        let refs: Vec<&str> = words.iter().map(|s| s.as_str()).collect();
+        let tags: Vec<Pos> = if refs.is_empty() { Vec::new() } else { pos_tagger::tag_sentence(&refs) };
+        let n = rows[cursor..].iter().take_while(|r| r.phrase_id == pi).count();
+        let phrase = &rows[cursor..cursor + n];
+        cursor += n;
+        if phrase.is_empty() {
+            continue;
+        }
+        let n_words = phrase.last().unwrap().wi + 1;
+        assert_eq!(words.len(), n_words, "word list must match word groups in {text:?}: {words:?} tags={tags:?}");
+
+        let content: Vec<bool> = (0..n_words).map(|w| tags.get(w).copied().is_some_and(is_content_pos)).collect();
+        let mut remaining = vec![0u32; n_words];
+        let mut acc = 0u32;
+        for w in (0..n_words).rev() {
+            if content[w] {
+                acc += 1;
+            }
+            remaining[w] = acc;
+        }
+        let mut pivot = vec![false; n_words];
+        let mut modifier = vec![0.0f32; n_words];
+        for w in 0..n_words {
+            let Some(curr) = tags.get(w).copied() else { continue };
+            let next = tags.get(w + 1).copied();
+            if let Some(nxt) = next {
+                let function_starter = matches!(nxt, Pos::Adp | Pos::Conj | Pos::Aux);
+                let np_vp = matches!(curr, Pos::Noun | Pos::Pron) && is_lexical_verb(nxt);
+                pivot[w] = (content[w] && function_starter) || np_vp;
+            }
+            let followed = next.is_some_and(|nxt| matches!(nxt, Pos::Noun | Pos::Adj) || is_lexical_verb(nxt));
+            if matches!(curr, Pos::Adj | Pos::Adv) && followed {
+                modifier[w] = 1.0;
+            } else if (curr == Pos::Noun || is_lexical_verb(curr))
+                && w > 0
+                && tags.get(w - 1).copied().is_some_and(|p| matches!(p, Pos::Adj | Pos::Adv))
+            {
+                modifier[w] = 0.5;
+            }
+        }
+        let mut nuclear: Option<usize> = None;
+        for (j, row) in phrase.iter().enumerate() {
+            if content[row.wi] && row.is_vowel && row.stress == 1 && row.pitch_role != 4 {
+                nuclear = Some(j);
+            }
+        }
+        let denom = (n_words - 1).max(1) as f32;
+        for (j, row) in phrase.iter().enumerate() {
+            let s = sem[cursor - n + j];
+            let w = row.wi;
+            let expect_content = if content[w] { 1.0 } else { 0.0 };
+            let salience = if content[w] {
+                ((words[w].len() as f32 - 3.0).clamp(0.0, 8.0)) / 8.0
+            } else {
+                0.0
+            };
+            assert_eq!(s[0], expect_content, "{text:?} seg {j} word {} content", words[w]);
+            assert_eq!(s[1], salience, "{text:?} seg {j} word {} salience", words[w]);
+            assert_eq!(s[2], if pivot[w] { 1.0 } else { 0.0 }, "{text:?} word {} pivot tags={tags:?}", words[w]);
+            let post = if nuclear.is_some_and(|nuc| j > nuc) { 1.0 } else { 0.0 };
+            assert_eq!(s[3], post, "{text:?} seg {j} ({}) post-nuclear", row.ipa);
+            assert_eq!(s[4], ((remaining[w] as f32) / 6.0).min(1.0), "{text:?} content-words-left");
+            assert_eq!(s[5], (w as f32) / denom, "{text:?} word-idx");
+            let final_word = if w + 1 == n_words { 1.0 } else { 0.0 };
+            assert_eq!(s[6], final_word, "{text:?} phrase-final {}", words[w]);
+            assert_eq!(s[7], modifier[w], "{text:?} modifier {}", words[w]);
+            saw_pivot |= pivot[w];
+            saw_post |= post == 1.0;
+            if final_word == 1.0 {
+                saw_final = true;
+            } else {
+                saw_not_final = true;
+            }
+            saw_modifier |= modifier[w] == 1.0;
+        }
+        if let Some(nuc) = nuclear {
+            assert_eq!(sem[cursor - n + nuc][3], 0.0, "the nuclear vowel itself is not post-nuclear");
+            assert!(nuc + 1 < phrase.len(), "{text:?} needs a segment after the nuclear vowel, tags={tags:?}");
+        }
+    }
+    assert_eq!(cursor, rows.len());
+    assert!(saw_pivot, "clause pivot never fired for {text:?}");
+    assert!(saw_post, "post-nuclear flag never fired for {text:?}");
+    assert!(saw_final && saw_not_final, "phrase-final flag must be true on the last word only ({text:?})");
+    if text.contains("lazy") {
+        assert!(saw_modifier, "expected an Adj/Adv modifier head in {text:?}");
+    }
+}
+
+struct EncRow {
+    phrase_id: usize,
+    wi: usize,
+    ipa: String,
+    is_vowel: bool,
+    stress: u8,
+    pitch_role: u8,
+}
+
+fn align_encoded(phrases: &[Phrase], plan: &Plan) -> Vec<EncRow> {
+    let segs_c = &plan.segments;
+    let mut out = Vec::new();
+    let mut si = 0usize;
+    for (pi, ph) in phrases.iter().enumerate() {
+        let mut wi = 0usize;
+        for s in &ph.segments {
+            if si >= segs_c.len() {
+                break;
+            }
+            let diph = si + 1 < segs_c.len() && is_diph_ipa(&s.ipa);
+            let base = strip_diacritics(&s.ipa);
+            out.push(EncRow {
+                phrase_id: pi,
+                wi,
+                ipa: s.ipa.clone(),
+                is_vowel: is_vowel_base(&base),
+                stress: s.stress.unwrap_or(0),
+                pitch_role: s.pitch_role,
+            });
+            if s.word_end.unwrap_or(false) {
+                wi += 1;
+            }
+            si += if diph { 2 } else { 1 };
+        }
+    }
+    out
+}
+
+fn is_lexical_verb(p: Pos) -> bool {
+    matches!(p, Pos::VerbBase | Pos::VerbPast | Pos::Verb3sg | Pos::VerbIng)
+}
+
+fn is_content_pos(p: Pos) -> bool {
+    matches!(p, Pos::Noun | Pos::Adj | Pos::Adv | Pos::Num) || is_lexical_verb(p)
+}
+
+fn is_diph_ipa(ipa: &str) -> bool {
+    let mut chars = ipa.chars();
+    let Some(c0) = chars.next() else { return false };
+    let Some(c1) = chars.next() else { return false };
+    matches!((c0, c1), ('a', 'ɪ') | ('a', 'ʊ') | ('ɔ', 'ɪ') | ('e', 'ɪ') | ('o', 'ʊ'))
+}
+
+fn strip_diacritics(ipa: &str) -> String {
+    ipa.chars()
+        .filter(|&c| !matches!(c, '\u{0318}' | '\u{0319}' | '\u{031d}' | '\u{031e}' | '\u{031f}' | '\u{0320}'))
+        .collect()
+}
+
+fn is_vowel_base(base: &str) -> bool {
+    base.chars().next().is_some_and(|c| {
+        matches!(
+            c,
+            'i' | 'ɪ' | 'e' | 'ɛ' | 'æ' | 'a' | 'ɑ' | 'ɒ' | 'ɔ' | 'o' | 'ʊ' | 'u' | 'ʌ' | 'ə' | 'ɚ' | 'ɝ' | 'ɨ' | 'ɐ'
+        )
+    })
+}
+
+fn synth_chcf(flags: u32) -> Vec<u8> {
+    let d = 8usize;
+    let mut buf = Vec::new();
+    buf.extend_from_slice(b"CHCF0002");
+    push_u32(&mut buf, d as u32);
+    push_u32(&mut buf, 0);
+    push_u32(&mut buf, 1);
+    push_u32(&mut buf, 7);
+    for _ in 0..6 {
+        push_u32(&mut buf, 1);
+    }
+    push_fmat_zero(&mut buf, 1, 32);
+    push_fmat_zero(&mut buf, 1, 12);
+    push_fmat_zero(&mut buf, 1, 12);
+    push_fmat_zero(&mut buf, 1, 8);
+    push_fmat_zero(&mut buf, 1, 12);
+    push_fmat_zero(&mut buf, 1, 20);
+    push_linear_zero(&mut buf, d, 120);
+    push_ln(&mut buf, d, 1.0, 0.0);
+    let hid = d / 2;
+    for _ in 0..4 {
+        push_gru_zero(&mut buf, d, hid);
+    }
+    push_ln(&mut buf, d, 1.0, 0.0);
+    push_linear_zero(&mut buf, 128, d);
+    push_linear_zero(&mut buf, 3, 128);
+    push_linear_zero(&mut buf, 128, d);
+    push_linear_zero(&mut buf, 1, 128);
+    push_linear_zero(&mut buf, 64, d);
+    push_linear_zero(&mut buf, 1, 64);
+    // head_art reads hidden dim 0, so a non-zero h_pros would move it. Bias keeps hs=0 audible.
+    push_linear(&mut buf, 128, d, |r, c| if r == 0 && c == 0 { 1i8 } else { 0 }, |_| 0.0);
+    push_linear(&mut buf, 12, 128, |_, c| if c == 0 { 1i8 } else { 0 }, |_| 0.8);
+    push_u32(&mut buf, flags);
+    if flags & 4 != 0 {
+        push_linear(&mut buf, 64, d, |r, c| if r == 0 && c == 0 { 1i8 } else { 0 }, |_| 0.0);
+        push_linear(&mut buf, 3, 64, |_, c| if c == 0 { 1i8 } else { 0 }, |_| 0.4);
+    }
+    if flags & 32 != 0 {
+        push_u32(&mut buf, 8);
+        push_u32(&mut buf, 8);
+        push_linear_zero(&mut buf, d, d + 8);
+        push_ln(&mut buf, d, 1.0, 0.0);
+        push_linear_zero(&mut buf, 64, d);
+        push_linear_zero(&mut buf, 16, 64);
+        push_linear(&mut buf, d, 8, |r, c| if r == c { 1i8 } else { 0 }, |_| 0.0);
+        push_gru_zero(&mut buf, d, hid);
+        push_gru_zero(&mut buf, d, hid);
+        push_ln(&mut buf, d, 1.0, 0.0);
+        push_linear(&mut buf, 128, d, |r, c| if r == 0 && c == 0 { 1i8 } else { 0 }, |_| 0.0);
+        push_linear(&mut buf, 3, 128, |r, c| if r == 0 && c == 0 { 1i8 } else { 0 }, |_| 0.0);
+        push_linear_zero(&mut buf, 128, d);
+        push_linear_zero(&mut buf, 1, 128);
+        push_linear_zero(&mut buf, 64, d);
+        push_linear_zero(&mut buf, 1, 64);
+    }
+    buf
+}
+
+fn push_u32(buf: &mut Vec<u8>, v: u32) {
+    buf.extend_from_slice(&v.to_le_bytes());
+}
+fn push_f32(buf: &mut Vec<u8>, v: f32) {
+    buf.extend_from_slice(&v.to_le_bytes());
+}
+fn push_fmat_zero(buf: &mut Vec<u8>, rows: usize, cols: usize) {
+    for _ in 0..(rows * cols) {
+        push_f32(buf, 0.0);
+    }
+}
+fn push_qmat(buf: &mut Vec<u8>, rows: usize, cols: usize, mut w: impl FnMut(usize, usize) -> i8) {
+    for _ in 0..rows {
+        push_f32(buf, 1.0);
+    }
+    for r in 0..rows {
+        for c in 0..cols {
+            buf.push(w(r, c) as u8);
+        }
+    }
+}
+fn push_linear(
+    buf: &mut Vec<u8>,
+    out_dim: usize,
+    in_dim: usize,
+    w: impl FnMut(usize, usize) -> i8,
+    mut bias: impl FnMut(usize) -> f32,
+) {
+    push_qmat(buf, out_dim, in_dim, w);
+    for r in 0..out_dim {
+        push_f32(buf, bias(r));
+    }
+}
+fn push_linear_zero(buf: &mut Vec<u8>, out_dim: usize, in_dim: usize) {
+    push_linear(buf, out_dim, in_dim, |_, _| 0, |_| 0.0);
+}
+fn push_ln(buf: &mut Vec<u8>, dim: usize, w: f32, b: f32) {
+    for _ in 0..dim {
+        push_f32(buf, w);
+    }
+    for _ in 0..dim {
+        push_f32(buf, b);
+    }
+}
+fn push_gru_zero(buf: &mut Vec<u8>, in_dim: usize, hid: usize) {
+    push_qmat(buf, 3 * hid, in_dim, |_, _| 0);
+    push_qmat(buf, 3 * hid, hid, |_, _| 0);
+    for _ in 0..(6 * hid) {
+        push_f32(buf, 0.0);
+    }
+}
+
+#[test]
+fn chcf0002_probe_and_split_load_match_full_load_bit_for_bit() {
+    use chimera::phonetics::conformer::CavitySpanProbe;
+
+    let raw = load_gzip("public/data/prosody-en.chcf.gz");
+    let full = ConformerModel::from_bytes(&raw).expect("full parse");
+    let off = full.cavity_offset();
+    let len = full.cavity_len();
+    assert!(off > 0 && len > 0);
+    assert_eq!(full.cavity().unwrap().raw_len(), len);
+
+    // Probe must report NeedMore when truncated before the cavity header, and exact Cavity once reached.
+    assert_eq!(ConformerModel::probe_cavity_span(&raw[..off - 1]), CavitySpanProbe::NeedMore);
+    assert_eq!(ConformerModel::probe_cavity_span(&raw[..off]), CavitySpanProbe::Cavity { offset: off, len });
+    assert_eq!(ConformerModel::probe_cavity_span(&raw), CavitySpanProbe::Cavity { offset: off, len });
+
+    let split = ConformerModel::from_bytes_split(&raw[..off], len, &raw[off + len..]).expect("split parse");
+    assert!(!split.has_cavity(), "split load must skip cavity weights");
+    assert_eq!(split.cavity_offset(), off);
+    assert_eq!(split.cavity_len(), len);
+    assert_eq!(split.has_prosody_v5(), full.has_prosody_v5());
+
+    // Planning output (gestures + src_spans + cavity_spans) must be 100% bit-identical.
+    let dict = String::from_utf8(load_gzip("public/data/cmudict.txt.gz")).expect("utf8 dict");
+    let mut g2p = EnglishG2P::new();
+    g2p.load_dict(&dict);
+    let phrases = g2p.to_phrases("The morning light fell softly across the wooden desk.");
+    let inputs: Vec<PhraseInput> = phrases
+        .iter()
+        .map(|p| PhraseInput { segments: p.segments.clone(), intonation: Some(p.intonation), pause: Some(p.pause) })
+        .collect();
+    let base_plan = plan_phrases(
+        &inputs,
+        &PlanOptions { body: BodyMix::FEMALE, t0: 0.05, f0: Some(210.0), rate: Some(1.02), english_speech: true, ..Default::default() },
+    );
+    let cfg = ProsodyConfig::default();
+    let mut p_full = base_plan.clone();
+    let mut p_split = base_plan;
+    assert!(full.apply_english_prosody(&phrases, &mut p_full, true, 210.0, false, &cfg));
+    assert!(split.apply_english_prosody(&phrases, &mut p_split, true, 210.0, false, &cfg));
+    assert_eq!(p_full.gestures.len(), p_split.gestures.len());
+    assert_eq!(p_full.src_spans, p_split.src_spans);
+    assert_eq!(p_full.cavity_spans, p_split.cavity_spans);
+    for (a, b) in p_full.gestures.iter().zip(p_split.gestures.iter()) {
+        assert_eq!(a.t0.to_bits(), b.t0.to_bits());
+        assert_eq!(a.t1.to_bits(), b.t1.to_bits());
+        for k in 0..a.targets.0.len() {
+            assert_eq!(a.targets.0[k].to_bits(), b.targets.0[k].to_bits());
+        }
+    }
+}
+
+#[test]
+fn cavity_enabled_toggle_is_bit_identical_to_clearing_and_reloading_weights() {
+    let (model, _) = load_model_and_g2p();
+    let cav = model.cavity().expect("cavity weights");
+    for (body, fs) in [(BODY_FEMALE, 48_000.0), (BODY_MALE, 48_000.0), (BODY_FEMALE, 16_000.0)] {
+        let mut v_none = HumanVoice::new(fs, body, 2);
+        v_none.set_spoken_english(true);
+        v_none.set_gate(1.0);
+
+        let mut v_bypass = HumanVoice::new(fs, body, 2);
+        v_bypass.set_cavity_weights(Some(cav.clone()));
+        v_bypass.set_cavity_enabled(false);
+        v_bypass.set_spoken_english(true);
+        v_bypass.set_gate(1.0);
+
+        let mut y_none = vec![0.0f32; 2400];
+        let mut y_bypass = vec![0.0f32; 2400];
+        v_none.render(&mut y_none);
+        v_bypass.render(&mut y_bypass);
+        assert_eq!(y_none, y_bypass, "cavity_enabled=false must match no-cavity bit-for-bit (fs={fs})");
+        assert!(!v_bypass.has_noncausal_cavity());
+        assert_eq!(v_bypass.cavity_latency_samples(), 0);
+    }
+}
+
+#[test]
+fn emotion_prosody_config_covers_all_four_emotions_and_scales_continuously() {
+    use chimera::phonetics::conformer::EmotionProsodyConfig;
+    use chimera::voice::profile::Emotion;
+
+    assert!(EmotionProsodyConfig::for_emotion(Emotion::Neutral).is_none());
+    for emo in [Emotion::Happy, Emotion::Angry, Emotion::Sad, Emotion::Surprise] {
+        assert!(EmotionProsodyConfig::for_emotion_with_intensity(emo, 0.0).is_none());
+        let c05 = EmotionProsodyConfig::for_emotion_with_intensity(emo, 0.5).expect("0.5");
+        let c10 = EmotionProsodyConfig::for_emotion_with_intensity(emo, 1.0).expect("1.0");
+        let c13 = EmotionProsodyConfig::for_emotion_with_intensity(emo, 1.35).expect("1.35");
+        assert!(
+            (c05.f0_excursion_scale - 1.0).abs() <= (c10.f0_excursion_scale - 1.0).abs() + 1e-6,
+            "{emo:?} excursion should grow with intensity"
+        );
+        assert!(
+            (c10.f0_excursion_scale - 1.0).abs() <= (c13.f0_excursion_scale - 1.0).abs() + 1e-6,
+            "{emo:?} excursion should keep growing above 1.0"
+        );
+    }
+    let sad = EmotionProsodyConfig::for_emotion(Emotion::Sad).expect("Sad must have prosody config");
+    assert!(sad.f0_excursion_scale < 0.80 && sad.tail_dur_mul > 1.10);
+}
+
+#[test]
+fn refine_english_phrases_merges_smooth_flat_cuts_and_guards_obstruent_clusters() {
+    use chimera::phonetics::conformer::refine_english_phrases_for_neural;
+    use chimera::phonetics::Intonation;
+
+    let (_, g2p) = load_model_and_g2p();
+
+    // Short-clause vowel/sonorant flat cuts merge into a single fluid phrase (no 200 ms canoe|slid hole)
+    for smooth in [
+        "The birch canoe slid on the smooth planks.",
+        "A fast window paints the sweet stone.",
+        "Her round table sings the dark rope.",
+    ] {
+        let raw = g2p.to_phrases(smooth);
+        let refined = refine_english_phrases_for_neural(&raw);
+        assert_eq!(refined.len(), 1, "expected smooth short clause to merge: {smooth:?} -> {refined:?}");
+        assert_eq!(refined[0].intonation, Intonation::Statement);
+    }
+
+    // Stop/affricate + obstruent/h flat boundaries keep their 40 ms onset lead (prevents badge->batch, road->rote, sheep|catches)
+    for guarded in [
+        "One short badge teaches the fast cushion.",
+        "The thin road hears a loud milk.",
+        "Her brown sheep catches the shiny cage.",
+    ] {
+        let raw = g2p.to_phrases(guarded);
+        let refined = refine_english_phrases_for_neural(&raw);
+        assert_eq!(refined.len(), raw.len(), "expected stop+obstruent/h flat cut to stay guarded: {guarded:?}");
+        assert!(refined.len() >= 2 && refined[0].intonation == Intonation::Flat);
+    }
+
+    // Heavy-subject Continuation breaks (>10 words / explicit Continuation) remain untouched
+    let heavy = "The water in this well is a source of good health.";
+    let raw_h = g2p.to_phrases(heavy);
+    let ref_h = refine_english_phrases_for_neural(&raw_h);
+    assert_eq!(ref_h.len(), raw_h.len(), "heavy-subject Continuation break must remain intact");
+    assert_eq!(ref_h[0].intonation, Intonation::Continuation);
 }

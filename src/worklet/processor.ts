@@ -9,7 +9,9 @@
 import { writeGestures, writeSteps, fromUtf8, utf8, CONTROL_KEYS } from "../wasm/wire.ts";
 import { TELE_HEADER, TELE_LABELS, decodeTelemetry, telemetryLength } from "./telemetry.ts";
 import type { ToWorklet, FromWorklet, TelemetryMessage } from "./protocol.ts";
-import { VOICE_PROFILE_KEYS, type BodyMix, type CreatureTelemetry } from "../wasm/types.ts";
+import { VOICE_PROFILE_KEYS, type BodyMix, type CreatureTelemetry, type PlannedSegment } from "../wasm/types.ts";
+import { SpeakPcmRing } from "../worker/speakRing.ts";
+import type { SpeakTeleFrame, WorkerToWorklet } from "../worker/speakProtocol.ts";
 
 // Minimal AudioWorkletGlobalScope typings
 declare const sampleRate: number;
@@ -45,6 +47,23 @@ class ChimeraProcessor extends AudioWorkletProcessor {
   private blocks = 0;
   private load = 0;
   private creature: CreatureInfo | null = null;
+  // Speak Web Worker PCM streaming state (Play / Sing / Beatbox / Creature stay on `this.x.engine_render`).
+  private speakPort: MessagePort | null = null;
+  private readonly speakRing = new SpeakPcmRing();
+  private speakActive = false;
+  private speakPlaying = false;
+  private speakEnded = false;
+  private speakPlannedSent = false;
+  private speakStreamId = 0;
+  private speakMinStreamId = 0;
+  private speakPlanId = 0;
+  private speakPlanOffset = 0;
+  private speakPlanEnd = 0;
+  private speakSegments: PlannedSegment[] = [];
+  private speakPrebuffer = 1536;
+  private speakTeleQueue: SpeakTeleFrame[] = [];
+  private speakTeleHead = 0;
+  private speakCreditBlocks = 0;
 
   constructor(options: { processorOptions: { module: WebAssembly.Module } }) {
     super();
@@ -141,9 +160,18 @@ class ChimeraProcessor extends AudioWorkletProcessor {
         }
         break;
       }
+      case "cavityEnabled": {
+        if (typeof x.engine_set_cavity_enabled === "function") {
+          x.engine_set_cavity_enabled(h, m.on ? 1 : 0);
+        }
+        break;
+      }
       case "cavityEmotion": {
         if (typeof x.engine_set_cavity_emotion === "function") {
           x.engine_set_cavity_emotion(h, m.emoId | 0);
+        }
+        if (typeof x.engine_set_cavity_emotion_intensity === "function" && typeof m.intensity === "number") {
+          x.engine_set_cavity_emotion_intensity(h, m.intensity);
         }
         break;
       }
@@ -210,6 +238,14 @@ class ChimeraProcessor extends AudioWorkletProcessor {
       case "stopSpeech":
         x.engine_stop_speech(h);
         break;
+      case "speakPort":
+        if (this.speakPort) this.speakPort.onmessage = null;
+        this.speakPort = m.port;
+        this.speakPort.onmessage = (ev: MessageEvent<WorkerToWorklet>) => this.handleSpeakMsg(ev.data);
+        break;
+      case "speakStreamStop":
+        this.stopSpeakStream(m.minStreamId);
+        break;
       case "release":
         x.engine_release(h, m.tag);
         break;
@@ -246,6 +282,103 @@ class ChimeraProcessor extends AudioWorkletProcessor {
     }
   }
 
+  private handleSpeakMsg(m: WorkerToWorklet): void {
+    switch (m.type) {
+      case "speakStart":
+        if (m.streamId < this.speakMinStreamId) return;
+        this.speakStreamId = m.streamId;
+        this.speakPlanId = m.planId;
+        this.speakPlanOffset = m.planOffset;
+        this.speakPlanEnd = m.planEnd;
+        this.speakSegments = m.segments;
+        this.speakPrebuffer = m.prebufferSamples;
+        this.speakRing.reset(m.sampleRate, this.speakRing.fading);
+        this.speakTeleQueue = [];
+        this.speakTeleHead = 0;
+        this.speakActive = true;
+        this.speakPlaying = false;
+        this.speakEnded = false;
+        this.speakPlannedSent = false;
+        this.speakCreditBlocks = 0;
+        break;
+      case "speakChunk":
+        if (m.streamId < this.speakMinStreamId || m.streamId !== this.speakStreamId || !this.speakActive) return;
+        if (m.pcm.length > 0) this.speakRing.push(m.pcm);
+        if (m.tele.length > 0) {
+          for (let i = 0; i < m.tele.length; i++) this.speakTeleQueue.push(m.tele[i]);
+        }
+        if (!this.speakPlaying && this.speakRing.buffered >= this.speakPrebuffer) {
+          this.speakPlaying = true;
+        }
+        break;
+      case "speakEnd":
+        if (m.streamId < this.speakMinStreamId || m.streamId !== this.speakStreamId || !this.speakActive) return;
+        this.speakEnded = true;
+        if (!this.speakPlaying && this.speakRing.buffered > 0) {
+          this.speakPlaying = true;
+        } else if (this.speakRing.buffered === 0 && !this.speakRing.fading) {
+          this.finishSpeakStream();
+        }
+        break;
+    }
+  }
+
+  private stopSpeakStream(minStreamId: number): void {
+    this.speakMinStreamId = Math.max(this.speakMinStreamId, minStreamId);
+    if (this.speakActive && this.speakStreamId < this.speakMinStreamId) {
+      this.speakRing.stopWithFade();
+      this.speakActive = false;
+      this.speakPlaying = false;
+      this.speakEnded = false;
+      this.speakPlannedSent = false;
+      this.speakTeleQueue = [];
+      this.speakTeleHead = 0;
+      this.speakSegments = [];
+    }
+  }
+
+  private popSpeakTele(upToSample: number): SpeakTeleFrame | null {
+    let latest: SpeakTeleFrame | null = null;
+    while (this.speakTeleHead < this.speakTeleQueue.length && this.speakTeleQueue[this.speakTeleHead].sampleIdx <= upToSample) {
+      latest = this.speakTeleQueue[this.speakTeleHead++];
+    }
+    if (this.speakTeleHead >= 64 && this.speakTeleHead * 2 >= this.speakTeleQueue.length) {
+      this.speakTeleQueue = this.speakTeleQueue.slice(this.speakTeleHead);
+      this.speakTeleHead = 0;
+    }
+    return latest;
+  }
+
+  private emitSpeakTele(frame: SpeakTeleFrame, rms: number): void {
+    frame.t.outRms = rms;
+    this.post({
+      type: "telemetry",
+      streamId: this.speakStreamId,
+      t: frame.t,
+      load: this.load,
+      body: frame.body,
+      nPh: frame.nPh,
+      nOr: frame.nOr,
+      beatStep: -1,
+    });
+  }
+
+  private finishSpeakStream(): void {
+    const streamId = this.speakStreamId;
+    const planId = this.speakPlanId;
+    const played = this.speakRing.playedSamples;
+    const last = this.popSpeakTele(Number.MAX_SAFE_INTEGER);
+    if (last) this.emitSpeakTele(last, 0);
+    this.speakActive = false;
+    this.speakPlaying = false;
+    this.speakEnded = false;
+    this.speakPlannedSent = false;
+    this.speakTeleQueue = [];
+    this.speakTeleHead = 0;
+    this.speakSegments = [];
+    this.post({ type: "speakStreamEnded", streamId, planId, playedSamples: played });
+  }
+
   process(_inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
     const out = outputs[0];
     if (!out || out.length === 0) return true;
@@ -254,7 +387,55 @@ class ChimeraProcessor extends AudioWorkletProcessor {
       for (const ch of out) ch.fill(0);
       return true;
     }
-    const t0 = Date.now();
+    const now = typeof performance === "object" && typeof performance.now === "function" ? () => performance.now() : () => Date.now();
+    const t0 = now();
+    if (this.speakActive || this.speakRing.fading) {
+      const fadeEnd = this.speakRing.drainFade(ch0);
+      let rms = 0;
+      if (this.speakPlaying && fadeEnd < ch0.length) {
+        const res = this.speakRing.pull(ch0, sampleRate, this.speakEnded, fadeEnd);
+        rms = res.rms;
+        if (!this.speakPlannedSent) {
+          this.speakPlannedSent = true;
+          const first = this.popSpeakTele(this.speakRing.playedSamples);
+          if (first) this.emitSpeakTele(first, rms);
+          this.post({
+            type: "planned",
+            id: this.speakPlanId,
+            streamId: this.speakStreamId,
+            t0: this.speakPlanOffset,
+            end: this.speakPlanEnd + this.speakPlanOffset,
+            segments: this.speakSegments.map((s) => ({
+              ...s,
+              t0: s.t0 + this.speakPlanOffset,
+              t1: s.t1 + this.speakPlanOffset,
+            })),
+          });
+        } else if (++this.blocks % 6 === 0 && this.telemetryOn) {
+          const frame = this.popSpeakTele(this.speakRing.playedSamples);
+          if (frame) this.emitSpeakTele(frame, rms);
+        }
+        if (this.speakPort && ++this.speakCreditBlocks >= 18) {
+          this.speakCreditBlocks = 0;
+          this.speakPort.postMessage({
+            type: "credit",
+            streamId: this.speakStreamId,
+            bufferedSamples: this.speakRing.buffered,
+            playedSamples: this.speakRing.playedSamples,
+          });
+        }
+        if (this.speakEnded && this.speakRing.buffered === 0) {
+          this.finishSpeakStream();
+        }
+      } else if (fadeEnd < ch0.length) {
+        ch0.fill(0, fadeEnd);
+      }
+      for (let c = 1; c < out.length; c++) out[c].set(ch0);
+      const dt = now() - t0;
+      const budget = (ch0.length / sampleRate) * 1000;
+      this.load += 0.05 * (dt / budget - this.load);
+      return true;
+    }
     try {
       const p = this.x.engine_render(this.h, ch0.length);
       ch0.set(new Float32Array(this.mem, p, ch0.length));
@@ -263,7 +444,7 @@ class ChimeraProcessor extends AudioWorkletProcessor {
       this.fail(err);
     }
     for (let c = 1; c < out.length; c++) out[c].set(ch0);
-    const dt = Date.now() - t0;
+    const dt = now() - t0;
     const budget = (ch0.length / sampleRate) * 1000;
     this.load += 0.05 * (dt / budget - this.load);
     if (this.telemetryOn && !this.failed && ++this.blocks % 6 === 0) {

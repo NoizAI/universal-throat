@@ -69,7 +69,7 @@ const LAX_SCHWA_BLEND: f64 = 0.28;
 /// Vowel-inherent spectral change (VISC, Nearey & Assmann 1986; Hillenbrand 1995) for
 /// connected English monophthongs longer than [`VISC_MIN_DUR`]: tense `/i u/` begin with a
 /// subtle centralized on-glide (`[ɪi, ʊu]`) over their first 30%, while lax/open monophthongs
-/// (`/ɪ ɛ æ ʌ ɑ ɔ ʊ/`) hold their core target for 56% and then glide gently toward central
+/// (`/ɪ ɛ æ ʌ ɑ ɔ ʊ/`) glide through a 56% midpoint toward central
 /// schwa plus half that share toward the following vowel on tongue body and jaw.
 const VISC_MIN_DUR: f64 = 0.085;
 const VISC_BLEND: f64 = 0.16;
@@ -1002,11 +1002,21 @@ fn plan_timed_inner<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanO
                         if let Some(x) = v.get(ArticKey::TbX) { v.set(ArticKey::TbX, x + 0.35); }
                     }
                     "ʊ\u{031F}" => {
-                        let foot_shift = if mouth_offglide { 0.175 * (1.0 - body.weights()[0].1) } else { 0.175 };
-                        if let Some(x) = v.get(ArticKey::TbX) { v.set(ArticKey::TbX, x + foot_shift); }
-                        if let Some(x) = v.get(ArticKey::Jaw) { v.set(ArticKey::Jaw, x - foot_shift); }
-                        if let Some(x) = v.get(ArticKey::LipProt) { v.set(ArticKey::LipProt, x + 0.175); }
-                        if let Some(x) = v.get(ArticKey::LipAp) { v.set(ArticKey::LipAp, x - 0.175); }
+                        if body.preset() == Some(BodyName::Female) && !s.glide_from {
+                            // Female monophthong FOOT (/ʊ/: "good", "book", "Pure") does not take
+                            // the male forward/closed Extra FOOT pinch (which trapped female F1 -97 Hz
+                            // and LipProt at 1.575); open jaw/lips and back tongue slightly instead.
+                            if let Some(x) = v.get(ArticKey::TbX) { v.set(ArticKey::TbX, clamp(x - 0.005, 1.2, 5.4)); }
+                            if let Some(x) = v.get(ArticKey::Jaw) { v.set(ArticKey::Jaw, clamp(x + 0.025, -0.1, 2.6)); }
+                            if let Some(x) = v.get(ArticKey::LipProt) { v.set(ArticKey::LipProt, clamp(x - 0.175, -0.1, 1.5)); }
+                            if let Some(x) = v.get(ArticKey::LipAp) { v.set(ArticKey::LipAp, clamp(x - 0.015, 0.02, 1.8)); }
+                        } else {
+                            let foot_shift = if mouth_offglide { 0.175 * (1.0 - body.weights()[0].1) } else { 0.175 };
+                            if let Some(x) = v.get(ArticKey::TbX) { v.set(ArticKey::TbX, x + foot_shift); }
+                            if let Some(x) = v.get(ArticKey::Jaw) { v.set(ArticKey::Jaw, x - foot_shift); }
+                            if let Some(x) = v.get(ArticKey::LipProt) { v.set(ArticKey::LipProt, x + 0.175); }
+                            if let Some(x) = v.get(ArticKey::LipAp) { v.set(ArticKey::LipAp, x - 0.175); }
+                        }
                     }
                     "ə\u{031F}" => {
                         if let Some(x) = v.get(ArticKey::TbX) { v.set(ArticKey::TbX, x - 0.3); }
@@ -1046,6 +1056,16 @@ fn plan_timed_inner<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanO
                 && let Some(d) = s.def.as_mut()
             {
                 d.targets.set(ArticKey::LipWidth, POSTALVEOLAR_FRICTION_WIDTH);
+            }
+            // Spoken-female dark /ɫ/ backing: lowers female dark-L F2 (+556 Hz bias) toward ~1.1 kHz
+            // without touching male, clear /l/, typed IPA, or singing.
+            if spoken && o.english_speech && !o.ipa_input && s.ipa == "ɫ"
+                && body.preset() == Some(BodyName::Female)
+                && let Some(d) = s.def.as_mut()
+            {
+                if let Some(x) = d.targets.get(ArticKey::TbX) { d.targets.set(ArticKey::TbX, x - 0.25); }
+                if let Some(y) = d.targets.get(ArticKey::TbY) { d.targets.set(ArticKey::TbY, y - 0.18); }
+                if let Some(j) = d.targets.get(ArticKey::Jaw) { d.targets.set(ArticKey::Jaw, j + 0.08); }
             }
             if let (Some(d), Some(af)) = (s.def.as_mut(), affine.as_ref()) {
                 if af.rhotic_curl != 1.0 && s.ipa == "ɹ" {
@@ -1097,6 +1117,27 @@ fn plan_timed_inner<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanO
                 segs[i + 1].dur = total * 0.45;
                 if let Some(ih) = ih_v {
                     segs[i + 1].vowel = Some(ih);
+                }
+            }
+        }
+        // Phase 2 P0 connected spoken-female rounded-vowel lip relaxation (0.82x on connected
+        // female English reading only, leaving citation words, /aʊ/ offglide, male, and singing untouched).
+        let is_connected_female = o.english_speech && !o.ipa_input && body.preset() == Some(BodyName::Female) && segs.iter().filter(|s| s.word_end).count() >= 2;
+        if is_connected_female && affine.as_ref().is_none_or(|af| (af.lip_round - 1.0).abs() < 1e-6) {
+            for s in &mut segs {
+                if s.glide_from && base_of(s.ipa) == "ʊ" {
+                    continue;
+                }
+                // Preserve full lip rounding on inherently rounded / rhotic nuclei (/ɝ o u ɔ ʊ/).
+                if matches!(base_of(s.ipa), "ɝ" | "o" | "u" | "ɔ" | "ʊ") {
+                    continue;
+                }
+                let Some(v) = s.vowel.as_mut() else { continue };
+                if let Some(lp) = v.get(ArticKey::LipProt) {
+                    v.set(ArticKey::LipProt, clamp(lp * 0.82, -0.1, 1.5));
+                }
+                if let Some(lw) = v.get(ArticKey::LipWidth) {
+                    v.set(ArticKey::LipWidth, clamp(1.0 - (1.0 - lw) * 0.82, 0.04, 1.0));
                 }
             }
         }
@@ -1198,6 +1239,7 @@ fn plan_timed_inner<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanO
         //    or onset /ɹ/.
         if o.english_speech {
             const DH_CURL_DOM: &[ArticKey] = &[ArticKey::TtX, ArticKey::TtY, ArticKey::TtCurl];
+            const L_DARK_CURL_DOM: &[ArticKey] = &[ArticKey::TtX, ArticKey::TtY, ArticKey::TtCurl, ArticKey::Lateral, ArticKey::TbX, ArticKey::TbY];
             const W_SPOKEN_DOM: &[ArticKey] = &[ArticKey::LipAp, ArticKey::LipProt, ArticKey::LipWidth, ArticKey::TbX, ArticKey::TbY, ArticKey::TtCurl];
             const PRE_R_EH_HEIGHT_BLEND: f64 = 0.65;
             const PRE_R_IH_HEIGHT_BLEND: f64 = 0.65;
@@ -1322,6 +1364,26 @@ fn plan_timed_inner<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanO
                         d.targets.set(ArticKey::TbY, 6.4);
                         d.targets.set(ArticKey::Root, -0.35);
                         d.targets.set(ArticKey::LipProt, 0.3);
+                    }
+                }
+                // Connected English dark /ɫ/ after rhotic /ɝ ɚ ɹ/ ("curls", "world", "girl"):
+                // uncurl the blade so the preceding rhotic curl doesn't leak into the lateral.
+                // Connected English /ɝ/ F3 grounding: the calibrated female table sits at F3=2183 Hz
+                // (vs target 1929 Hz); lowering larynx by -0.20 pulls F3 down naturally without hurting
+                // tongue height or typed IPA.
+                if !o.ipa_input && segs[i].ipa.starts_with('ɝ') {
+                    if let Some(v) = segs[i].vowel.as_mut() {
+                        if let Some(l) = v.get(ArticKey::Larynx) { v.set(ArticKey::Larynx, clamp(l - 0.20, -1.4, 1.4)); }
+                    }
+                }
+                if !o.ipa_input
+                    && !segs[i].word_end
+                    && (segs[i].ipa.starts_with('ɝ') || segs[i].ipa.starts_with('ɚ') || segs[i].ipa == "ɹ")
+                    && segs[i + 1].ipa == "ɫ"
+                {
+                    if let Some(d) = segs[i + 1].def.as_mut() {
+                        d.targets.set(ArticKey::TtCurl, 0.0);
+                        d.dominant = L_DARK_CURL_DOM;
                     }
                 }
                 let same_word_coda_r = segs[i].vowel.is_some()
@@ -1605,8 +1667,13 @@ fn plan_timed_inner<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanO
                             tg.set(k, dst);
                         }
                     }
-                    let t_start = times[i].t0 + 0.56 * vdur;
-                    gestures.push(Gesture::new(t_start, times[i].t1, 0.045, 0.030, 1.3, tg).label("visc-off"));
+                    // Gesture::t0 ends the rise. A fixed 45 ms lead began
+                    // almost at vowel onset on a 90 ms nucleus and froze
+                    // its tail. Centre the rise at 56% and use the late
+                    // measurement point of Fox & Jacewicz (2009) as its end.
+                    let late = times[i].t0 + 0.80 * vdur;
+                    let rise = 2.0 * (0.80 - 0.56) * vdur;
+                    gestures.push(Gesture::new(late, times[i].t1, rise, 0.030, 1.3, tg).label("visc-off"));
                 }
             }
         }
@@ -1739,7 +1806,11 @@ fn plan_timed_inner<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanO
                     && let Some(vt) = nv.vowel.as_ref()
                     && matches!(base_of(nv.ipa), "i" | "ɪ" | "e" | "ɛ" | "æ")
                 {
-                    let fx = js_min(3.55, js_max(3.25, vt.get(ArticKey::TbX).unwrap_or(3.25)));
+                    let fx = if base_of(nv.ipa) == "ɪ" {
+                        js_min(2.90, js_max(2.65, vt.get(ArticKey::TbX).unwrap_or(2.85) - 0.45))
+                    } else {
+                        js_min(3.55, js_max(3.25, vt.get(ArticKey::TbX).unwrap_or(3.25)))
+                    };
                     tg.set(ArticKey::TbX, fx);
                     velar_front_x = Some(fx);
                 }
@@ -1823,11 +1894,14 @@ fn plan_timed_inner<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanO
                     }
                 } else {
                     // Lighter, faster alveolar tap reads less like /d/ (experiment 109).
+                    // Connected English reading aims closer to contact (0.08 drop, 6.0 speed) so
+                    // 20 ms flaps seal briefly instead of passing through as open vowels.
                     let mut tg = def.targets;
+                    let (drop, tspd) = if reading_english { (0.08, 6.0) } else { (TAP_CONTACT_DROP, TAP_SPEED) };
                     if let Some(v) = tg.get(ArticKey::TtY) {
-                        tg.set(ArticKey::TtY, v - TAP_CONTACT_DROP);
+                        tg.set(ArticKey::TtY, v - drop);
                     }
-                    add_oral(&tg, t0, t1, TAP_SPEED * fast, def.ipa)
+                    add_oral(&tg, t0, t1, tspd * fast, def.ipa)
                 }
             }
             Manner::Trill => {
@@ -2000,6 +2074,17 @@ fn plan_timed_inner<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanO
                     };
                     a = js_max(times[i - 1].t0 + 0.02, t0 - lead);
                     fric_speed = 1.45;
+                } else if reading_english
+                    && connected_en
+                    && !o.ipa_input
+                    && o.body.body().open_phase >= 0.02
+                    && def.ipa == "s"
+                    && prev_seg.is_some_and(|p| p.vowel.is_some() || p.def.as_ref().is_some_and(|d| matches!(d.manner, Manner::Approximant | Manner::Lateral | Manner::Nasal)))
+                {
+                    // Seamless vowel/sonorant -> /s/ aerodynamic handoff: form the alveolar
+                    // tongue-tip groove 14 ms early so frication rises out of the same airstream.
+                    a = js_max(times[i - 1].t0 + 0.02, t0 - 0.014);
+                    fric_speed = 1.45;
                 }
                 // /j/ after /v/ ("view"): the glide's 24 ms early start plus its 30 ms ramp
                 // moves the palate while the lips are still closing. That closure is the
@@ -2025,6 +2110,21 @@ fn plan_timed_inner<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanO
                     b = js_max(t0 + 0.010, b - 0.002);
                 }
                 add_oral(&def.targets, from, b, fric_speed * fast, def.ipa);
+                // After a rounded vowel ("view stunned", "two stops"), unround and open the lips
+                // cleanly onto /s/ so /u/ rounding doesn't drop /s/ into postalveolar /ʃ/.
+                if reading_english
+                    && connected_en
+                    && !o.ipa_input
+                    && o.body.body().open_phase >= 0.02
+                    && def.ipa == "s"
+                    && prev_seg.is_some_and(|p| matches!(base_of(p.ipa), "u" | "ʊ" | "oʊ" | "ɔ" | "ɔɪ" | "aʊ"))
+                {
+                    let mut unround = ArticPatch::default();
+                    unround.set(ArticKey::LipProt, 0.02);
+                    unround.set(ArticKey::LipWidth, 0.68);
+                    unround.set(ArticKey::LipAp, 0.78);
+                    add_oral(&unround, js_max(times[i - 1].t0 + 0.020, t0 - 0.022), b, 2.5 * fast, "s-unround");
+                }
                 if clear_bilab_lab {
                     for g in &mut gestures[seg_first_gesture..] {
                         if g.targets.has(ArticKey::Labiodental) {
@@ -2291,8 +2391,13 @@ fn plan_timed_inner<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanO
                         })
                 });
                 if spoken && o.english_speech && def.manner == Manner::Fricative && prev_sonorant {
-                    from = t0;
-                    ramp_in = 0.025;
+                    if reading_english && connected_en && !o.ipa_input && o.body.body().open_phase >= 0.02 && def.ipa == "s" {
+                        from = t0 + 0.004;
+                        ramp_in = 0.032;
+                    } else {
+                        from = t0;
+                        ramp_in = 0.025;
+                    }
                 }
                 if spoken && def.manner == Manner::Fricative && prev_seg.and_then(|p| p.def.as_ref()).is_some_and(|p| homorganic_stop_fricative(p, def)) {
                     let after_nasal_stop = o.english_speech
@@ -4378,6 +4483,35 @@ fn rhotic_shares_juncture_lead(left: Option<&PhraseInput>, right: &PhraseInput, 
 /// Keep both segment durations and the second stop's complete breath-to-release sequence.
 fn gap_after_phrase(p: &PhraseInput, next: Option<&PhraseInput>, timing: Timing, o: &PlanOptions) -> f64 {
     let pause = p.pause.unwrap_or(0.25);
+    if o.english_speech
+        && !o.ipa_input
+        && o.sung != Some(true)
+        && o.open_end != Some(true)
+        && o.body.body().open_phase >= 0.02
+        && p.intonation == Some(Intonation::Flat)
+        && pause > 0.045
+        && pause <= 0.145
+        && p.segments.last().is_some_and(|s| is_vowel(&s.ipa, o.body))
+        && next.and_then(|n| n.segments.first()).is_some_and(|s| matches!(base_of(&s.ipa), "s" | "ʃ" | "f" | "θ"))
+    {
+        // A female vowel -> voiceless-fricative Flat juncture ("view | stunned") has no vowel
+        // hiatus; trimming the 140 ms + 40 ms lead down to a 15 ms transition keeps connected airflow seamless.
+        return -0.025;
+    }
+    if o.english_speech
+        && !o.ipa_input
+        && o.sung != Some(true)
+        && o.open_end != Some(true)
+        && o.body.body().open_phase >= 0.02
+        && p.intonation == Some(Intonation::Flat)
+        && pause == 0.0
+        && p.segments.last().is_some_and(|s| matches!(base_of(&s.ipa), "z" | "s" | "v" | "n" | "l" | "ɫ" | "m" | "ɹ"))
+        && next.and_then(|n| n.segments.first()).is_some_and(|s| matches!(base_of(&s.ipa), "h" | "s" | "ʃ" | "f" | "θ" | "v" | "ð"))
+    {
+        // A female consonant -> fricative/h Flat juncture ("poodles | have") keeps a smooth 18 ms
+        // connected flow instead of dropping to a 40 ms dead silence hole.
+        return -0.022;
+    }
     if !o.english_speech || o.sung == Some(true) || o.open_end == Some(true) || p.intonation != Some(Intonation::Flat) || pause != 0.0 {
         return pause;
     }
@@ -4436,6 +4570,7 @@ pub fn plan_phrases(phrases: &[PhraseInput], o: &PlanOptions) -> Plan {
     let mut t = o.t0;
     let mut chain_origin = t;
     let mut reset = false;
+    let mut prev_gap = 1.0;
     for (i, p) in phrases.iter().enumerate() {
         let tone = p.intonation.unwrap_or(Intonation::Statement);
         let mut opts = PlanOptions { t0: t, intonation: Some(tone), onset_reset: reset && o.english_speech, ..o.clone() };
@@ -4457,11 +4592,13 @@ pub fn plan_phrases(phrases: &[PhraseInput], o: &PlanOptions) -> Plan {
             opts.question_chain = phrases[b].intonation == Some(Intonation::Question);
             opts.onset_reset = false;
         }
-        if i > 0 && phrases[i - 1].intonation == Some(Intonation::Flat) && phrases[i - 1].pause.unwrap_or(0.25) < 0.05 {
+        if i > 0 && phrases[i - 1].intonation == Some(Intonation::Flat) && prev_gap < 0.05 {
             opts.short_juncture = true;
         }
         let timing = plan_utterance_into(&p.segments, &opts, Some(&mut all), share_r_lead(i));
-        t = timing.end + gap_after_phrase(p, phrases.get(i + 1), timing, o);
+        let gap = gap_after_phrase(p, phrases.get(i + 1), timing, o);
+        t = timing.end + gap;
+        prev_gap = gap;
         all.end = timing.end;
         reset = tone == Intonation::Continuation;
     }

@@ -32,6 +32,10 @@ __pycache__/
 *.ckpt
 *.safetensors
 *.onnx
+tools/voice-clone/vowel_jacobian_cal*.json
+tools/voice-clone/wave32b_anchor_cal.json
 
 # duet shows (?show=<id>) are made locally and are never published: often covers of songs we have no rights to
 public/shows/
+# local audition comparison pages pointing at gitignored public/shows/ audio
+public/compare-*.html

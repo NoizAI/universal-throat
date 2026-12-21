@@ -15,15 +15,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 import torch
 
-try:
-    import jieba.posseg as _jieba_psg
-    from misaki.zh_frontend import ZHFrontend as _ZHFrontend
-    _HAS_ZHF = True
-except Exception:
-    _jieba_psg = None
-    _ZHFrontend = None
-    _HAS_ZHF = False
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
@@ -67,6 +58,32 @@ UNFOLD_Y = {"ia": ("j", "a"), "iɛ": ("j", "ɛ"), "iɑ": ("j", "ɑ"), "iaʊ̠": 
 UNFOLD_W = {"u̠a": ("w", "a"), "u̠ɔ": ("w", "ɔ"), "u̠ɑ": ("w", "ɑ"), "u̠ə": ("w", "ə"), "u̠aɪ": ("w", "aɪ"), "u̠eɪ": ("w", "eɪ")}
 OPEN_HIATUS_NUCS = {"əɝ", "aɝ", "ɤ", "a", "ɑ", "aɪ", "aʊ̠", "əʊ̠", "ə"}
 FUNC_WORDS = set("的了在和并是把着过给对从向为而与也就都还能可有这那地得")
+
+# Phase-4 physical recalibration overlay for Prosody-ZH v3.5 (32D CMA-ES moderated blend)
+ZH_P4_PROFILE_PATCH_F = {
+    "oralScale": 0.9676, "pharynxScale": 0.9692, "larynxOffset": -0.3408, "epilarynx": 0.6613,
+    "oqDelta": -0.1852, "sheenScale": 0.1, "constrictionNoiseScale": 0.4604, "brightness": 0.1468,
+    "wallMassScale": 0.713, "tracheaAreaScale": 1.2929, "sibilantBandScale": 1.1854, "oralMucosa": 0.8101,
+    "pharynxWallR": 0.6452, "lipRadiation": 1.5135, "zipperWedgeMs": 0.2428, "returnFilletMs": 0.0773,
+    "skew2": 0.5764, "openSkew": 1.4451, "tailOq": -0.1846, "oqDyn": 1.6677,
+    "thermalLossScale": 1.0415, "nasalCoupling": 1.0169,
+    "openAspLow": 0.02, "openAspiration": 0.0436, "posteriorGap": 0.029, "directivityDb": 0.3544,
+    "chestTilt": -0.099, "lipBaffle": 0.3654, "subglottalCouple": 0.274, "mucosaR": 0.8599,
+    "pharynxAreaScale": 0.7756, "oralAreaTaper": 0.1486,
+}
+ZH_P4_PROFILE_PATCH_M = {
+    "oralScale": 1.001, "pharynxScale": 1.0358, "larynxOffset": -0.1494, "epilarynx": 0.8227,
+    "oqDelta": -0.1307, "sheenScale": 0.5556, "constrictionNoiseScale": 0.5648, "brightness": 0.2515,
+    "wallMassScale": 1.017, "tracheaAreaScale": 1.3069, "sibilantBandScale": 1.0814, "oralMucosa": 0.4585,
+    "pharynxWallR": 0.6968, "lipRadiation": 1.4468, "zipperWedgeMs": 0.3321, "returnFilletMs": 0.123,
+    "skew2": 0.6463, "openSkew": 1.4549, "tailOq": -0.0753, "oqDyn": 1.4625,
+    "thermalLossScale": 0.7718, "nasalCoupling": 0.9284,
+    "openAspLow": 0.1625, "openAspiration": 0.1065, "posteriorGap": 0.0248, "directivityDb": 0.6839,
+    "chestTilt": -0.2219, "lipBaffle": 0.6791, "subglottalCouple": 0.6348, "mucosaR": 0.7161,
+    "pharynxAreaScale": 0.7758, "oralAreaTaper": 0.0351,
+}
+MODAL_PARTICLES = set("吧吗呢啊呀啦嘛哟哦罢")
+REDUPL_VERBS = set("散看听试走想聊洗帮笑玩坐歇说写读跑游唱跳问等找查数摸闻尝算画")
 ERHUA_AFTER = set("哪这那")
 ER_SYLLABLE_AFTER = set("女婴孤幼男健宠胎孙侄托")
 ER_PREFIX_FOLLOW = set("童女子歌科媳孙戏话")
@@ -228,6 +245,10 @@ class MandarinLexiconPy:
                     for ti in range(k, max(k, m - 1)):
                         pys[ti] = set_tone(pys[ti], 2)
                     k = max(m, k + 1)
+                # Reduplicated verb neutral tone (e.g. 散散步, 看看, 试试 -> second syllable tone 5)
+                for k in range(1, len(run)):
+                    if run[k] == run[k - 1] and run[k] in REDUPL_VERBS and pys[k]:
+                        pys[k] = set_tone(pys[k], 5)
 
                 # Build syllable dicts with fixed 儿童 erhua guard
                 for k, (ch, py, is_ph, we) in enumerate(zip(run, pys, from_ph, w_ends)):
@@ -266,63 +287,6 @@ class MandarinLexiconPy:
         return syls
 
 
-def _zhf_text_to_syllables(zhf, text: str):
-    """Use Kokoro-82M-v1.1-zh ZHFrontend (jieba POS + polyphone + tone sandhi) when available."""
-    syls = []
-    for seg in re.findall(r"[\u4e00-\u9fff]+|[^\u4e00-\u9fff]+", text):
-        if "\u4e00" <= seg[0] <= "\u9fff":
-            seg_cut = [(w.word, w.flag) for w in _jieba_psg.lcut(seg)]
-            seg_cut = zhf.tone_modifier.pre_merge_for_modify(seg_cut)
-            for wi, (word, pos) in enumerate(seg_cut):
-                inis, fins = zhf._get_initials_finals(word)
-                if word == "地":
-                    next_pos = seg_cut[wi + 1][1] if wi + 1 < len(seg_cut) else None
-                    if next_pos is None or next_pos[0] in ("n", "j", "s", "f"):
-                        inis, fins = ["d"], ["i4"]
-                pys_raw = []
-                for ini, fin in zip(inis, fins):
-                    f_clean = fin.replace("iii", "i").replace("ii", "i").replace("iou", "iu").replace("uei", "ui").replace("uen", "un")
-                    pys_raw.append(ini + f_clean)
-                try:
-                    pys_mod = zhf.tone_modifier.modified_tone(word, pos, pys_raw)
-                except Exception:
-                    pys_mod = pys_raw
-                for ci, (ch, ini, fin, pym) in enumerate(zip(word, inis, fins, pys_mod)):
-                    t = int(pym[-1]) if pym and pym[-1].isdigit() else (int(fin[-1]) if fin and fin[-1].isdigit() else 5)
-                    f_base = fin.rstrip("12345").replace("iii", "i").replace("ii", "i")
-                    if ini == "":
-                        if f_base == "i": py_use = f"yi{t}"
-                        elif f_base == "in": py_use = f"yin{t}"
-                        elif f_base == "ing": py_use = f"ying{t}"
-                        elif f_base.startswith("i"): py_use = f"y{f_base[1:]}{t}"
-                        elif f_base == "u": py_use = f"wu{t}"
-                        elif f_base.startswith("u"): py_use = f"w{f_base[1:]}{t}"
-                        elif f_base.startswith("v"): py_use = f"yu{f_base[1:]}{t}"
-                        else: py_use = f"{f_base}{t}"
-                    else:
-                        f_norm = f_base.replace("iou", "iu").replace("uei", "ui").replace("uen", "un")
-                        if ini in ("j", "q", "x") and f_norm.startswith("v"):
-                            f_norm = "u" + f_norm[1:]
-                        py_use = f"{ini}{f_norm}{t}"
-                    parts = py_to_segs(py_use, t)
-                    if parts is None:
-                        continue
-                    onset, nuc, coda = parts
-                    syls.append({
-                        "text": ch, "onset": onset, "nucleus": nuc, "coda": coda,
-                        "tone": t, "wordEnd": (ci == len(word) - 1), "phraseEnd": False,
-                    })
-        else:
-            if any(c in PUNCT_BREAK for c in seg) and syls:
-                syls[-1]["phraseEnd"] = True
-    if syls:
-        syls[-1]["phraseEnd"] = True
-    for i in range(len(syls) - 1):
-        if not syls[i]["phraseEnd"] and syls[i]["tone"] == 3 and syls[i + 1]["tone"] == 3:
-            syls[i]["tone"] = 2
-    return syls
-
-
 class MandarinProsodyEngine:
     def __init__(self, ckpt_path: str = DEFAULT_CKPT, device: str = "auto"):
         if device == "auto":
@@ -338,8 +302,7 @@ class MandarinProsodyEngine:
             self.device = torch.device(device if (device != "cuda" or torch.cuda.is_available()) else "cpu")
         self.lock = threading.Lock()
         self.lex = MandarinLexiconPy()
-        self.zhf = _ZHFrontend() if _HAS_ZHF else None
-        self.g2p_name = "zh_frontend_v1.1" if self.zhf is not None else "mandarin_lexicon"
+        self.g2p_name = "mandarin_lexicon"
         self.ckpt_path = ckpt_path
         ck = torch.load(ckpt_path, map_location="cpu", weights_only=False)
         self.version = int(ck.get("version", 1))
@@ -430,13 +393,6 @@ class MandarinProsodyEngine:
         return torch.from_numpy(bert_arr).unsqueeze(0).to(self.device)
 
     def _text_to_syllables(self, text: str):
-        if self.zhf is not None:
-            try:
-                syls = _zhf_text_to_syllables(self.zhf, text)
-                if syls:
-                    return syls
-            except Exception:
-                pass
         return self.lex.text_to_syllables(text)
 
     def plan_phrases_and_meta(self, text: str, female: bool, f0_req: float = 0.0):
@@ -642,7 +598,10 @@ class MandarinProsodyEngine:
                     base_d = (0.154 if is_diph else 0.138) * nuc_sc - glide_sub
                 stretch = 1.09 if lengthen else (1.16 if last else 1.0)
                 rhy_mul = float(np.exp(np.clip(a_dur_f * dur_nuc_zm[i], -0.22, 0.26)))
-                nuc_d = float(np.clip(base_d * stretch * rhy_mul, 0.058 if t == 5 else 0.090, 0.30))
+                is_final_modal = last and t == 5 and (s["text"] in MODAL_PARTICLES)
+                if is_final_modal:
+                    stretch *= 0.86
+                nuc_d = float(np.clip(base_d * stretch * rhy_mul, 0.056 if t == 5 else 0.090, 0.30))
                 segs.append({"ipa": rem_ipa, "dur": round(nuc_d, 4), "stress": 0 if t == 5 else 1})
 
                 st_pts = [v * tone_sc for v in tone_st_curve(t, last, prev_t, next_t)]
@@ -658,7 +617,11 @@ class MandarinProsodyEngine:
                     br_center = float(cfg.get("br_center", 1.04))
                     br_gain = float(cfg.get("br_gain", 0.22))
                     br_t = br_center + br_gain * float(br_p[i, 0]) + 0.35 * (br_arch - 1.02)
-                    br_val = round(float(np.clip(br_t, 0.68, 1.38)), 4)
+                    if is_final_modal:
+                        br_t *= 0.78
+                    elif t == 5:
+                        br_t *= 0.86
+                    br_val = round(float(np.clip(br_t, 0.62, 1.38)), 4)
                 else:
                     is_func = (s["text"] in FUNC_WORDS) and (not s["phraseEnd"])
                     if t == 5:
@@ -855,8 +818,9 @@ class MandarinProsodyEngine:
             "override": ov,
         }
         female_req = bool(req.get("female", f0_base > 145.0))
-        pp = self.cfg.get("profile_patch_f" if female_req else "profile_patch_m")
-        if isinstance(pp, dict) and pp:
+        pp = dict(self.cfg.get("profile_patch_f" if female_req else "profile_patch_m") or {})
+        pp.update(ZH_P4_PROFILE_PATCH_F if female_req else ZH_P4_PROFILE_PATCH_M)
+        if pp:
             resp["profilePatch"] = pp
         return resp
 

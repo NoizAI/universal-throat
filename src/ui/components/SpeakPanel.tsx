@@ -175,7 +175,7 @@ export function SpeakRight() {
   const latinLang = useLatinLang((s) => s.lang);
   const setLatinLang = useLatinLang((s) => s.setLang);
   // kept in a store, so the plugin saves them with the project and reads them on the audio thread
-  const { text, ipa, lang, rate, spokenProfile, emotion, edit, setSpokenProfile, setEmotion, resetTuning } = useSpeech();
+  const { text, ipa, lang, rate, spokenProfile, emotion, emotionIntensity, edit, setSpokenProfile, setEmotion, setEmotionIntensity, resetTuning } = useSpeech();
   const setText = (v: string) => edit({ text: v });
   const setIpa = (v: boolean) => edit({ ipa: v });
   const setRate = (v: number) => edit({ rate: v });
@@ -219,7 +219,7 @@ export function SpeakRight() {
       await start();
       // the audio didn't start (the error shows on the bar): speaking would only light Stop
       if (!useStore.getState().started) return;
-      await speakText(text, { ipa, lang, body, rate, f0, emotion });
+      await speakText(text, { ipa, lang, body, rate, f0, emotion, emotionIntensity });
     } finally {
       setBusy(false);
     }
@@ -266,6 +266,18 @@ export function SpeakRight() {
             ]}
             onChange={(v) => setEmotion(v as Emotion)}
           />
+        )}
+        {!inPlugin && !ipa && lang === "en" && emotion !== "neutral" && (
+          <div className="act-slider">
+            <Slider
+              label="Intensity"
+              value={emotionIntensity}
+              min={0}
+              max={1.5}
+              onChange={setEmotionIntensity}
+              format={(v) => `${Math.round(v * 100)}%`}
+            />
+          </div>
         )}
         <div className="act-slider">
           <Slider label="Rate" value={rate} min={0.5} max={1.8} onChange={setRate} format={(v) => `${v.toFixed(2)}×`} />

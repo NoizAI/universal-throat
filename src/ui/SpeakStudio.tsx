@@ -12,26 +12,28 @@ import { presetOf, PRESETS, speakingF0 } from "./body.ts";
 import type { BodyName } from "../worklet/protocol.ts";
 import {
   CLONED_VOICE_PRESETS,
-  DEFAULT_VOICE_TWEAKS,
+  DEFAULT_ENGLISH_PRESET_ID,
+  JAPANESE_VOICE_PRESETS,
   MANDARIN_VOICE_PRESETS,
   addCustomVoicePreset,
-  applyVoiceTweaks,
   cloneVoiceFromClips,
+  defaultEnglishPresetId,
+  defaultJapanesePresetId,
   defaultMandarinPresetId,
+  deleteChcv8Voice,
   formatCloneDiagnostics,
   getCustomVoicePresets,
   isEnglishClonePreset,
+  isJapaneseVoicePreset,
   isMandarinVoicePreset,
-  parseVoiceProfileJson,
+  morphedPresetF0,
+  pollChcv8CloneStatus,
   presetBodyMix,
   removeCustomVoicePreset,
-  setBuiltinVoiceTweaks,
   subscribeCustomVoices,
   updateCustomVoicePreset,
   voicePresetById,
-  type CloneAudioClip,
   type VoicePresetItem,
-  type VoiceTweaks,
 } from "./voicePresets.ts";
 import { BodyPad } from "./components/BodyPad.tsx";
 import { AnatomyView } from "./components/AnatomyView.tsx";
@@ -42,7 +44,6 @@ import { speechInfo, speechSlots, speechWords } from "./components/SpeakPanel.ts
 import {
   currentPlan,
   DEFAULT_PLANNER_TUNING,
-  LEGACY_TUNING,
   onPlan,
   preloadEnglishDict,
   READING_RATE,
@@ -78,7 +79,7 @@ const QUICK_CONSONANTS = ["p", "b", "t", "d", "k", "g", "f", "v", "θ", "ð", "s
 const LED_COUNT = 14;
 
 /** Live glowing coral waveform oscilloscope reading real-time audio from `engine.analyserScope`. */
-function LiveWaveCanvas({ color }: { color: string }) {
+function LiveWaveCanvas({ color, gridColor }: { color: string; gridColor: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;
@@ -101,7 +102,7 @@ function LiveWaveCanvas({ color }: { color: string }) {
       ctx.clearRect(0, 0, w, h);
 
       // Faint zero-crossing gridline
-      ctx.strokeStyle = "rgba(255, 107, 129, 0.14)";
+      ctx.strokeStyle = gridColor;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(0, h / 2);
@@ -165,7 +166,7 @@ function LiveWaveCanvas({ color }: { color: string }) {
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [color]);
+  }, [color, gridColor]);
 
   return <canvas ref={ref} className="st-wave-canvas" aria-label="Live audio waveform oscilloscope" />;
 }
@@ -213,6 +214,9 @@ function VarSlider({ label, title, value, defaultVal, min, max, step, display, r
 
 export function SpeakStudio() {
   const started = useStore((s) => s.started);
+  const startError = useStore((s) => s.startError);
+  const lightAudio = useStore((s) => s.lightAudio);
+  const overloaded = useStore((s) => s.overloaded);
   const volume = useStore((s) => s.volume);
   const setVolume = useStore((s) => s.setVolume);
   const body = useStore((s) => s.body);
@@ -225,53 +229,35 @@ export function SpeakStudio() {
   const uiLang = useUiLang();
   const t = uiText(uiLang);
 
-  const { text, ipa, lang, rate, spokenProfile, voicePresetId, emotion, tuning, accent, phraseTaper, edit, setSpokenProfile, setVoicePreset, setEmotion, setTuning, setPlanner, resetTuning } = useSpeech();
+  const { text, ipa, lang, rate, voicePresetId, emotion, emotionIntensity, tuning, accent, phraseTaper, edit, setVoicePreset, setEmotion, setEmotionIntensity, setTuning, setPlanner, resetTuning } = useSpeech();
 
   const [busy, setBusy] = useState(false);
-  const [live, setLive] = useState({ speaking: false, rms: 0, f0: 0, voicing: 0, clock: 0, load: 0 });
+  const [live, setLive] = useState({ speaking: false, rms: 0, f0: 0, voicing: 0, clock: 0, load: 0, sampleRate: 48000, error: null as string | null });
+  const speakSeqRef = useRef(0);
+  const [customPresets, setCustomPresets] = useState<readonly VoicePresetItem[]>(() => getCustomVoicePresets());
+  const [cloneOpen, setCloneOpen] = useState(false);
+  const [cloneFiles, setCloneFiles] = useState<File[]>([]);
+  const [cloneName, setCloneName] = useState("");
+  const [cloneMode, setCloneMode] = useState<"fast" | "refine">("fast");
+  const [cloneBusy, setCloneBusy] = useState(false);
+  const [cloneStatus, setCloneStatus] = useState<string | null>(null);
+  const [cloneError, setCloneError] = useState<string | null>(null);
+  const cloneInputRef = useRef<HTMLInputElement>(null);
   const [trans, setTrans] = useState(currentPlan()?.transcription ?? "");
   const [tags, setTags] = useState<string[]>([]);
-  const [customVoices, setCustomVoices] = useState<readonly VoicePresetItem[]>(() => getCustomVoicePresets());
-  const [cloneOpen, setCloneOpen] = useState(false);
-  const [cloneBusy, setCloneBusy] = useState(false);
-  const [cloneSex, setCloneSex] = useState<"auto" | "female" | "male">("auto");
-  const [cloneStatus, setCloneStatus] = useState<string>("");
-  const [cloneMeta, setCloneMeta] = useState<{ id: string; durationSec: number; elapsedSec: number } | null>(null);
-  const [cloneErr, setCloneErr] = useState<string>("");
-  const [cloneDrag, setCloneDrag] = useState(false);
-  const [recording, setRecording] = useState(false);
-  const [recSec, setRecSec] = useState(0);
-  const [refAudio, setRefAudio] = useState<{ url: string; name: string } | null>(null);
-  const [refPlaying, setRefPlaying] = useState(false);
-  const [tweaks, setTweaks] = useState<VoiceTweaks>({ ...DEFAULT_VOICE_TWEAKS });
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const refAudioElRef = useRef<HTMLAudioElement | null>(null);
-  const recRef = useRef<{ recorder: MediaRecorder; stream: MediaStream; chunks: Blob[]; timer: number; t0: number } | null>(null);
-
-  useEffect(() => subscribeCustomVoices(() => setCustomVoices(getCustomVoicePresets())), []);
-  useEffect(() => () => {
-    const r = recRef.current;
-    if (r) {
-      window.clearInterval(r.timer);
-      r.stream.getTracks().forEach((t) => t.stop());
-      recRef.current = null;
-    }
-    if (refAudioElRef.current) {
-      refAudioElRef.current.pause();
-      refAudioElRef.current = null;
-    }
-  }, []);
-  useEffect(() => () => {
-    if (refAudio?.url) URL.revokeObjectURL(refAudio.url);
-  }, [refAudio]);
   // Default to `code` so the live vocal physics spec sits right beside the 3D wet CT anatomy!
   const [monitor, setMonitor] = useState<"code" | "score" | "airway" | "ipa">("code");
   const [padVowel, setPadVowel] = useState("ɑ");
   const [copied, setCopied] = useState(false);
 
+  useEffect(() => subscribeCustomVoices(() => setCustomPresets(getCustomVoicePresets())), []);
+
   useEffect(() => {
     preloadEnglishDict();
     edit({ text: EXAMPLES.en[0], ipa: false, lang: "en", rate: READING_RATE });
+    if (voicePresetId === "default" || !voicePresetById(voicePresetId)) {
+      pickVoicePreset(DEFAULT_ENGLISH_PRESET_ID);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -286,6 +272,8 @@ export function SpeakStudio() {
         voicing: t ? t.voicing : 0,
         clock: t ? t.clock : 0,
         load: engine.load,
+        sampleRate: engine.sampleRate,
+        error: engine.error,
       });
     }, 50);
     return () => clearInterval(id);
@@ -309,235 +297,158 @@ export function SpeakStudio() {
   const skipped = useMemo(() => (ipa ? skippedLines(text) : []), [ipa, text]);
   const realistic = view.style === "realistic";
   const bodyKey = presetOf(body);
-  const baseTuning = useMemo(() => (spokenProfile ? spokenDefaultsFor(body) : LEGACY_TUNING), [spokenProfile, body]);
-  const baseAccent = spokenProfile ? DEFAULT_PLANNER_TUNING.accent : 0.14;
-  const baseTaper = spokenProfile ? DEFAULT_PLANNER_TUNING.phraseTaper : 0.0;
-
-  const profileTag =
-    voicePresetId === "default" ? (spokenProfile ? "spoken_en" : "legacy") : `spoken_en:${voicePresetId}`;
+  const bodyCode = bodyKey ? `"${bodyKey}"` : `{ female: ${body.female.toFixed(2)}, child: ${body.child.toFixed(2)} }`;
+  const baseTuning = useMemo(() => spokenDefaultsFor(body), [body]);
+  const baseTaper = DEFAULT_PLANNER_TUNING.phraseTaper;
+  const profileTag = voicePresetId === "default" ? "spoken_en" : `spoken_en:${voicePresetId}`;
 
   const plainCode = useMemo(() => {
     return [
       `// UNIVERSAL THROAT · Vocal Physics Engine`,
-      `const voice = airway({ body: "${bodyKey}", profile: "${profileTag}", f0: ${Math.round(f0)}, rate: ${rate.toFixed(2)} });`,
+      `const voice = airway({ body: ${bodyCode}, profile: "${profileTag}", f0: ${Math.round(f0)}, rate: ${rate.toFixed(2)} });`,
       `voice.glottis({ chink: ${tuning.chinkScale.toFixed(2)}, oqOffset: ${tuning.oqOffset >= 0 ? "+" : ""}${tuning.oqOffset.toFixed(2)}, pToF0: ${tuning.f0PerCm.toFixed(2)}, sheen: ${tuning.sheenScale.toFixed(2)} });`,
       `voice.tract({ zeta: ${tuning.articZeta.toFixed(2)}, lipRad: ${tuning.lipRad.toFixed(2)}, wallDamp: ${tuning.wallDamping.toFixed(2)}, turb: ${tuning.turbScale.toFixed(2)} });`,
       `voice.prosody({ accent: ${accent.toFixed(2)}, endTaper: ${phraseTaper.toFixed(3)}, endRough: ${tuning.phraseRough.toFixed(2)} });`,
       `voice.speak(${JSON.stringify(text)}, { lang: "${ipa ? "ipa" : lang}" });`,
     ].join("\n");
-  }, [bodyKey, profileTag, f0, rate, tuning, accent, phraseTaper, text, ipa, lang]);
+  }, [bodyCode, profileTag, f0, rate, tuning, accent, phraseTaper, text, ipa, lang]);
 
   const pickVoicePreset = (id: string) => {
-    if (id === "default") {
-      setVoicePreset("default");
-      setSource({ f0: speakingF0(body) });
-      setPlanner({ accent: baseAccent });
-      edit({ rate: READING_RATE });
-      setTweaks({ ...DEFAULT_VOICE_TWEAKS });
-      return;
-    }
     const preset = voicePresetById(id);
     if (!preset) return;
-    setBody(presetBodyMix(preset));
     setVoicePreset(preset.id);
+    setBody(presetBodyMix(preset));
     setSource({ f0: preset.f0Hz });
     setPlanner({ accent: preset.accent });
     if (typeof preset.rate === "number" && Number.isFinite(preset.rate)) {
       edit({ rate: preset.rate });
     }
-    setTweaks(preset.tweaks ? { ...preset.tweaks } : { ...DEFAULT_VOICE_TWEAKS });
     if (started) engine.setVoiceProfile(preset.profile);
   };
 
-  const activeCustomPreset = useMemo(
-    () => customVoices.find((p) => p.id === voicePresetId),
-    [customVoices, voicePresetId],
-  );
   const activePresetItem = useMemo(
     () => (voicePresetId !== "default" ? voicePresetById(voicePresetId) : undefined),
-    [voicePresetId, customVoices],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [voicePresetId, customPresets],
   );
-  const activeCloneDiag = useMemo(() => {
-    if (!activePresetItem) return "";
-    const meta = cloneMeta && cloneMeta.id === activePresetItem.id ? cloneMeta : undefined;
-    return formatCloneDiagnostics(activePresetItem, meta);
-  }, [activePresetItem, cloneMeta]);
+  const defaultF0Val = Math.round(activePresetItem ? morphedPresetF0(activePresetItem, body) : speakingF0(body));
+  const baseAccent = activePresetItem ? activePresetItem.accent : DEFAULT_PLANNER_TUNING.accent;
 
-  const applyLiveTweaks = (next: VoiceTweaks) => {
-    setTweaks(next);
-    if (!activePresetItem) return;
-    const base = activePresetItem.baseProfile ?? activePresetItem.profile;
-    const prof = applyVoiceTweaks(base, next);
-    if (activeCustomPreset) {
-      updateCustomVoicePreset(activeCustomPreset.id, { profile: prof, tweaks: next });
-    } else {
-      setBuiltinVoiceTweaks(activePresetItem.id, next);
-    }
-    if (started) engine.setVoiceProfile(prof);
-  };
-
-  const toggleRefPlayback = () => {
-    if (!refAudio) return;
-    if (refPlaying && refAudioElRef.current) {
-      refAudioElRef.current.pause();
-      refAudioElRef.current.currentTime = 0;
-      setRefPlaying(false);
-      return;
-    }
-    if (live.speaking) stopSpeaking();
-    if (!refAudioElRef.current) {
-      refAudioElRef.current = new Audio();
-      refAudioElRef.current.onended = () => setRefPlaying(false);
-      refAudioElRef.current.onerror = () => setRefPlaying(false);
-    }
-    refAudioElRef.current.src = refAudio.url;
-    refAudioElRef.current.currentTime = 0;
-    setRefPlaying(true);
-    void refAudioElRef.current.play().catch(() => setRefPlaying(false));
-  };
-
-  const handleCloneClips = async (clips: readonly CloneAudioClip[]) => {
-    if (!clips.length) return;
-    setCloneErr("");
-    if (clips.length === 1 && clips[0].filename.toLowerCase().endsWith(".json")) {
+  // Poll background Dual-SV TTA refinement status for custom CHCV8 voices
+  useEffect(() => {
+    const chcvId = activePresetItem?.custom ? activePresetItem.chcvVoiceId : undefined;
+    if (!chcvId || !activePresetItem?.diag?.chcvRefining) return;
+    let alive = true;
+    const presetId = activePresetItem.id;
+    const tick = async () => {
       try {
-        const textJson = await clips[0].blob.text();
-        const preset = addCustomVoicePreset(parseVoiceProfileJson(textJson, clips[0].filename));
-        pickVoicePreset(preset.id);
-        setCloneStatus(t.importedProfile(preset.label));
-      } catch (e) {
-        setCloneErr(e instanceof Error ? e.message : t.invalidProfileJson);
+        const res = await pollChcv8CloneStatus(chcvId);
+        if (!alive || !res.ok) return;
+        if (!res.refining) {
+          const cur = voicePresetById(presetId);
+          if (cur) {
+            updateCustomVoicePreset(presetId, {
+              diag: { ...(cur.diag ?? {}), ...(res.diag ?? {}), chcvRefining: false },
+            });
+          }
+          if (res.error) setCloneError(res.error);
+          else setCloneStatus(null);
+        }
+      } catch {
+        // keep polling quietly
       }
-      return;
-    }
-    const audioClips = clips.filter((c) => !c.filename.toLowerCase().endsWith(".json")).slice(0, 6);
-    if (!audioClips.length) return;
-    const previewUrl = URL.createObjectURL(audioClips[0].blob);
-    setRefPlaying(false);
-    if (refAudioElRef.current) refAudioElRef.current.pause();
-    setRefAudio({ url: previewUrl, name: audioClips[0].filename });
+    };
+    const timer = setInterval(() => void tick(), 2500);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [activePresetItem?.id, activePresetItem?.custom, activePresetItem?.chcvVoiceId, activePresetItem?.diag?.chcvRefining]);
 
+  const handleCloneSubmit = async () => {
+    if (!cloneFiles.length || cloneBusy) return;
     setCloneBusy(true);
-    setCloneStatus(t.cloningFile(audioClips[0].filename, true, audioClips.length));
+    setCloneError(null);
+    setCloneStatus(null);
     try {
-      const res = await cloneVoiceFromClips(audioClips, { filename: audioClips[0].filename, mode: "refine", sex: cloneSex });
+      const clips = cloneFiles.slice(0, 6).map((f) => ({ blob: f, filename: f.name }));
+      const res = await cloneVoiceFromClips(clips, {
+        mode: cloneMode,
+        sex: "auto",
+        name: cloneName.trim(),
+        asyncRefine: cloneMode === "refine",
+      });
       const saved = addCustomVoicePreset(res.preset);
       pickVoicePreset(saved.id);
-      setCloneMeta({ id: saved.id, durationSec: res.durationSec, elapsedSec: res.elapsedSec });
-      setCloneStatus(t.clonedSummary(saved.label, res.durationSec.toFixed(1), res.elapsedSec.toFixed(1), res.clipCount));
-    } catch (e) {
-      setCloneStatus("");
-      setCloneErr(e instanceof Error ? e.message : t.cloneFailed);
+      if (lang !== "en" || ipa) edit({ lang: "en", ipa: false });
+      setCloneFiles([]);
+      setCloneName("");
+      if (cloneInputRef.current) cloneInputRef.current.value = "";
+      setCloneStatus(formatCloneDiagnostics(saved, { durationSec: res.durationSec, elapsedSec: res.elapsedSec }));
+    } catch (err) {
+      setCloneError(err instanceof Error ? err.message : String(err));
     } finally {
       setCloneBusy(false);
     }
   };
 
-  const handleCloneBlob = (blob: Blob, filename: string) => handleCloneClips([{ blob, filename }]);
-
-  const toggleMicRecord = async () => {
-    if (recording && recRef.current) {
-      recRef.current.recorder.stop();
-      return;
-    }
-    setCloneErr("");
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setCloneErr(t.micUnsupported);
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-        ? "audio/webm;codecs=opus"
-        : MediaRecorder.isTypeSupported("audio/webm")
-          ? "audio/webm"
-          : "";
-      const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-      const chunks: Blob[] = [];
-      const t0 = performance.now();
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunks.push(ev.data);
-      };
-      recorder.onstop = () => {
-        const cur = recRef.current;
-        if (cur) {
-          window.clearInterval(cur.timer);
-          cur.stream.getTracks().forEach((t) => t.stop());
-          recRef.current = null;
-        }
-        setRecording(false);
-        setRecSec(0);
-        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-        const ext = (recorder.mimeType || "").includes("ogg") ? "ogg" : "webm";
-        if (blob.size > 0) void handleCloneBlob(blob, `mic_${Math.round(Date.now() / 1000) % 10000}.${ext}`);
-      };
-      const timer = window.setInterval(() => setRecSec((performance.now() - t0) / 1000), 100);
-      recRef.current = { recorder, stream, chunks, timer, t0 };
-      setRecording(true);
-      setRecSec(0);
-      setCloneStatus(t.micRecording);
-      recorder.start();
-    } catch (e) {
-      setCloneErr(e instanceof Error ? e.message : t.micDenied);
-    }
-  };
-
-  const exportActiveCustom = () => {
-    if (!activeCustomPreset) return;
-    const blob = new Blob([JSON.stringify(activeCustomPreset.profile, null, 2) + "\n"], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${activeCustomPreset.id}.voice.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const deleteActiveCustom = () => {
-    if (!activeCustomPreset) return;
-    removeCustomVoicePreset(activeCustomPreset.id);
-    pickVoicePreset("default");
-    setCloneStatus(t.removedCustom);
+  const handleDeleteClone = () => {
+    if (!activePresetItem?.custom) return;
+    const delId = activePresetItem.id;
+    const chcvId = activePresetItem.chcvVoiceId;
+    stopSpeaking();
+    removeCustomVoicePreset(delId);
+    if (chcvId) void deleteChcv8Voice(chcvId);
+    pickVoicePreset(DEFAULT_ENGLISH_PRESET_ID);
+    setCloneStatus(null);
+    setCloneError(null);
   };
 
   const speak = async () => {
-    if (refPlaying && refAudioElRef.current) {
-      refAudioElRef.current.pause();
-      setRefPlaying(false);
-    }
+    const seq = ++speakSeqRef.current;
     setBusy(true);
     try {
       await start();
-      if (!useStore.getState().started) return;
-      await speakText(text, { ipa, lang, body, rate, f0, emotion });
+      if (seq !== speakSeqRef.current || !useStore.getState().started) return;
+      const st = useStore.getState();
+      const sp = useSpeech.getState();
+      await speakText(sp.text, { ipa: sp.ipa, lang: sp.lang, body: st.body, rate: sp.rate, f0: st.source.f0, emotion: sp.emotion, emotionIntensity: sp.emotionIntensity });
+      if (seq !== speakSeqRef.current) stopSpeaking();
     } finally {
-      setBusy(false);
+      if (seq === speakSeqRef.current) setBusy(false);
     }
   };
 
-  const toggleSpeak = () => (live.speaking ? stopSpeaking() : void speak());
+  const isSpeaking = live.speaking;
+
+  const toggleSpeak = () => {
+    if (busy || isSpeaking) {
+      speakSeqRef.current++;
+      setBusy(false);
+      stopSpeaking();
+    } else {
+      void speak();
+    }
+  };
 
   const pickLang = (l: SpeakLang) => {
     if (l === lang && !ipa) return;
     if (l !== lang && EXAMPLES[lang].includes(text)) edit({ text: EXAMPLES[l][0], lang: l, ipa: false });
     else edit({ lang: l, ipa: false });
     if (l === "zh") {
-      if (voicePresetId === "default" || isEnglishClonePreset(voicePresetId)) {
+      if (voicePresetId === "default" || isEnglishClonePreset(voicePresetId) || isJapaneseVoicePreset(voicePresetId)) {
         pickVoicePreset(defaultMandarinPresetId(body));
       }
-    } else if (isMandarinVoicePreset(voicePresetId)) {
-      pickVoicePreset("default");
+    } else if (l === "ja") {
+      if (voicePresetId === "default" || isEnglishClonePreset(voicePresetId) || isMandarinVoicePreset(voicePresetId)) {
+        pickVoicePreset(defaultJapanesePresetId(body));
+      }
+    } else if (voicePresetId === "default" || isMandarinVoicePreset(voicePresetId) || isJapaneseVoicePreset(voicePresetId)) {
+      pickVoicePreset(defaultEnglishPresetId(body));
     }
   };
 
   const pickBody = (b: BodyName) => {
-    if (lang === "zh" && (b === "male" || b === "female") && (voicePresetId === "default" || isMandarinVoicePreset(voicePresetId))) {
-      pickVoicePreset(b === "female" ? "zh_qinghe" : "zh_chenye");
-      return;
-    }
-    if (b === "child" && isMandarinVoicePreset(voicePresetId)) {
-      setVoicePreset("default");
-    }
     setBody(PRESETS[b]);
   };
 
@@ -551,6 +462,7 @@ export function SpeakStudio() {
   const activeF0 = live.voicing > 0.25 && live.f0 > 30 ? live.f0 : f0;
   const litLeds = Math.min(LED_COUNT, Math.round(Math.pow(Math.min(1, live.rms * 4.2), 0.65) * LED_COUNT));
   const ratePct = ((rate - 0.5) / (1.8 - 0.5)) * 100;
+  const emoIntPct = (emotionIntensity / 1.5) * 100;
 
   return (
     <div className={`studio${realistic ? " style-realistic" : " is-vector"}`}>
@@ -593,11 +505,13 @@ export function SpeakStudio() {
         {/* Right: LIVE status + Voice Clock + Volume + UI Language Switch */}
         <div className="st-right-bar">
           <div className="st-live-meta">
-            <span className={`st-live-row${live.speaking ? " on" : ""}`}>
+            <span className={`st-live-row${isSpeaking ? " on" : ""}`}>
               <span className="st-dot" />
-              {live.speaking ? t.live : started ? `${t.ready} · ${Math.round(live.load * 100)}%` : t.idle}
+              {isSpeaking ? t.live : started ? `${t.ready} · ${Math.round(live.load * 100)}%` : t.idle}
             </span>
-            <span className="st-clock">{live.clock.toFixed(2)} s · 48 kHz</span>
+            <span className="st-clock">
+              {live.clock.toFixed(2)} s · {Math.round((started ? live.sampleRate : 48000) / 1000)} kHz{lightAudio ? " (light)" : ""}
+            </span>
           </div>
           <label className="st-vol">
             <span>{t.vol}</span>
@@ -626,6 +540,13 @@ export function SpeakStudio() {
               onClick={() => setUiLang("en")}
             >
               EN
+            </button>
+            <button
+              type="button"
+              className={`st-lang-btn${uiLang === "ja" ? " on" : ""}`}
+              onClick={() => setUiLang("ja")}
+            >
+              日
             </button>
           </div>
         </div>
@@ -681,8 +602,8 @@ export function SpeakStudio() {
             <Suspense fallback={null}>
               <Face slots={speechSlots} info={speechInfo} overlay={speechWords} />
             </Suspense>
-            {realistic && view.threeD && (
-              <span className="st-stage-credit">{t.stageCredit}</span>
+            {realistic && view.threeD && !view.partsMap && (
+              <span className={`st-stage-credit${view.calipers ? "" : " no-hud"}`}>{t.stageCredit}</span>
             )}
           </div>
         </section>
@@ -711,7 +632,10 @@ export function SpeakStudio() {
                   <span className="st-wave-hz">{activeF0.toFixed(1)} Hz</span>
                   <span className="st-wave-sub">{(1000 / Math.max(40, activeF0)).toFixed(1)} {t.msPerCycle}</span>
                 </div>
-                <LiveWaveCanvas color={realistic ? "#ff6b81" : "#4fb6f2"} />
+                <LiveWaveCanvas
+                  color={realistic ? "#ff6b81" : "#4fb6f2"}
+                  gridColor={realistic ? "rgba(255, 107, 129, 0.14)" : "rgba(79, 182, 242, 0.16)"}
+                />
               </div>
 
               <textarea
@@ -729,21 +653,28 @@ export function SpeakStudio() {
               />
 
               <div className="st-speak-controls">
-                <button className={`st-speak-btn${live.speaking ? " playing" : ""}`} onClick={toggleSpeak}>
-                  {busy ? t.preparing : live.speaking ? t.stop : t.speak}
+                <button className={`st-speak-btn${isSpeaking ? " playing" : ""}`} onClick={toggleSpeak}>
+                  {busy ? t.preparing : isSpeaking ? t.stop : t.speak}
                 </button>
                 <select
                   className="st-select"
                   aria-label="Voice preset"
-                  value={voicePresetId}
+                  value={
+                    voicePresetById(voicePresetId)
+                      ? voicePresetId
+                      : lang === "zh"
+                        ? defaultMandarinPresetId(body)
+                        : lang === "ja"
+                          ? defaultJapanesePresetId(body)
+                          : DEFAULT_ENGLISH_PRESET_ID
+                  }
                   onChange={(e) => pickVoicePreset(e.target.value)}
                 >
-                  <option value="default">{t.voiceDefault}</option>
-                  {customVoices.length > 0 && (
-                    <optgroup label={t.customClonedGroup}>
-                      {customVoices.map((p) => (
+                  {customPresets.length > 0 && (
+                    <optgroup label={t.customClonesGroup}>
+                      {customPresets.map((p) => (
                         <option key={p.id} value={p.id}>
-                          ★ {p.label}
+                          {p.label}
                         </option>
                       ))}
                     </optgroup>
@@ -752,7 +683,16 @@ export function SpeakStudio() {
                     <optgroup label={t.mandarinVoicesGroup}>
                       {MANDARIN_VOICE_PRESETS.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {uiLang === "zh" ? p.label : (p.labelEn ?? p.label)}
+                          {uiLang === "zh" ? p.label : uiLang === "ja" ? (p.labelJa ?? p.labelEn ?? p.label) : (p.labelEn ?? p.label)}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {lang === "ja" && (
+                    <optgroup label={t.japaneseVoicesGroup}>
+                      {JAPANESE_VOICE_PRESETS.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {uiLang === "zh" ? p.label : uiLang === "ja" ? (p.labelJa ?? p.labelEn ?? p.label) : (p.labelEn ?? p.label)}
                         </option>
                       ))}
                     </optgroup>
@@ -768,7 +708,16 @@ export function SpeakStudio() {
                     <optgroup label={t.mandarinVoicesGroup}>
                       {MANDARIN_VOICE_PRESETS.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {uiLang === "zh" ? p.label : (p.labelEn ?? p.label)}
+                          {uiLang === "zh" ? p.label : uiLang === "ja" ? (p.labelJa ?? p.labelEn ?? p.label) : (p.labelEn ?? p.label)}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {lang !== "ja" && (
+                    <optgroup label={t.japaneseVoicesGroup}>
+                      {JAPANESE_VOICE_PRESETS.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {uiLang === "zh" ? p.label : uiLang === "ja" ? (p.labelJa ?? p.labelEn ?? p.label) : (p.labelEn ?? p.label)}
                         </option>
                       ))}
                     </optgroup>
@@ -776,11 +725,11 @@ export function SpeakStudio() {
                 </select>
                 <button
                   type="button"
-                  className={`st-clone-toggle${cloneOpen ? " active" : ""}`}
+                  className={`st-pill violet${cloneOpen ? " on" : ""}`}
                   onClick={() => setCloneOpen((v) => !v)}
-                  title={t.cloneBtnTitle}
+                  title={t.cloneTitle}
                 >
-                  {cloneBusy ? t.cloningBtn : t.cloneBtn}
+                  {t.cloneBtn}
                 </button>
                 {!ipa && lang === "en" && (
                   <select
@@ -795,6 +744,22 @@ export function SpeakStudio() {
                       </option>
                     ))}
                   </select>
+                )}
+                {!ipa && lang === "en" && emotion !== "neutral" && (
+                  <label className="st-rate">
+                    <span>{t.emotionIntensity}</span>
+                    <input
+                      className="st-slider"
+                      type="range"
+                      min={0}
+                      max={1.5}
+                      step={0.05}
+                      value={emotionIntensity}
+                      style={{ "--pct": `${emoIntPct}%` } as React.CSSProperties}
+                      onChange={(e) => setEmotionIntensity(Number(e.target.value))}
+                    />
+                    <span className="st-rate-val">{Math.round(emotionIntensity * 100)}%</span>
+                  </label>
                 )}
                 <select
                   className="st-select"
@@ -830,181 +795,74 @@ export function SpeakStudio() {
               </div>
 
               {cloneOpen && (
-                <div
-                  className={`st-clone-bar${cloneDrag ? " drag" : ""}`}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setCloneDrag(true);
-                  }}
-                  onDragLeave={() => setCloneDrag(false)}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setCloneDrag(false);
-                    const fl = e.dataTransfer.files;
-                    if (fl && fl.length > 0 && !cloneBusy) {
-                      const list = Array.from(fl).map((f) => ({ blob: f, filename: f.name }));
-                      void handleCloneClips(list);
-                    }
-                  }}
-                >
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg,.webm,.json"
-                    style={{ display: "none" }}
-                    onChange={(e) => {
-                      const fl = e.target.files;
-                      const list = fl ? Array.from(fl).map((f) => ({ blob: f, filename: f.name })) : [];
-                      e.target.value = "";
-                      if (list.length > 0) void handleCloneClips(list);
-                    }}
-                  />
+                <div className="st-clone-drawer" aria-label={t.cloneTitle}>
                   <div className="st-clone-row">
+                    <input
+                      ref={cloneInputRef}
+                      type="file"
+                      accept="audio/*"
+                      multiple
+                      className="st-clone-file-hidden"
+                      onChange={(e) => {
+                        const list = e.target.files ? Array.from(e.target.files).slice(0, 6) : [];
+                        setCloneFiles(list);
+                        setCloneError(null);
+                      }}
+                    />
                     <button
                       type="button"
-                      className="st-clone-btn primary"
-                      disabled={cloneBusy || recording}
-                      onClick={() => fileInputRef.current?.click()}
+                      className="st-pill"
+                      onClick={() => cloneInputRef.current?.click()}
                     >
-                      {t.uploadAudio}
+                      {cloneFiles.length > 0
+                        ? `${cloneFiles[0].name}${cloneFiles.length > 1 ? ` +${cloneFiles.length - 1}` : ""}`
+                        : t.cloneUploadLabel}
                     </button>
-                    <button
-                      type="button"
-                      className={`st-clone-btn${recording ? " rec" : ""}`}
-                      disabled={cloneBusy}
-                      onClick={() => void toggleMicRecord()}
-                    >
-                      {recording ? t.micStop(recSec.toFixed(1)) : t.micStart}
-                    </button>
+                    <input
+                      type="text"
+                      className="st-clone-input"
+                      value={cloneName}
+                      placeholder={t.cloneNamePlaceholder}
+                      onChange={(e) => setCloneName(e.target.value)}
+                      onKeyDown={(e) => e.stopPropagation()}
+                    />
+                  </div>
+                  <div className="st-clone-row">
                     <select
-                      className="st-select st-clone-sel"
-                      aria-label="Speaker sex hint"
-                      value={cloneSex}
-                      disabled={cloneBusy}
-                      onChange={(e) => setCloneSex(e.target.value as "auto" | "female" | "male")}
+                      className="st-select"
+                      aria-label={t.cloneTitle}
+                      value={cloneMode}
+                      onChange={(e) => setCloneMode(e.target.value === "refine" ? "refine" : "fast")}
                     >
-                      <option value="auto">{t.sexAuto}</option>
-                      <option value="female">{t.sexFemale}</option>
-                      <option value="male">{t.sexMale}</option>
+                      <option value="fast">{t.cloneModeFast}</option>
+                      <option value="refine">{t.cloneModeRefine}</option>
                     </select>
-                    {activeCustomPreset && (
-                      <>
-                        <button type="button" className="st-clone-btn" onClick={exportActiveCustom} title="Download .voice.json">
-                          {t.exportJson}
-                        </button>
-                        <button type="button" className="st-clone-btn danger" onClick={deleteActiveCustom} title={t.deleteCustomTitle}>
-                          ×
-                        </button>
-                      </>
+                    <button
+                      type="button"
+                      className="st-pill violet on"
+                      disabled={cloneBusy || cloneFiles.length === 0}
+                      onClick={() => void handleCloneSubmit()}
+                    >
+                      {cloneBusy ? t.cloneBusy : t.cloneStart}
+                    </button>
+                    {activePresetItem?.custom && (
+                      <button type="button" className="st-pill" onClick={handleDeleteClone}>
+                        {t.cloneDelete}
+                      </button>
                     )}
                   </div>
-                  <div className={`st-clone-msg${cloneErr ? " err" : ""}`} aria-live="polite">
-                    {cloneErr || cloneStatus || t.cloneHint}
-                  </div>
-                  {activeCloneDiag && !cloneErr && (
-                    <div className="st-clone-diag" aria-live="polite">
-                      {activeCloneDiag}
-                    </div>
+                  {activePresetItem?.custom && activePresetItem.diag?.chcvRefining && (
+                    <p className="st-clone-meta">{t.cloneRefiningHint}</p>
                   )}
-                  {(refAudio || activePresetItem) && !cloneErr && (
-                    <div className="st-clone-ab-row">
-                      {refAudio && (
-                        <button
-                          type="button"
-                          className={`st-clone-btn${refPlaying ? " rec" : ""}`}
-                          onClick={toggleRefPlayback}
-                          title={refAudio.name}
-                        >
-                          {refPlaying ? t.abStopOriginal : t.abOriginal}
-                        </button>
-                      )}
-                      {activePresetItem && (
-                        <button
-                          type="button"
-                          className={`st-clone-btn primary${live.speaking ? " rec" : ""}`}
-                          disabled={busy}
-                          onClick={toggleSpeak}
-                        >
-                          {live.speaking ? t.stop : t.abCloned}
-                        </button>
-                      )}
-                    </div>
+                  {(cloneStatus || (activePresetItem?.custom && activePresetItem.diag)) && (
+                    <p className="st-clone-meta">
+                      {activePresetItem?.custom ? formatCloneDiagnostics(activePresetItem) : cloneStatus}
+                    </p>
                   )}
-                  {activePresetItem && !cloneErr && (
-                    <div className="st-clone-tweaks">
-                      <div className="st-clone-tweaks-head">
-                        <span>{t.tweakTitle}</span>
-                        <button
-                          type="button"
-                          className="st-clone-tweak-reset"
-                          onClick={() => {
-                            applyLiveTweaks({ ...DEFAULT_VOICE_TWEAKS });
-                            edit({ rate: activePresetItem.rate ?? READING_RATE });
-                          }}
-                        >
-                          {t.tweakReset}
-                        </button>
-                      </div>
-                      <div className="st-clone-tweaks-grid">
-                        <label className="st-clone-tweak" onDoubleClick={() => applyLiveTweaks({ ...tweaks, vtl: 0 })}>
-                          <span>{t.tweakVtl}</span>
-                          <input
-                            className="st-slider"
-                            type="range"
-                            min={-0.15}
-                            max={0.15}
-                            step={0.005}
-                            value={tweaks.vtl}
-                            style={{ "--pct": `${((tweaks.vtl + 0.15) / 0.3) * 100}%` } as React.CSSProperties}
-                            onChange={(e) => applyLiveTweaks({ ...tweaks, vtl: Number(e.target.value) })}
-                          />
-                          <span className="st-clone-tweak-val">{tweaks.vtl >= 0 ? "+" : ""}{Math.round(tweaks.vtl * 100)}%</span>
-                        </label>
-                        <label className="st-clone-tweak" onDoubleClick={() => applyLiveTweaks({ ...tweaks, brightness: 0 })}>
-                          <span>{t.tweakBright}</span>
-                          <input
-                            className="st-slider"
-                            type="range"
-                            min={-0.25}
-                            max={0.25}
-                            step={0.01}
-                            value={tweaks.brightness}
-                            style={{ "--pct": `${((tweaks.brightness + 0.25) / 0.5) * 100}%` } as React.CSSProperties}
-                            onChange={(e) => applyLiveTweaks({ ...tweaks, brightness: Number(e.target.value) })}
-                          />
-                          <span className="st-clone-tweak-val">{tweaks.brightness >= 0 ? "+" : ""}{Math.round(tweaks.brightness * 100)}</span>
-                        </label>
-                        <label className="st-clone-tweak" onDoubleClick={() => applyLiveTweaks({ ...tweaks, breathiness: 0 })}>
-                          <span>{t.tweakBreath}</span>
-                          <input
-                            className="st-slider"
-                            type="range"
-                            min={-0.25}
-                            max={0.25}
-                            step={0.01}
-                            value={tweaks.breathiness}
-                            style={{ "--pct": `${((tweaks.breathiness + 0.25) / 0.5) * 100}%` } as React.CSSProperties}
-                            onChange={(e) => applyLiveTweaks({ ...tweaks, breathiness: Number(e.target.value) })}
-                          />
-                          <span className="st-clone-tweak-val">{tweaks.breathiness >= 0 ? "+" : ""}{Math.round(tweaks.breathiness * 100)}</span>
-                        </label>
-                        <label className="st-clone-tweak" onDoubleClick={() => edit({ rate: activePresetItem.rate ?? READING_RATE })}>
-                          <span>{t.tweakRate}</span>
-                          <input
-                            className="st-slider"
-                            type="range"
-                            min={0.65}
-                            max={1.35}
-                            step={0.01}
-                            value={Math.min(1.35, Math.max(0.65, rate))}
-                            style={{ "--pct": `${((Math.min(1.35, Math.max(0.65, rate)) - 0.65) / 0.7) * 100}%` } as React.CSSProperties}
-                            onChange={(e) => edit({ rate: Number(e.target.value) })}
-                          />
-                          <span className="st-clone-tweak-val">{rate.toFixed(2)}×</span>
-                        </label>
-                      </div>
-                    </div>
+                  {cloneError && (
+                    <p className="st-audio-alert" role="alert">
+                      {cloneError}
+                    </p>
                   )}
                 </div>
               )}
@@ -1023,6 +881,11 @@ export function SpeakStudio() {
                   </div>
                 )}
               </div>
+              {(startError || live.error || overloaded) && (
+                <p className="st-audio-alert" role="alert">
+                  {startError ? t.audioStartError(startError) : live.error ? live.error : t.audioOverloaded}
+                </p>
+              )}
               {skipped.map((l) => (
                 <p key={l.what} className="st-skipped">
                   {l.what}: {l.symbols.join(" ")}
@@ -1044,13 +907,12 @@ export function SpeakStudio() {
                   {tuning.nasalOpen >= 0.5 ? t.nasalOn : t.nasalOff}
                 </button>
                 <button
-                  className={`st-pill${spokenProfile ? " on" : ""}`}
-                  onClick={() => setSpokenProfile(!spokenProfile, body)}
-                  title={t.profileTitle}
+                  className="st-pill"
+                  onClick={() => {
+                    resetTuning(body);
+                    setSource({ f0: defaultF0Val });
+                  }}
                 >
-                  {spokenProfile ? t.profileOn : t.profileOff}
-                </button>
-                <button className="st-pill" onClick={() => resetTuning(body)}>
                   {t.reset}
                 </button>
               </div>
@@ -1173,7 +1035,7 @@ export function SpeakStudio() {
                       title={t.vars.f0[1]}
                       resetHint={t.doubleClickReset}
                       value={f0}
-                      defaultVal={bodyKey === "female" ? 168 : bodyKey === "child" ? 235 : 85}
+                      defaultVal={defaultF0Val}
                       min={55}
                       max={340}
                       step={1}
@@ -1266,7 +1128,16 @@ export function SpeakStudio() {
                       <span className="st-ln">02</span>
                       <span>
                         <span className="tok-kw">const</span> voice <span className="tok-punc">=</span> <span className="tok-fn">airway</span>
-                        <span className="tok-punc">({"{"}</span> <span className="tok-key">body</span>: <span className="tok-str">"{bodyKey}"</span>,{" "}
+                        <span className="tok-punc">({"{"}</span> <span className="tok-key">body</span>:{" "}
+                        {bodyKey ? (
+                          <span className="tok-str">{`"${bodyKey}"`}</span>
+                        ) : (
+                          <>
+                            <span className="tok-punc">{"{"}</span> <span className="tok-key">female</span>:{" "}
+                            <span className="tok-num">{body.female.toFixed(2)}</span>, <span className="tok-key">child</span>:{" "}
+                            <span className="tok-num">{body.child.toFixed(2)}</span> <span className="tok-punc">{"}"}</span>
+                          </>
+                        )},{" "}
                         <span className="tok-key">profile</span>: <span className="tok-str">"{profileTag}"</span>,{" "}
                         <span className="tok-key">f0</span>: <span className="tok-num">{Math.round(f0)}</span>, <span className="tok-key">rate</span>:{" "}
                         <span className="tok-num">{rate.toFixed(2)}</span> <span className="tok-punc">{"});"}</span>

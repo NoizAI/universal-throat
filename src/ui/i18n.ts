@@ -1,30 +1,76 @@
 /**
- * Lightweight Chinese / English UI localization store & string catalog for Universal Throat.
- * Persists preference in localStorage and supports both React hooks (`useUiLang`)
- * and zero-overhead reads from the 60fps canvas animation loop (`getUiLang`).
+ * Lightweight Chinese / English / Japanese UI localization store & string catalog for Universal Throat.
+ * Auto-detects the browser/system language on first visit, persists manual overrides in localStorage,
+ * and supports both React hooks (`useUiLang`) and zero-overhead reads from the 60fps canvas loop (`getUiLang`).
  */
 import { useSyncExternalStore } from "react";
 
-export type UiLang = "zh" | "en";
+export type UiLang = "zh" | "en" | "ja";
 
 const STORAGE_KEY = "chimera:ui-lang:v1";
 
-function detectInitialLang(): UiLang {
+function matchSupportedLang(tag: string | null | undefined): UiLang | null {
+  if (typeof tag !== "string") return null;
+  const norm = tag.trim().toLowerCase();
+  if (!norm) return null;
+  if (norm === "ja" || norm.startsWith("ja-") || norm.startsWith("ja_")) return "ja";
+  if (norm === "zh" || norm.startsWith("zh-") || norm.startsWith("zh_")) return "zh";
+  if (norm === "en" || norm.startsWith("en-") || norm.startsWith("en_")) return "en";
+  return null;
+}
+
+/** Resolve the best supported UI language from browser/system locale tags. */
+export function resolveBrowserLang(
+  languages?: readonly string[] | null,
+  fallbackLanguage?: string | null,
+  systemLocale?: string | null,
+): UiLang {
+  if (languages && languages.length > 0) {
+    for (const tag of languages) {
+      const m = matchSupportedLang(tag);
+      if (m) return m;
+    }
+  }
+  const fromFallback = matchSupportedLang(fallbackLanguage);
+  if (fromFallback) return fromFallback;
+  const fromSystem = matchSupportedLang(systemLocale);
+  if (fromSystem) return fromSystem;
+  return "en";
+}
+
+function syncDocumentLang(lang: UiLang): void {
+  try {
+    if (typeof document !== "undefined" && document.documentElement) {
+      document.documentElement.lang = lang === "zh" ? "zh-CN" : lang;
+    }
+  } catch {
+    // non-DOM environment
+  }
+}
+
+export function detectInitialLang(): UiLang {
   try {
     if (typeof localStorage !== "undefined") {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved === "zh" || saved === "en") return saved;
+      if (saved === "zh" || saved === "en" || saved === "ja") return saved;
     }
-    if (typeof navigator !== "undefined" && typeof navigator.language === "string") {
-      return navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
+    const navLangs = typeof navigator !== "undefined" && Array.isArray(navigator.languages) ? navigator.languages : null;
+    const navLang = typeof navigator !== "undefined" && typeof navigator.language === "string" ? navigator.language : null;
+    let sysLocale: string | null = null;
+    try {
+      sysLocale = Intl.DateTimeFormat().resolvedOptions().locale ?? null;
+    } catch {
+      sysLocale = null;
     }
+    return resolveBrowserLang(navLangs, navLang, sysLocale);
   } catch {
     // headless / restricted storage
   }
-  return "zh";
+  return "en";
 }
 
 let currentLang: UiLang = detectInitialLang();
+syncDocumentLang(currentLang);
 const listeners = new Set<() => void>();
 
 export function getUiLang(): UiLang {
@@ -32,9 +78,10 @@ export function getUiLang(): UiLang {
 }
 
 export function setUiLang(lang: UiLang): void {
-  if (lang !== "zh" && lang !== "en") return;
+  if (lang !== "zh" && lang !== "en" && lang !== "ja") return;
   if (currentLang === lang) return;
   currentLang = lang;
+  syncDocumentLang(lang);
   try {
     if (typeof localStorage !== "undefined") {
       localStorage.setItem(STORAGE_KEY, lang);
@@ -46,7 +93,7 @@ export function setUiLang(lang: UiLang): void {
 }
 
 export function toggleUiLang(): void {
-  setUiLang(currentLang === "zh" ? "en" : "zh");
+  setUiLang(currentLang === "zh" ? "en" : currentLang === "en" ? "ja" : "zh");
 }
 
 export function subscribeUiLang(fn: () => void): () => void {
@@ -90,36 +137,31 @@ export interface StudioStrings {
   preparing: string;
   stop: string;
   speak: string;
-  voiceDefault: string;
-  customClonedGroup: string;
   mandarinVoicesGroup: string;
+  japaneseVoicesGroup: string;
   builtinClonesGroup: string;
+  customClonesGroup: string;
   cloneBtn: string;
-  cloningBtn: string;
-  cloneBtnTitle: string;
+  cloneTitle: string;
+  cloneUploadLabel: string;
+  cloneNoFile: string;
+  cloneNamePlaceholder: string;
+  cloneModeFast: string;
+  cloneModeRefine: string;
+  cloneStart: string;
+  cloneBusy: string;
+  cloneDelete: string;
+  cloneRefiningHint: string;
   examplesPlaceholder: string;
   emotionLabel: string;
+  emotionIntensity: string;
   emotions: Record<"neutral" | "happy" | "angry" | "sad" | "surprise", string>;
   rate: string;
-  uploadAudio: string;
-  micStart: string;
-  micStop: (sec: string) => string;
-  modeFast: string;
-  modeRefine: string;
-  sexAuto: string;
-  sexFemale: string;
-  sexMale: string;
-  exportJson: string;
-  deleteCustomTitle: string;
-  cloneHint: string;
   readyHint: string;
   physicsTitle: string;
   nasalOn: string;
   nasalOff: string;
   nasalTitle: string;
-  profileOn: string;
-  profileOff: string;
-  profileTitle: string;
   reset: string;
   groupGlottis: string;
   groupTract: string;
@@ -148,25 +190,8 @@ export interface StudioStrings {
   copied: string;
   areaTube: string;
   vocalFolds: string;
-  // Clone status / errors / A-B & live tweaks
-  importedProfile: (label: string) => string;
-  invalidProfileJson: string;
-  cloningFile: (filename: string, refine: boolean, count?: number) => string;
-  clonedSummary: (label: string, dur: string, elapsed: string, count?: number) => string;
-  cloneFailed: string;
-  micUnsupported: string;
-  micRecording: string;
-  micDenied: string;
-  removedCustom: string;
-  abOriginal: string;
-  abStopOriginal: string;
-  abCloned: string;
-  tweakTitle: string;
-  tweakReset: string;
-  tweakVtl: string;
-  tweakBright: string;
-  tweakBreath: string;
-  tweakRate: string;
+  audioStartError: (msg: string) => string;
+  audioOverloaded: string;
   // TopBar (Wall / Plugin)
   tagline: string;
   modes: Record<"speak" | "play" | "sing" | "beatbox" | "bestiary", string>;
@@ -208,7 +233,7 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     ready: "就绪",
     idle: "待机",
     vol: "音量",
-    langToggleTitle: "切换界面语言（中文 / English）",
+    langToggleTitle: "切换界面语言（中文 / English / 日本語）",
     stageMeta: "动态解剖 · CT 实模 + 透明声道",
     realistic: "写实",
     vector: "线框",
@@ -231,15 +256,24 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     preparing: "准备中…",
     stop: "■ 停止",
     speak: "▶ 朗读",
-    voiceDefault: "音色：默认",
-    customClonedGroup: "自定义克隆音色",
     mandarinVoicesGroup: "中文精选音色",
-    builtinClonesGroup: "内置克隆音色",
-    cloneBtn: "+ 克隆音色",
-    cloningBtn: "克隆中…",
-    cloneBtnTitle: "从参考音频文件或麦克风录音反演纯物理声道音色",
+    japaneseVoicesGroup: "日文精选音色",
+    builtinClonesGroup: "英文音色",
+    customClonesGroup: "已克隆音色 (CHCV8)",
+    cloneBtn: "克隆音色",
+    cloneTitle: "CHCV8 音色克隆（3–15 秒人声）",
+    cloneUploadLabel: "选择音频 (1–6 段)",
+    cloneNoFile: "未选择音频",
+    cloneNamePlaceholder: "音色名称（可选）",
+    cloneModeFast: "极速零样本 (~1.5s)",
+    cloneModeRefine: "精修 TTA (~21s 后台)",
+    cloneStart: "开始克隆",
+    cloneBusy: "克隆中…",
+    cloneDelete: "删除当前克隆",
+    cloneRefiningHint: "后台 Dual-SV TTA 精修中，当前已可先用零样本试听…",
     examplesPlaceholder: "示例句子…",
     emotionLabel: "情绪",
+    emotionIntensity: "强度",
     emotions: {
       neutral: "情绪：自然",
       happy: "情绪：开心",
@@ -248,32 +282,18 @@ const STRINGS: Record<UiLang, StudioStrings> = {
       surprise: "情绪：惊讶",
     },
     rate: "语速",
-    uploadAudio: "上传音频",
-    micStart: "● 录音",
-    micStop: (sec) => `■ 停止 (${sec}s)`,
-    modeFast: "快速 (~2s)",
-    modeRefine: "精修 (~20s)",
-    sexAuto: "性别：自动",
-    sexFemale: "女声",
-    sexMale: "男声",
-    exportJson: "↓ 导出 JSON",
-    deleteCustomTitle: "删除当前自定义音色",
-    cloneHint: "上传 / 拖入 1–6 条干声音频（共 3–30 秒，多条联合入库更稳）或 .voice.json — 100% 纯物理参数反演。",
     readyHint: "就绪 — 点击朗读或按 Ctrl+Enter",
     physicsTitle: "声道物理 · 参数调节",
     nasalOn: "鼻腔 开",
     nasalOff: "鼻腔 关",
     nasalTitle: "开启或关闭腭咽鼻腔耦合",
-    profileOn: "物理精修",
-    profileOff: "基础声道",
-    profileTitle: "切换完整物理口语声学模型与基础声道模式",
     reset: "重置",
     groupGlottis: "01 · 声门与声源",
     groupTract: "02 · 声道、管壁与湍流",
     groupProsody: "03 · 韵律与短语动态",
     vars: {
       chink: ["声门缝隙", "声门后隙比例（0.00 为完全闭合）"],
-      oq: ["开商偏移", "Holmberg 模态开商偏移（男声 -0.10 / 女声 -0.08）"],
+      oq: ["开商偏移", "Holmberg 模态开商偏移（男声 -0.10 / 女声 -0.12）"],
       pToF0: ["肺压→基频", "Titze 被动声门下压对基频的耦合系数 (st/cmH₂O)"],
       sheen: ["高频光泽", "闭合相 1.5–4.5 kHz 声门高频光泽增益"],
       zeta: ["构音阻尼 ζ", "构音器官二阶阻尼比 ζ"],
@@ -295,26 +315,8 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     copied: "已复制",
     areaTube: "声道面积管",
     vocalFolds: "声带频闪 (100×)",
-    importedProfile: (label) => `已导入物理音色配置：${label}`,
-    invalidProfileJson: "无效的 .voice.json 配置文件",
-    cloningFile: (filename, _refine, count = 1) =>
-      `正在纯物理反演 ${count > 1 ? `${count} 条音频 (${filename} 等)` : filename}（114D 在线闭环 ~40s）…`,
-    clonedSummary: (label, dur, elapsed, count = 1) =>
-      `已克隆 ${label} · ${count > 1 ? `${count} 条共 ` : ""}${dur}s 音频，耗时 ${elapsed}s`,
-    cloneFailed: "音色克隆失败",
-    micUnsupported: "当前浏览器不支持麦克风录音，请改用上传音频文件。",
-    micRecording: "正在录音… 请朗读 5–15 秒后点击停止",
-    micDenied: "麦克风权限被拒绝",
-    removedCustom: "已删除自定义音色",
-    abOriginal: "▶ 原声 (A)",
-    abStopOriginal: "■ 停原声",
-    abCloned: "▶ 克隆朗读 (B)",
-    tweakTitle: "实时物理微调",
-    tweakReset: "归零",
-    tweakVtl: "声道长度",
-    tweakBright: "音色明暗",
-    tweakBreath: "气声厚薄",
-    tweakRate: "语速",
+    audioStartError: (msg) => `音频引擎未能启动：${msg}`,
+    audioOverloaded: "当前设备实时负载过高，声音可能卡顿或中断。",
     tagline: "第一性原理声道物理引擎",
     modes: { speak: "朗读", play: "演奏", sing: "歌唱", beatbox: "口技", bestiary: "生物声道" },
     volumeFull: "音量",
@@ -352,7 +354,7 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     ready: "READY",
     idle: "IDLE",
     vol: "Vol",
-    langToggleTitle: "Switch interface language (中文 / English)",
+    langToggleTitle: "Switch interface language (中文 / English / 日本語)",
     stageMeta: "ANATOMY IN MOTION · CT MESH + TRANSLUCENT TRACT",
     realistic: "Realistic",
     vector: "Vector",
@@ -375,15 +377,24 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     preparing: "Preparing…",
     stop: "■ Stop",
     speak: "▶ Speak",
-    voiceDefault: "Voice: Default",
-    customClonedGroup: "Custom Cloned",
     mandarinVoicesGroup: "Mandarin Voices",
-    builtinClonesGroup: "Built-in Clones",
-    cloneBtn: "+ Clone",
-    cloningBtn: "Cloning…",
-    cloneBtnTitle: "Clone a speaker timbre from a reference audio file or microphone",
+    japaneseVoicesGroup: "Japanese Voices",
+    builtinClonesGroup: "English Voices",
+    customClonesGroup: "Cloned Voices (CHCV8)",
+    cloneBtn: "Clone Voice",
+    cloneTitle: "CHCV8 Voice Cloning (3–15s reference)",
+    cloneUploadLabel: "Choose Audio (1–6 clips)",
+    cloneNoFile: "No audio selected",
+    cloneNamePlaceholder: "Voice name (optional)",
+    cloneModeFast: "Fast Zero-Shot (~1.5s)",
+    cloneModeRefine: "Refine TTA (~21s async)",
+    cloneStart: "Clone",
+    cloneBusy: "Cloning…",
+    cloneDelete: "Delete Clone",
+    cloneRefiningHint: "Refining Dual-SV TTA in background; playable in zero-shot now…",
     examplesPlaceholder: "Examples…",
     emotionLabel: "Emotion",
+    emotionIntensity: "Intensity",
     emotions: {
       neutral: "Emotion: Neutral",
       happy: "Emotion: Happy",
@@ -392,32 +403,18 @@ const STRINGS: Record<UiLang, StudioStrings> = {
       surprise: "Emotion: Surprise",
     },
     rate: "Rate",
-    uploadAudio: "Upload Audio",
-    micStart: "● Mic",
-    micStop: (sec) => `■ Stop (${sec}s)`,
-    modeFast: "Fast (~2s)",
-    modeRefine: "Refine (~20s)",
-    sexAuto: "Sex: Auto",
-    sexFemale: "Female",
-    sexMale: "Male",
-    exportJson: "↓ JSON",
-    deleteCustomTitle: "Remove custom voice",
-    cloneHint: "Upload / drop 1–6 speech clips (3–30 s total; multi-clip pooling boosts similarity) or .voice.json — 100% pure-physical inversion.",
     readyHint: "Ready — press Speak or Ctrl+Enter",
     physicsTitle: "Airway Physics · Variables",
     nasalOn: "Nasal ON",
     nasalOff: "Nasal OFF",
     nasalTitle: "Open or close velopharyngeal nasal-cavity coupling",
-    profileOn: "Spoken EN",
-    profileOff: "Base Tract",
-    profileTitle: "Toggle full spoken physical acoustics vs base vocal tract",
     reset: "Reset",
     groupGlottis: "01 · Glottis & Source",
     groupTract: "02 · Tract, Walls & Turbulence",
     groupProsody: "03 · Prosody & Phrase Dynamics",
     vars: {
       chink: ["Chink", "Posterior glottal chink scale (0.00 sealed)"],
-      oq: ["OQ offset", "Holmberg modal open-quotient offset (-0.10 male / -0.08 female)"],
+      oq: ["OQ offset", "Holmberg modal open-quotient offset (-0.10 male / -0.12 female)"],
       pToF0: ["P→F0", "Titze passive subglottal-pressure → F0 coupling (st/cmH₂O)"],
       sheen: ["Sheen", "Closed-phase 1.5–4.5 kHz glottal sheen multiplier"],
       zeta: ["Damping ζ", "Articulator damping ratio ζ"],
@@ -439,26 +436,8 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     copied: "Copied",
     areaTube: "Area Tube",
     vocalFolds: "Vocal Folds (100×)",
-    importedProfile: (label) => `Imported physical profile: ${label}`,
-    invalidProfileJson: "Invalid .voice.json file",
-    cloningFile: (filename, _refine, count = 1) =>
-      `Inverting ${count > 1 ? `${count} clips (${filename}…)` : filename} (114D pure-physical, ~40s)…`,
-    clonedSummary: (label, dur, elapsed, count = 1) =>
-      `Cloned ${label} · ${count > 1 ? `${count} clips, ` : ""}${dur}s audio in ${elapsed}s`,
-    cloneFailed: "Voice cloning failed",
-    micUnsupported: "Microphone recording is not supported in this browser; upload an audio file instead.",
-    micRecording: "Recording… speak 5–15 s then press Stop",
-    micDenied: "Microphone permission denied",
-    removedCustom: "Removed custom voice",
-    abOriginal: "▶ Original (A)",
-    abStopOriginal: "■ Stop Ref",
-    abCloned: "▶ Cloned (B)",
-    tweakTitle: "Live Timbre Tweak",
-    tweakReset: "Reset",
-    tweakVtl: "Tract VTL",
-    tweakBright: "Bright",
-    tweakBreath: "Breathy",
-    tweakRate: "Rate",
+    audioStartError: (msg) => `Audio could not start: ${msg}`,
+    audioOverloaded: "This device can't keep up in real time — audio may break up.",
     tagline: "First-principles vocal physics engine",
     modes: { speak: "Speak", play: "Play", sing: "Sing", beatbox: "Beatbox", bestiary: "Bestiary" },
     volumeFull: "Volume",
@@ -486,6 +465,127 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     hudVelum: "VELUM",
     hudOpen: "OPEN",
     hudShut: "SHUT",
+  },
+  ja: {
+    brandLead: "声道物理エンジン",
+    brandSub: "第一原理 FDTD 声道合成",
+    pitchCap: "基本周波数 F0",
+    body: { male: "男性", female: "女性", child: "子ども" },
+    live: "発声中",
+    ready: "待機完了",
+    idle: "待機",
+    vol: "音量",
+    langToggleTitle: "表示言語を切替（中文 / English / 日本語）",
+    stageMeta: "動的解剖モデル · CT メッシュ + 透過声道",
+    realistic: "リアル",
+    vector: "線画",
+    realisticTitle: "BodyParts3D CT リアル解剖表示とクラシック線画表示を切替",
+    throat: "声道",
+    throatTitle: "咽頭・口蓋・歯列・唇の透過声道シェルを表示",
+    parts: "部位ラベル",
+    partsTitle: "3D モデル上で 13 の声道物理解剖部位をハイライト表示",
+    handles: "操作点",
+    handlesTitle: "ドラッグ可能な 3D 調音器官コントロールハンドルを表示",
+    flow: "気流",
+    pressure: "音圧",
+    hud: "計測 HUD",
+    hudTitle: "筋負荷・脳神経・音響テレメトリ HUD を表示",
+    stageCredit: "ハンドル操作 · 視点回転 · BodyParts3D CC BY-SA",
+    synthTitle: "音声シンセサイザー",
+    msPerCycle: "ms / 周期",
+    placeholderIpa: "IPA を入力（例: ˈhɛloʊ）",
+    placeholderText: "読み上げるテキストを入力（*語* で強調、Ctrl+Enter で再生）",
+    preparing: "準備中…",
+    stop: "■ 停止",
+    speak: "▶ 再生",
+    mandarinVoicesGroup: "中国語プリセット音声",
+    japaneseVoicesGroup: "日本語プリセット音声",
+    builtinClonesGroup: "英語プリセット音声",
+    customClonesGroup: "クローン音声 (CHCV8)",
+    cloneBtn: "音声クローン",
+    cloneTitle: "CHCV8 音声クローン（3–15 秒の参照音声）",
+    cloneUploadLabel: "音声を選択 (1–6 件)",
+    cloneNoFile: "未選択",
+    cloneNamePlaceholder: "音声名（任意）",
+    cloneModeFast: "高速ゼロショット (~1.5s)",
+    cloneModeRefine: "精密 TTA (~21s 非同期)",
+    cloneStart: "クローン開始",
+    cloneBusy: "処理中…",
+    cloneDelete: "このクローンを削除",
+    cloneRefiningHint: "バックグラウンドで Dual-SV TTA 最適化中（ゼロショットで試聴可能）…",
+    examplesPlaceholder: "例文を選択…",
+    emotionLabel: "感情",
+    emotionIntensity: "強さ",
+    emotions: {
+      neutral: "感情：自然",
+      happy: "感情：喜び",
+      angry: "感情：怒り",
+      sad: "感情：悲しみ",
+      surprise: "感情：驚き",
+    },
+    rate: "話速",
+    readyHint: "準備完了 — 再生ボタンまたは Ctrl+Enter で発声",
+    physicsTitle: "声道物理 · パラメータ調整",
+    nasalOn: "鼻腔 ON",
+    nasalOff: "鼻腔 OFF",
+    nasalTitle: "口蓋帆咽頭・鼻腔カップリングの開閉を切替",
+    reset: "リセット",
+    groupGlottis: "01 · 声門と音源",
+    groupTract: "02 · 声道・管壁と乱流",
+    groupProsody: "03 · 韻律とフレーズ動態",
+    vars: {
+      chink: ["声門後隙", "声門後隙スケール（0.00 で完全閉鎖）"],
+      oq: ["開大率オフセット", "Holmberg モーダル開大率オフセット（男性 -0.10 / 女性 -0.12）"],
+      pToF0: ["肺圧→F0", "Titze 受動的声門下圧→F0 結合係数 (st/cmH₂O)"],
+      sheen: ["高域光沢", "閉鎖相 1.5–4.5 kHz 声門高域光沢ゲイン"],
+      zeta: ["調音減衰 ζ", "調音器官の二次減衰比 ζ"],
+      lipRad: ["口唇放射", "Flanagan 口唇放射開口スケール"],
+      wallDamp: ["管壁減衰", "咽頭壁・頬壁軟組織の抵抗スケール"],
+      turb: ["乱流ゲイン", "摩擦音・声門ジェット乱流雑音ゲイン"],
+      f0: ["基準 F0", "発話レジスタの基準基本周波数 (Hz)"],
+      accent: ["アクセント幅", "強勢音節のピッチ抑揚幅"],
+      endTaper: ["文末気息", "フレーズ末尾の声門漸開気息面積 (mm²)"],
+      endRough: ["文末粗さ", "フレーズ末尾の気息・嗄声ランプ (%)"],
+    },
+    doubleClickReset: "ダブルクリックでリセット",
+    codeTitle: "声道物理 · リアルタイム監視",
+    tabScore: "抑揚譜",
+    tabAirway: "声道管と声帯",
+    tabIpa: "IPA パッド",
+    codeSubtitle: "throat.ts · リアルタイム声道物理パラメータ",
+    copy: "コピー",
+    copied: "コピー済",
+    areaTube: "声道断面積管",
+    vocalFolds: "声帯ストロボ (100×)",
+    audioStartError: (msg) => `オーディオエンジンを起動できませんでした：${msg}`,
+    audioOverloaded: "この端末ではリアルタイム処理負荷が高く、音声が途切れる場合があります。",
+    tagline: "第一原理 声道物理エンジン",
+    modes: { speak: "読み上げ", play: "演奏", sing: "歌唱", beatbox: "ビートボックス", bestiary: "生物声道" },
+    volumeFull: "音量",
+    engineLoad: "負荷",
+    pluginLink: "プラグイン",
+    viewToggles: {
+      realistic: "リアル",
+      throat: "声道",
+      parts: "部位ラベル",
+      pressure: "音圧",
+      airflow: "気流",
+      labels: "ラベル",
+      measurements: "計測",
+      grid: "グリッド",
+    },
+    hudMuscle: "筋負荷",
+    hudEmg: "リアルタイム EMG",
+    hudNerves: "脳神経",
+    hudLive: "発声中",
+    hudPhone: "音素",
+    hudF0: "F0",
+    hudFormants: "フォルマント",
+    hudLungs: "肺圧",
+    hudJaw: "下顎",
+    hudVelum: "口蓋帆",
+    hudOpen: "開",
+    hudShut: "閉",
   },
 };
 

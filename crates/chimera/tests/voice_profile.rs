@@ -1130,8 +1130,8 @@ fn chassis_v8_female_dynamic_range_and_stability() {
             fold_length_scale: Some(1.0),
             fold_open_phase_bias: Some(if spoken { 0.035 } else { 0.0 }),
             glottal_return_asym: Some(if spoken { -0.07513 } else { 0.0 }),
-            subglottal_couple: Some(0.0),
-            chest_tilt: Some(if spoken { 0.14 } else { 0.0 }),
+            subglottal_couple: Some(if spoken { 0.55 } else { 0.0 }),
+            chest_tilt: Some(if spoken { -0.56 } else { 0.0 }),
             chest_subharm: Some(0.0),
             dyn_jaw_cos1: Some(0.0),
             dyn_jaw_cos2: Some(0.0),
@@ -1367,8 +1367,8 @@ fn explicit_neutral_spoken_profile_is_bit_identical_to_spoken_baseline() {
         base.set_spoken_english(true);
         prof_v.set_spoken_english(true);
         let neutral = VoiceProfile {
-            pharynx_scale: Some(1.0),
-            oral_scale: Some(1.0),
+            pharynx_scale: Some(if male { 1.0 } else { 0.95 }),
+            oral_scale: Some(if male { 1.0 } else { 1.06 }),
             trachea_scale: Some(1.0),
             nasal_scale: Some(1.0),
             vallecula_scale: Some(1.0),
@@ -1380,13 +1380,13 @@ fn explicit_neutral_spoken_profile_is_bit_identical_to_spoken_baseline() {
             thermal_loss_scale: Some(1.0),
             thermal_hz: Some(2800.0),
             lip_radiation: Some(1.35),
-            lip_baffle: Some(0.50),
-            trachea_rad: Some(0.18),
+            lip_baffle: Some(if male { 0.50 } else { 0.72 }),
+            trachea_rad: Some(0.08),
             larynx_offset: Some(0.0),
-            epilarynx: Some(if male { 0.8397 } else { 0.69069 }),
+            epilarynx: Some(if male { 0.8397 } else { 0.59 }),
             root_offset: Some(0.0),
             velum_bias: Some(0.0),
-            jaw_offset: Some(0.0),
+            jaw_offset: Some(if male { 0.0 } else { -0.03 }),
             lip_prot_offset: Some(0.0),
             tension: Some(if male { 0.45217 } else { 0.40766 }),
             brightness: Some(if male { 0.25648 } else { 0.25561 }),
@@ -1394,54 +1394,55 @@ fn explicit_neutral_spoken_profile_is_bit_identical_to_spoken_baseline() {
             roughness: Some(0.0),
             oq_delta: Some(0.0),
             chink_scale: Some(0.0),
-            zipper_wedge_ms: Some(if male { 0.265 } else { 0.278 }),
-            return_fillet_ms: Some(0.095),
+            zipper_wedge_ms: Some(if male { 0.265 } else { 0.26 }),
+            return_fillet_ms: Some(if male { 0.095 } else { 0.078 }),
             skew2: Some(if male { 0.649 } else { 0.66 }),
             mucosal_lag: Some(if male { 0.02 } else { 0.01 }),
-            sheen_scale: Some(0.40),
+            sheen_scale: Some(if male { 0.40 } else { 0.40 * 0.45 }),
             tail_creak: Some(0.28),
             mucosa_r: Some(0.62),
             mucosa_hz: Some(650.0),
             oral_mucosa: Some(0.32),
-            pharynx_area_scale: Some(if male { 0.76 } else { 0.78 }),
+            pharynx_area_scale: Some(if male { 0.76 } else { 1.0 }),
             oral_area_scale: Some(1.0),
-            oral_area_taper: Some(-0.24),
+            oral_area_taper: Some(if male { -0.24 } else { 0.0 }),
             lip_area_scale: Some(1.20),
-            tract_cos1: Some(if male { 0.16 } else { 0.10 }),
-            tract_cos2: Some(if male { 0.20 } else { 0.18 }),
+            tract_cos1: Some(if male { 0.16 } else { 0.0 }),
+            tract_cos2: Some(if male { 0.20 } else { 0.0 }),
             dp_couple: Some(0.80),
             onset_couple: Some(0.75),
             f0_per_cm: Some(0.52455),
-            fossa_scale: Some(1.0),
-            fossa_area_scale: Some(1.0),
-            fossa_asym: Some(1.0),
+            tb_x_offset: Some(if male { 0.0 } else { 0.07 }),
+            fossa_scale: Some(if male { 1.0 } else { 0.94 }),
+            fossa_area_scale: Some(if male { 1.0 } else { 1.45 }),
+            fossa_asym: Some(if male { 1.0 } else { 1.12 }),
             trachea_area_scale: Some(1.0),
-            jitter_floor: Some(0.0),
+            jitter_floor: Some(0.0018),
             shimmer_floor: Some(0.0),
             glottal_noise_scale: Some(1.0),
             teeth_noise_scale: Some(1.0),
             constriction_noise_scale: Some(1.0),
             sibilant_band_scale: Some(1.0),
-            posterior_gap: Some(0.0),
-            source_drift: Some(0.0),
+            posterior_gap: Some(if male { 0.0 } else { 0.050 }),
+            source_drift: Some(if male { 0.050 } else { 0.080 }),
             effort_sharp: Some(0.40),
             effort_oq: Some(-0.25),
-            open_aspiration: Some(0.0),
-            open_asp_low: Some(0.0),
+            open_aspiration: Some(if male { 0.08 } else { 0.16 }),
+            open_asp_low: Some(if male { 0.14 } else { 0.28 }),
             sheen_band_scale: Some(1.0),
             f0_tilt_couple: Some(0.0),
-            return_jitter: Some(0.0),
-            open_skew: Some(1.50),
+            return_jitter: Some(if male { 0.14 } else { 0.12 }),
+            open_skew: Some(if male { 1.50 } else { 1.34 }),
             voice_pole_hz: Some(45.0),
-            phrase_rough: Some(0.15),
+            phrase_rough: Some(if male { 0.15 } else { 0.05 }),
             artic_zeta: Some(1.10),
             tail_oq: Some(0.0),
             oq_dyn: Some(1.42),
             fold_length_scale: Some(1.0),
             fold_open_phase_bias: Some(0.035),
             glottal_return_asym: Some(-0.07513),
-            subglottal_couple: Some(0.0),
-            chest_tilt: Some(if male { -0.34 } else { 0.14 }),
+            subglottal_couple: Some(if male { 0.35 } else { 0.55 }),
+            chest_tilt: Some(if male { -0.34 } else { -0.56 }),
             chest_subharm: Some(0.0),
             dyn_jaw_cos1: Some(0.0),
             dyn_jaw_cos2: Some(0.0),
@@ -1450,10 +1451,10 @@ fn explicit_neutral_spoken_profile_is_bit_identical_to_spoken_baseline() {
             dyn_tbx_cos2: Some(0.0),
             dyn_open_damp: Some(0.0),
             aspiration_hz: Some(if male { 1700.0 } else { 2500.0 }),
-            voiced_noise_scale: Some(1.0),
-            directivity_db: Some(if male { 2.15 } else { 0.65 }),
+            voiced_noise_scale: Some(if male { 1.0 } else { 1.40 }),
+            directivity_db: Some(if male { 2.15 } else { -0.60 }),
             chest_freq_hz: Some(200.0),
-            sonorant_shade_scale: Some(1.0),
+            sonorant_shade_scale: Some(if male { 1.0 } else { 1.35 }),
             glottal_slit_scale: Some(1.0),
             ..Default::default()
         };
@@ -1551,16 +1552,43 @@ fn emotion_overlays_parse_preserve_neutral_and_apply_physically() {
 
     let base = VoiceProfile::default();
     assert_eq!(base.apply_emotion(Emotion::Neutral, false), base);
+    for emo in [Emotion::Happy, Emotion::Angry, Emotion::Sad, Emotion::Surprise] {
+        assert_eq!(
+            base.apply_emotion_with_intensity(emo, false, 0.0),
+            base,
+            "{emo:?} at intensity=0.0 must be bit-identical to base"
+        );
+    }
 
     let happy = base.apply_emotion(Emotion::Happy, true);
     let angry = base.apply_emotion(Emotion::Angry, false);
     let sad = base.apply_emotion(Emotion::Sad, false);
     let surprise = base.apply_emotion(Emotion::Surprise, true);
 
-    assert!(happy.f0_hz.unwrap() > 168.0 * 1.25 && happy.vowel_lip_round.unwrap() < 0.9);
-    assert!(angry.pressure.unwrap() > 7.5 && angry.glottal_return_asym.unwrap() > 0.15);
-    assert!(sad.rate.unwrap() < 0.85 && sad.epilarynx.unwrap() < 0.65);
-    assert!(surprise.open_aspiration.unwrap() >= 0.08 && surprise.f0_hz.unwrap() > 168.0 * 1.12);
+    assert!(happy.f0_hz.unwrap() > 168.0 * 1.15 && happy.vowel_lip_round.unwrap() < 0.90);
+    assert!(angry.pressure.unwrap() > 8.2 && angry.glottal_return_asym.unwrap() > 0.10);
+    assert!(sad.rate.unwrap() < 0.85 && sad.epilarynx.unwrap() < 0.78);
+    assert!(surprise.open_aspiration.unwrap() >= 0.16 && surprise.f0_hz.unwrap() > 168.0 * 1.14);
+
+    // Continuous intensity monotonicity: 0.0 -> 0.5 -> 1.0 -> 1.4.
+    let h05 = base.apply_emotion_with_intensity(Emotion::Happy, true, 0.5);
+    let h14 = base.apply_emotion_with_intensity(Emotion::Happy, true, 1.4);
+    assert!(168.0 < h05.f0_hz.unwrap() && h05.f0_hz.unwrap() < happy.f0_hz.unwrap() && happy.f0_hz.unwrap() < h14.f0_hz.unwrap());
+    let s05 = base.apply_emotion_with_intensity(Emotion::Sad, false, 0.5);
+    let s14 = base.apply_emotion_with_intensity(Emotion::Sad, false, 1.4);
+    assert!(1.0 > s05.rate.unwrap() && s05.rate.unwrap() > sad.rate.unwrap() && sad.rate.unwrap() > s14.rate.unwrap());
+
+    // Preset-relative overlays preserve speaker identity & apply register headroom on high soprano.
+    let ml = VoiceProfile { f0_hz: Some(86.0), epilarynx: Some(0.95), tension: Some(0.50), ..Default::default() };
+    let fc = VoiceProfile { f0_hz: Some(241.0), epilarynx: Some(0.52), tension: Some(0.36), ..Default::default() };
+    assert_eq!(ml.apply_emotion(Emotion::Neutral, false), ml);
+    assert_eq!(fc.apply_emotion(Emotion::Neutral, true), fc);
+    let ml_happy = ml.apply_emotion(Emotion::Happy, false);
+    let fc_happy = fc.apply_emotion(Emotion::Happy, true);
+    assert!(fc_happy.f0_hz.unwrap() > ml_happy.f0_hz.unwrap() * 2.0);
+    assert!(ml_happy.epilarynx.unwrap() > fc_happy.epilarynx.unwrap());
+    // High soprano (241 Hz) receives smaller semitone lift than stock female (168 Hz) due to headroom scaling.
+    assert!(fc_happy.f0_hz.unwrap() / 241.0 < happy.f0_hz.unwrap() / 168.0);
 
     for sr in [16000.0, 48000.0] {
         for (emo, mix, is_female) in [
@@ -1569,12 +1597,14 @@ fn emotion_overlays_parse_preserve_neutral_and_apply_physically() {
             (Emotion::Sad, BODY_MALE, false),
             (Emotion::Surprise, BODY_FEMALE, true),
         ] {
-            let mut v = HumanVoice::new(sr, mix, oversample_for(sr));
-            v.set_spoken_english(true);
-            v.apply_voice_profile(&VoiceProfile::default().apply_emotion(emo, is_female));
-            let y = render_voiced(&mut v, 0.25, 128);
-            assert!(y.iter().all(|s| s.is_finite()), "{emo:?} produced non-finite output at {sr} Hz");
-            assert!(y.iter().any(|s| s.abs() > 1e-4), "{emo:?} produced silence at {sr} Hz");
+            for intensity in [1.0, 1.4] {
+                let mut v = HumanVoice::new(sr, mix, oversample_for(sr));
+                v.set_spoken_english(true);
+                v.apply_voice_profile(&VoiceProfile::default().apply_emotion_with_intensity(emo, is_female, intensity));
+                let y = render_voiced(&mut v, 0.25, 128);
+                assert!(y.iter().all(|s| s.is_finite()), "{emo:?} (k={intensity}) non-finite at {sr} Hz");
+                assert!(y.iter().any(|s| s.abs() > 1e-4), "{emo:?} (k={intensity}) silent at {sr} Hz");
+            }
         }
     }
 }

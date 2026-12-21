@@ -247,9 +247,11 @@ export function drawRealisticHud(
     ctx.fillText(t.hudNerves, nx + 10, pad + headerH * 0.5 + 1);
 
     if (tele && tele.t.outRms > 0.008) {
+      const liveW = ctx.measureText(t.hudLive).width;
+      const dotX = Math.max(nx + 64, nx + nerveW - 8 - liveW - 7);
       ctx.fillStyle = "#ff5e78";
       ctx.beginPath();
-      ctx.arc(nx + nerveW - 44, pad + headerH * 0.5, 3, 0, Math.PI * 2);
+      ctx.arc(dotX, pad + headerH * 0.5, 3, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = "#f5efe9";
       ctx.textAlign = "right";

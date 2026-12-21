@@ -12,7 +12,7 @@ import type { BodyName } from "../worklet/protocol.ts";
 import { BodyPad } from "./components/BodyPad.tsx";
 import { ResizeGrip } from "./components/ResizeGrip.tsx";
 import { presetOf, PRESETS } from "./body.ts";
-import { setUiLang, uiText, useUiLang } from "./i18n.ts";
+import { setUiLang, uiText, useUiLang, type UiLang } from "./i18n.ts";
 
 // Secondary modes and 3D renderer load lazily so Speak boots fast
 const AnatomyView3D = lazy(() => import("./components/AnatomyView3D.tsx").then((m) => ({ default: m.AnatomyView3D })));
@@ -84,13 +84,14 @@ function TopBar() {
           <span>{t.volumeFull}</span>
           <input type="range" min={0} max={1} step={0.01} value={volume} onChange={(e) => setVolume(Number(e.target.value))} style={{ "--pos": `${volume * 100}%` } as React.CSSProperties} />
         </label>
-        <Segmented<"zh" | "en">
+        <Segmented<UiLang>
           label="Language"
           value={uiLang}
           onChange={setUiLang}
           options={[
             { value: "zh", label: "中" },
             { value: "en", label: "EN" },
+            { value: "ja", label: "日" },
           ]}
         />
         {stopped ? (
@@ -106,7 +107,7 @@ function TopBar() {
           </a>
         )}
         {!inPlugin && (
-          <a className="repo-link" href="https://github.com/NoizAI/universal-throat" target="_blank" rel="noreferrer" aria-label="Source code on GitHub" title="Source code on GitHub">
+          <a className="repo-link" href="https://github.com/jamesondh/chimera-vocal-synth" target="_blank" rel="noreferrer" aria-label="Source code on GitHub" title="Source code on GitHub">
             <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
               <path
                 fill="currentColor"

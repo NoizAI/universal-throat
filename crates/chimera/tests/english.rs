@@ -3657,6 +3657,21 @@ fn connected_english_reading_adds_vowel_inherent_spectral_change() {
         assert!(!g.targets.has(ArticKey::LipProt) && !g.targets.has(ArticKey::TtY));
     }
 
+    // The offglide must still be moving in the second half of the
+    // vowel, including when a slow rate lengthens the nucleus.
+    for rate in [0.72, 1.15] {
+        let plan = plan_for("The green sheet sat on the smooth planks.", PlanOptions { rate: Some(rate), ..read_opts.clone() });
+        let mut count = 0;
+        for glide in plan.gestures.iter().filter(|g| g.label_str() == "visc-off") {
+            let seg = plan.segments.iter().find(|s| (s.t1 - glide.t1).abs() < 1e-8).unwrap();
+            let weight = |fraction| chimera::control::score::activation(glide, seg.t0 + (seg.t1 - seg.t0) * fraction);
+            assert_eq!(weight(0.20), 0.0);
+            assert!(weight(0.60) < weight(0.80), "frozen offglide at rate {rate}");
+            count += 1;
+        }
+        assert!(count > 0);
+    }
+
     // Typed IPA, singing, and single-word citation forms stay untouched (zero visc-* gestures).
     let ipa_plan = plan_for("The green sheet sat on the smooth planks.", PlanOptions { ipa_input: true, ..read_opts.clone() });
     assert!(!ipa_plan.gestures.iter().any(|g| g.label_str().starts_with("visc-")), "typed IPA must not emit VISC");
@@ -4242,4 +4257,118 @@ fn bare_possessive_alternative_and_exclamation_f0_bridge() {
         .collect();
     let plan = plan_phrases(&inputs, &opts);
     assert!(plan.gestures.iter().filter(|g| g.targets.get(ControlKey::F0).is_some()).count() >= 6, "expected multi-step bridged F0 gestures in exclamation");
+}
+
+#[test]
+fn female_flat_juncture_trims_mid_clause_silence_holes() {
+    use chimera::phonetics::planner::{PhraseInput, PlanOptions, plan_phrases};
+
+    let g = g2p();
+    let plan_for = |text: &str, body: &str| {
+        let opts = PlanOptions { body: body.into(), t0: 0.08, english_speech: true, rate: Some(1.0), ..Default::default() };
+        let inputs: Vec<PhraseInput> = g
+            .to_phrases(text)
+            .into_iter()
+            .map(|p| PhraseInput { segments: p.segments, intonation: Some(p.intonation), pause: Some(p.pause) })
+            .collect();
+        plan_phrases(&inputs, &opts)
+    };
+    let max_gap = |text: &str, body: &str| {
+        plan_for(text, body)
+            .segments
+            .windows(2)
+            .map(|w| w[1].t0 - w[0].t1)
+            .fold(0.0_f64, f64::max)
+    };
+
+    // Female spoken English trims mid-clause Flat holes ("view | stunned", "poodles | have") <= 22 ms.
+    let f_view = max_gap("The beauty of the view stunned the young boy.", "female");
+    let f_poodles = max_gap("Pure bred poodles have curls.", "female");
+    assert!(f_view <= 0.022, "expected female 'view | stunned' gap <= 22 ms, got {:.1} ms", f_view * 1000.0);
+    assert!(f_poodles <= 0.022, "expected female 'poodles | have' gap <= 22 ms, got {:.1} ms", f_poodles * 1000.0);
+
+    // Male keeps its legacy Flat juncture gaps untouched.
+    let m_view = max_gap("The beauty of the view stunned the young boy.", "male");
+    let m_poodles = max_gap("Pure bred poodles have curls.", "male");
+    assert!(m_view >= 0.050, "male 'view | stunned' must stay legacy, got {:.1} ms", m_view * 1000.0);
+    assert!(m_poodles >= 0.035, "male 'poodles | have' must stay legacy, got {:.1} ms", m_poodles * 1000.0);
+}
+
+#[test]
+fn connected_english_uncurls_post_rhotic_dark_l_grounds_er_and_preserves_female_rounding() {
+    use chimera::anatomy::human::{ArticKey, BodyMix};
+    use chimera::control::score::ControlKey;
+    use chimera::phonetics::ipa::tokenize_ipa;
+    use chimera::phonetics::planner::{PhraseInput, PlanOptions, plan_phrases, plan_utterance, vowel_artic};
+
+    let g = g2p();
+    let opts_f = PlanOptions { body: "female".into(), t0: 0.08, english_speech: true, rate: Some(1.0), ..Default::default() };
+    let inputs: Vec<PhraseInput> = g
+        .to_phrases("Pure bred poodles have curls.")
+        .into_iter()
+        .map(|p| PhraseInput { segments: p.segments, intonation: Some(p.intonation), pause: Some(p.pause) })
+        .collect();
+    let plan = plan_phrases(&inputs, &opts_f);
+
+    // 1. Dark /ɫ/ after /ɝ/ ("curls") explicitly sets TtCurl = 0.0 so rhotic curl does not leak.
+    let curls_l = plan
+        .segments
+        .windows(2)
+        .find(|w| w[0].ipa.starts_with('ɝ') && w[1].ipa == "ɫ")
+        .map(|w| &w[1])
+        .expect("curls ɝ+ɫ");
+    let has_uncurl = plan.gestures.iter().any(|g| {
+        g.label.as_ref().map(|l| l.as_str()) == Some("ɫ")
+            && (g.t1 - curls_l.t1).abs() < 0.03
+            && g.targets.get(ControlKey::Artic(ArticKey::TtCurl)).is_some_and(|v| v.abs() < 1e-6)
+    });
+    assert!(has_uncurl, "expected dark /ɫ/ after /ɝ/ in 'curls' to emit TtCurl=0.0");
+
+    // 2. Connected English /ɝ/ lowers Larynx by -0.20 vs calibrated base to ground F3.
+    let er_base = vowel_artic("ɝ", BodyMix::from("female")).unwrap().get(ArticKey::Larynx).unwrap();
+    let er_gest = plan
+        .gestures
+        .iter()
+        .find(|g| g.label.as_ref().is_some_and(|l| l.as_str().starts_with('ɝ')))
+        .expect("curls ɝ gesture");
+    let er_lx = er_gest.targets.get(ControlKey::Artic(ArticKey::Larynx)).unwrap();
+    assert!(
+        (er_lx - (er_base - 0.20)).abs() < 0.05,
+        "expected connected /ɝ/ Larynx ~ {:.2}, got {:.2}",
+        er_base - 0.20,
+        er_lx
+    );
+
+    // 3. Connected female reading preserves full LipProt on rounded nuclei (/u/, /ɝ/) rather than 0.82x.
+    let u_gest = plan
+        .gestures
+        .iter()
+        .find(|g| g.label.as_ref().is_some_and(|l| l.as_str().starts_with('u')))
+        .expect("poodles u gesture");
+    let u_base = vowel_artic(u_gest.label_str(), BodyMix::from("female")).unwrap().get(ArticKey::LipProt).unwrap();
+    let u_lp = u_gest.targets.get(ControlKey::Artic(ArticKey::LipProt)).unwrap();
+    assert!(
+        u_lp >= u_base - 1e-6,
+        "expected female rounded {} LipProt unrelaxed (>= {:.2}), got {:.2}",
+        u_gest.label_str(),
+        u_base,
+        u_lp
+    );
+    let er_lp_base = vowel_artic("ɝ", BodyMix::from("female")).unwrap().get(ArticKey::LipProt).unwrap();
+    let er_lp = er_gest.targets.get(ControlKey::Artic(ArticKey::LipProt)).unwrap();
+    assert!(
+        (er_lp - er_lp_base).abs() < 0.02,
+        "expected female rhotic /ɝ/ LipProt preserved (~ {:.2}), got {:.2}",
+        er_lp_base,
+        er_lp
+    );
+
+    // 4. Typed IPA stays untouched (legacy /ɝ/ larynx, no post-rhotic /ɫ/ uncurl).
+    let ipa_plan = plan_utterance(
+        &tokenize_ipa("kˈɝɫz"),
+        &PlanOptions { body: "female".into(), t0: 0.08, english_speech: true, ipa_input: true, ..Default::default() },
+    );
+    let ipa_er = ipa_plan.gestures.iter().find(|g| g.label.as_ref().map(|l| l.as_str()) == Some("ɝ")).unwrap();
+    let ipa_lx = ipa_er.targets.get(ControlKey::Artic(ArticKey::Larynx)).unwrap();
+    assert!((ipa_lx - er_base).abs() < 0.02, "typed IPA /ɝ/ Larynx must stay untouched");
 }

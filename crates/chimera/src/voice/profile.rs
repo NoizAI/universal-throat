@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use crate::anatomy::human::BodyMix;
-use crate::math::clamp;
+use crate::math::{clamp, pow};
 use crate::phonetics::planner::VowelAffine;
 use serde::{Deserialize, Serialize};
 
@@ -393,46 +393,114 @@ impl VoiceProfile {
     /// Names of all built-in presets.
     pub const PRESET_NAMES: &'static [&'static str] = &["baritone", "crisp_tenor", "warm_alto", "breathy_soprano", "nasal_narrator"];
 
-    /// Overlay physiological emotion & expressivity adjustments onto this profile (Neutral leaves `self` unchanged).
+    /// Overlay physiological emotion & expressivity adjustments onto this profile at full intensity
+    /// (`1.0`). Neutral leaves `self` bit-identically unchanged.
     pub fn apply_emotion(&self, emotion: Emotion, is_female: bool) -> Self {
+        self.apply_emotion_with_intensity(emotion, is_female, 1.0)
+    }
+
+    /// Overlay physiological emotion & expressivity adjustments onto this profile at continuous
+    /// `intensity` (`0.0` = Neutral/bit-identical, `1.0` = calibrated full emotion, up to `1.5` =
+    /// heightened expressive delivery).
+    ///
+    /// Every glottal, tract, and planner control is applied as a preset-relative delta or scale
+    /// around the active speaker profile (falling back to Phase-4 spoken defaults when unset),
+    /// preserving speaker identity across stock voices and studio presets (`ML/MF/MH/FI/FA/FC`)
+    /// while smoothly scaling F0 headroom for high-register voices.
+    pub fn apply_emotion_with_intensity(&self, emotion: Emotion, is_female: bool, intensity: f64) -> Self {
         let Some(spec) = emotion.spec() else {
             return self.clone();
         };
+        if !intensity.is_finite() || intensity <= 1e-4 {
+            return self.clone();
+        }
+        let k = clamp(intensity, 0.0, 1.5);
         let mut out = self.clone();
-        let tens0 = out.tension.unwrap_or(if is_female { 0.45 } else { 0.43 });
-        let bri0 = out.brightness.unwrap_or(if is_female { 0.21 } else { 0.24 });
-        let epi0 = out.epilarynx.unwrap_or(if is_female { 0.72 } else { 0.86 });
+
+        // Phase-4 spoken-English baselines when a speaker preset leaves a field unset.
+        let tens0 = out.tension.unwrap_or(if is_female { 0.40766 } else { 0.45217 });
+        let bri0 = out.brightness.unwrap_or(if is_female { 0.25561 } else { 0.25648 });
+        let epi0 = out.epilarynx.unwrap_or(if is_female { 0.59 } else { 0.8397 });
+        let fillet0 = out.return_fillet_ms.unwrap_or(if is_female { 0.078 } else { 0.095 });
+        let zipper0 = out.zipper_wedge_ms.unwrap_or(if is_female { 0.26 } else { 0.265 });
+        let asym0 = out.glottal_return_asym.unwrap_or(-0.07513);
+        let breath0 = out.breathiness.unwrap_or(0.08);
+        let open_asp0 = out.open_aspiration.unwrap_or(if is_female { 0.16 } else { 0.08 });
+        let open_asp_lo0 = out.open_asp_low.unwrap_or(if is_female { 0.28 } else { 0.14 });
+        let rough0 = out.roughness.unwrap_or(0.0);
+        let press0 = out.pressure.unwrap_or(7.2);
+        let open_skew0 = out.open_skew.unwrap_or(if is_female { 1.34 } else { 1.50 });
+        let tail_oq0 = out.tail_oq.unwrap_or(if is_female { 0.045 } else { 0.040 });
+        let f0_per_cm0 = out.f0_per_cm.unwrap_or(0.52455);
+        let f0_decl0 = out.f0_decl.unwrap_or(0.20932);
+        let accent0 = out.accent.unwrap_or(0.26);
+        let vdur0 = out.vowel_dur_scale.unwrap_or(0.99);
+        let sdur0 = out.stressed_dur_scale.unwrap_or(1.0);
+        let bdyn0 = out.breath_dyn.unwrap_or(0.05598);
+        let bspan0 = out.breath_span.unwrap_or(1.09243);
+        let ebreath0 = out.end_breath.unwrap_or(0.84);
+        let artic0 = out.artic_speed.unwrap_or(1.0);
+        let vspace0 = out.vowel_space.unwrap_or(1.0);
         let f0_gain0 = out.f0_gain.unwrap_or(1.0);
         let rate0 = out.rate.unwrap_or(1.0);
         let base_f0 = out.f0_hz.unwrap_or(if is_female { 168.0 } else { 84.5 });
 
-        out.rate = Some(clamp(rate0 * spec.rate_scale, 0.50, 1.80));
-        out.f0_hz = Some(clamp(base_f0 * spec.f0_mul, 45.0, 420.0));
-        out.f0_gain = Some(clamp(f0_gain0 * spec.f0_gain_scale, 0.55, 2.20));
-        out.vowel_dur_scale = Some(spec.vowel_dur_scale);
-        out.f0_decl = Some(spec.f0_decl);
-        out.accent = Some(spec.accent);
-        out.breath_dyn = Some(spec.breath_dyn);
-        out.breath_span = Some(spec.breath_span);
-        out.end_breath = Some(spec.end_breath);
-        out.pressure = Some(spec.pressure);
-        out.tension = Some(clamp(tens0 + spec.tension_delta, 0.20, 0.85));
-        out.oq_delta = Some(clamp(out.oq_delta.unwrap_or(0.0) + spec.oq_delta, -0.18, 0.18));
-        out.brightness = Some(clamp(bri0 + spec.brightness_delta, 0.10, 0.75));
-        out.return_fillet_ms = Some(spec.return_fillet_ms);
-        out.zipper_wedge_ms = Some(spec.zipper_wedge_ms);
-        out.glottal_return_asym = Some(spec.glottal_return_asym);
-        out.breathiness = Some(spec.breathiness);
-        out.open_aspiration = Some(spec.open_aspiration);
-        out.roughness = Some(spec.roughness);
-        out.epilarynx = Some(clamp(epi0 * spec.epilarynx_scale, 0.30, 1.15));
-        out.larynx_offset = Some(clamp(out.larynx_offset.unwrap_or(0.0) + spec.larynx_offset, -0.60, 0.60));
-        out.jaw_offset = Some(clamp(out.jaw_offset.unwrap_or(0.0) + spec.jaw_offset, -0.20, 0.25));
-        out.lip_prot_offset = Some(clamp(out.lip_prot_offset.unwrap_or(0.0) + spec.lip_prot_offset, -0.25, 0.35));
-        out.vowel_lip_round = Some(clamp(out.vowel_lip_round.unwrap_or(1.0) * spec.lip_round, 0.50, 1.50));
-        out.artic_speed = Some(spec.artic_speed);
-        out.vowel_space = Some(spec.vowel_space);
-        out.f0_per_cm = Some(spec.f0_per_cm);
+        // Register-headroom scaling for upward F0 shifts so high voices (e.g. FC ~241 Hz, MH ~124 Hz)
+        // retain wide melodic contour headroom without clipping against the F0 ceiling or OOD cavity band.
+        let f0_st = if spec.f0_st > 0.0 {
+            let headroom = if is_female {
+                clamp((310.0 - base_f0) / (310.0 - 168.0), 0.45, 1.0)
+            } else {
+                clamp((175.0 - base_f0) / (175.0 - 84.5), 0.55, 1.0)
+            };
+            spec.f0_st * headroom * k
+        } else {
+            spec.f0_st * k
+        };
+        let f0_mul = pow(2.0, f0_st / 12.0);
+        let rate_scale = pow(spec.rate_scale, k);
+        let f0_gain_scale = pow(spec.f0_gain_scale, k);
+        let vdur_scale = pow(spec.vowel_dur_mul, k);
+        let sdur_scale = pow(spec.stressed_dur_mul, k);
+        let fillet_scale = pow(spec.fillet_mul, k);
+        let zipper_scale = pow(spec.zipper_mul, k);
+        let epi_scale = pow(spec.epilarynx_scale, k);
+        let lip_round_scale = pow(spec.lip_round_mul, k);
+        let artic_scale = pow(spec.artic_speed_mul, k);
+        let vspace_scale = pow(spec.vowel_space_mul, k);
+        let bspan_scale = pow(spec.breath_span_mul, k);
+
+        out.rate = Some(clamp(rate0 * rate_scale, 0.50, 1.80));
+        out.f0_hz = Some(clamp(base_f0 * f0_mul, 45.0, 420.0));
+        out.f0_gain = Some(clamp(f0_gain0 * f0_gain_scale, 0.55, 2.20));
+        out.vowel_dur_scale = Some(clamp(vdur0 * vdur_scale, 0.75, 1.35));
+        out.stressed_dur_scale = Some(clamp(sdur0 * sdur_scale, 0.75, 1.35));
+        out.f0_decl = Some(clamp(f0_decl0 + spec.f0_decl_delta * k, 0.04, 0.36));
+        out.accent = Some(clamp(accent0 + spec.accent_delta * k, 0.05, 0.45));
+        out.breath_dyn = Some(clamp(bdyn0 + spec.breath_dyn_delta * k, 0.0, 0.30));
+        out.breath_span = Some(clamp(bspan0 * bspan_scale, 0.55, 2.20));
+        out.end_breath = Some(clamp(ebreath0 + spec.end_breath_delta * k, 0.62, 1.05));
+        out.pressure = Some(clamp(press0 + spec.pressure_delta * k, 5.0, 10.5));
+        out.tension = Some(clamp(tens0 + spec.tension_delta * k, 0.20, 0.85));
+        out.oq_delta = Some(clamp(out.oq_delta.unwrap_or(0.0) + spec.oq_delta * k, -0.18, 0.18));
+        out.brightness = Some(clamp(bri0 + spec.brightness_delta * k, 0.10, 0.75));
+        out.return_fillet_ms = Some(clamp(fillet0 * fillet_scale, 0.03, 0.40));
+        out.zipper_wedge_ms = Some(clamp(zipper0 * zipper_scale, 0.05, 0.90));
+        out.glottal_return_asym = Some(clamp(asym0 + spec.glottal_return_asym_delta * k, -0.50, 0.50));
+        out.open_skew = Some(clamp(open_skew0 + spec.open_skew_delta * k, 0.60, 2.00));
+        out.tail_oq = Some(clamp(tail_oq0 + spec.tail_oq_delta * k, -0.20, 0.25));
+        out.breathiness = Some(clamp(breath0 + spec.breathiness_delta * k, 0.02, 0.35));
+        out.open_aspiration = Some(clamp(open_asp0 + spec.open_aspiration_delta * k, 0.0, 1.20));
+        out.open_asp_low = Some(clamp(open_asp_lo0 + spec.open_asp_low_delta * k, 0.0, 1.20));
+        out.roughness = Some(clamp(rough0 + spec.roughness_delta * k, 0.0, 0.40));
+        out.epilarynx = Some(clamp(epi0 * epi_scale, 0.30, 1.15));
+        out.larynx_offset = Some(clamp(out.larynx_offset.unwrap_or(0.0) + spec.larynx_offset * k, -0.60, 0.60));
+        out.jaw_offset = Some(clamp(out.jaw_offset.unwrap_or(0.0) + spec.jaw_offset * k, -0.20, 0.25));
+        out.lip_prot_offset = Some(clamp(out.lip_prot_offset.unwrap_or(0.0) + spec.lip_prot_offset * k, -0.25, 0.35));
+        out.vowel_lip_round = Some(clamp(out.vowel_lip_round.unwrap_or(1.0) * lip_round_scale, 0.50, 1.50));
+        out.artic_speed = Some(clamp(artic0 * artic_scale, 0.72, 1.42));
+        out.vowel_space = Some(clamp(vspace0 * vspace_scale, 0.70, 1.45));
+        out.f0_per_cm = Some(clamp(f0_per_cm0 + spec.f0_per_cm_delta * k, 0.0, 1.60));
         out
     }
 }
@@ -452,32 +520,36 @@ pub enum Emotion {
 #[derive(Clone, Copy)]
 struct EmotionSpec {
     rate_scale: f64,
-    vowel_dur_scale: f64,
-    f0_mul: f64,
+    vowel_dur_mul: f64,
+    stressed_dur_mul: f64,
+    f0_st: f64,
     f0_gain_scale: f64,
-    f0_decl: f64,
-    accent: f64,
-    breath_dyn: f64,
-    breath_span: f64,
-    end_breath: f64,
-    pressure: f64,
+    f0_decl_delta: f64,
+    accent_delta: f64,
+    breath_dyn_delta: f64,
+    breath_span_mul: f64,
+    end_breath_delta: f64,
+    pressure_delta: f64,
     tension_delta: f64,
     oq_delta: f64,
     brightness_delta: f64,
-    return_fillet_ms: f64,
-    zipper_wedge_ms: f64,
-    glottal_return_asym: f64,
-    breathiness: f64,
-    open_aspiration: f64,
-    roughness: f64,
+    fillet_mul: f64,
+    zipper_mul: f64,
+    glottal_return_asym_delta: f64,
+    open_skew_delta: f64,
+    tail_oq_delta: f64,
+    breathiness_delta: f64,
+    open_aspiration_delta: f64,
+    open_asp_low_delta: f64,
+    roughness_delta: f64,
     epilarynx_scale: f64,
     larynx_offset: f64,
     jaw_offset: f64,
     lip_prot_offset: f64,
-    lip_round: f64,
-    artic_speed: f64,
-    vowel_space: f64,
-    f0_per_cm: f64,
+    lip_round_mul: f64,
+    artic_speed_mul: f64,
+    vowel_space_mul: f64,
+    f0_per_cm_delta: f64,
 }
 
 impl Emotion {
@@ -506,124 +578,154 @@ impl Emotion {
         }
     }
 
+    /// Nominal baseline pitch shift (semitones) for this emotion at intensity `1.0`.
+    pub const fn nominal_f0_st(self) -> f64 {
+        match self.spec() {
+            Some(s) => s.f0_st,
+            None => 0.0,
+        }
+    }
+
     const fn spec(self) -> Option<EmotionSpec> {
         match self {
             Self::Neutral => None,
+            // Smiling, warm, bright modal voice with lively bounce, wide melodic range & clean articulation.
             Self::Happy => Some(EmotionSpec {
-                rate_scale: 1.267,
-                vowel_dur_scale: 0.861,
-                f0_mul: 1.328,
-                f0_gain_scale: 1.413,
-                f0_decl: 0.040,
-                accent: 0.440,
-                breath_dyn: 0.060,
-                breath_span: 1.294,
-                end_breath: 0.907,
-                pressure: 7.387,
-                tension_delta: -0.064,
-                oq_delta: 0.100,
-                brightness_delta: -0.058,
-                return_fillet_ms: 0.170,
-                zipper_wedge_ms: 0.382,
-                glottal_return_asym: -0.107,
-                breathiness: 0.132,
-                open_aspiration: 0.139,
-                roughness: 0.0,
-                epilarynx_scale: 1.153,
-                larynx_offset: 0.260,
-                jaw_offset: -0.011,
-                lip_prot_offset: -0.119,
-                lip_round: 0.814,
-                artic_speed: 1.212,
-                vowel_space: 1.044,
-                f0_per_cm: 0.908,
+                rate_scale: 1.12,
+                vowel_dur_mul: 0.96,
+                stressed_dur_mul: 1.11,
+                f0_st: 2.9,
+                f0_gain_scale: 1.16,
+                f0_decl_delta: -0.16,
+                accent_delta: 0.14,
+                breath_dyn_delta: 0.09,
+                breath_span_mul: 1.26,
+                end_breath_delta: 0.16,
+                pressure_delta: 0.78,
+                tension_delta: 0.035,
+                oq_delta: -0.020,
+                brightness_delta: 0.11,
+                fillet_mul: 0.87,
+                zipper_mul: 0.89,
+                glottal_return_asym_delta: 0.06,
+                open_skew_delta: -0.06,
+                tail_oq_delta: -0.028,
+                breathiness_delta: -0.014,
+                open_aspiration_delta: -0.012,
+                open_asp_low_delta: -0.025,
+                roughness_delta: 0.0,
+                epilarynx_scale: 1.10,
+                larynx_offset: 0.24,
+                jaw_offset: 0.045,
+                lip_prot_offset: -0.20,
+                lip_round_mul: 0.76,
+                artic_speed_mul: 1.10,
+                vowel_space_mul: 1.11,
+                f0_per_cm_delta: 0.15,
             }),
+            // Fierce, dominant, high-effort pressed phonation — snappy clipped unstressed syllables,
+            // heavy percussive stressed punches, hard authoritative ending, zero buzzy roughness.
             Self::Angry => Some(EmotionSpec {
-                rate_scale: 1.08,
-                vowel_dur_scale: 0.95,
-                f0_mul: 0.95,
-                f0_gain_scale: 1.05,
-                f0_decl: 0.26,
-                accent: 0.36,
-                breath_dyn: 0.18,
-                breath_span: 0.94,
-                end_breath: 0.88,
-                pressure: 8.10,
-                tension_delta: 0.17,
-                oq_delta: -0.05,
+                rate_scale: 1.13,
+                vowel_dur_mul: 0.88,
+                stressed_dur_mul: 1.20,
+                f0_st: 0.45,
+                f0_gain_scale: 1.06,
+                f0_decl_delta: 0.02,
+                accent_delta: 0.14,
+                breath_dyn_delta: 0.22,
+                breath_span_mul: 0.94,
+                end_breath_delta: 0.21,
+                pressure_delta: 1.38,
+                tension_delta: 0.16,
+                oq_delta: -0.090,
                 brightness_delta: 0.15,
-                return_fillet_ms: 0.055,
-                zipper_wedge_ms: 0.15,
-                glottal_return_asym: 0.18,
-                breathiness: 0.05,
-                open_aspiration: 0.02,
-                roughness: 0.028,
-                epilarynx_scale: 1.12,
-                larynx_offset: -0.18,
-                jaw_offset: 0.09,
+                fillet_mul: 0.62,
+                zipper_mul: 0.66,
+                glottal_return_asym_delta: 0.20,
+                open_skew_delta: -0.14,
+                tail_oq_delta: -0.035,
+                breathiness_delta: -0.036,
+                open_aspiration_delta: -0.060,
+                open_asp_low_delta: -0.10,
+                roughness_delta: 0.001,
+                epilarynx_scale: 1.22,
+                larynx_offset: -0.14,
+                jaw_offset: 0.13,
                 lip_prot_offset: -0.08,
-                lip_round: 1.00,
-                artic_speed: 1.08,
-                vowel_space: 1.16,
-                f0_per_cm: 0.65,
+                lip_round_mul: 0.94,
+                artic_speed_mul: 1.13,
+                vowel_space_mul: 1.18,
+                f0_per_cm_delta: 0.16,
             }),
+            // Tender, vulnerable, low-effort breathy melancholy — soft onset, progressive sighing
+            // deceleration, preserves speaker gender & studio clarity.
             Self::Sad => Some(EmotionSpec {
-                rate_scale: 0.781,
-                vowel_dur_scale: 0.929,
-                f0_mul: 1.040,
-                f0_gain_scale: 0.620,
-                f0_decl: 0.287,
-                accent: 0.140,
-                breath_dyn: 0.094,
-                breath_span: 0.896,
-                end_breath: 0.691,
-                pressure: 5.525,
-                tension_delta: -0.125,
-                oq_delta: 0.094,
-                brightness_delta: -0.061,
-                return_fillet_ms: 0.155,
-                zipper_wedge_ms: 0.394,
-                glottal_return_asym: -0.442,
-                breathiness: 0.150,
-                open_aspiration: 0.178,
-                roughness: 0.002,
-                epilarynx_scale: 0.632,
-                larynx_offset: -0.101,
-                jaw_offset: -0.039,
-                lip_prot_offset: 0.073,
-                lip_round: 0.915,
-                artic_speed: 0.929,
-                vowel_space: 0.926,
-                f0_per_cm: 0.208,
+                rate_scale: 0.83,
+                vowel_dur_mul: 1.06,
+                stressed_dur_mul: 1.04,
+                f0_st: -0.65,
+                f0_gain_scale: 0.64,
+                f0_decl_delta: 0.07,
+                accent_delta: -0.14,
+                breath_dyn_delta: 0.015,
+                breath_span_mul: 0.84,
+                end_breath_delta: -0.20,
+                pressure_delta: -1.15,
+                tension_delta: -0.11,
+                oq_delta: 0.088,
+                brightness_delta: -0.075,
+                fillet_mul: 1.42,
+                zipper_mul: 1.30,
+                glottal_return_asym_delta: -0.28,
+                open_skew_delta: 0.11,
+                tail_oq_delta: 0.042,
+                breathiness_delta: 0.055,
+                open_aspiration_delta: 0.07,
+                open_asp_low_delta: 0.07,
+                roughness_delta: 0.0,
+                epilarynx_scale: 0.72,
+                larynx_offset: -0.04,
+                jaw_offset: -0.035,
+                lip_prot_offset: 0.035,
+                lip_round_mul: 0.96,
+                artic_speed_mul: 0.90,
+                vowel_space_mul: 0.92,
+                f0_per_cm_delta: -0.22,
             }),
+            // Bright startled exclamation — crisp focal leap + wide sustained rising arch with clean headroom.
             Self::Surprise => Some(EmotionSpec {
-                rate_scale: 1.15,
-                vowel_dur_scale: 1.02,
-                f0_mul: 1.32,
-                f0_gain_scale: 1.48,
-                f0_decl: 0.04,
-                accent: 0.40,
-                breath_dyn: 0.12,
-                breath_span: 0.98,
-                end_breath: 0.96,
-                pressure: 8.15,
-                tension_delta: -0.02,
-                oq_delta: 0.05,
-                brightness_delta: 0.12,
-                return_fillet_ms: 0.072,
-                zipper_wedge_ms: 0.21,
-                glottal_return_asym: -0.14,
-                breathiness: 0.11,
-                open_aspiration: 0.14,
-                roughness: 0.0,
-                epilarynx_scale: 0.92,
-                larynx_offset: 0.22,
-                jaw_offset: 0.05,
-                lip_prot_offset: -0.04,
-                lip_round: 0.96,
-                artic_speed: 1.12,
-                vowel_space: 1.10,
-                f0_per_cm: 0.72,
+                rate_scale: 1.08,
+                vowel_dur_mul: 1.00,
+                stressed_dur_mul: 1.10,
+                f0_st: 2.6,
+                f0_gain_scale: 1.14,
+                f0_decl_delta: -0.16,
+                accent_delta: 0.12,
+                breath_dyn_delta: 0.12,
+                breath_span_mul: 1.10,
+                end_breath_delta: 0.16,
+                pressure_delta: 0.95,
+                tension_delta: 0.015,
+                oq_delta: 0.015,
+                brightness_delta: 0.11,
+                fillet_mul: 0.84,
+                zipper_mul: 0.86,
+                glottal_return_asym_delta: -0.06,
+                open_skew_delta: 0.0,
+                tail_oq_delta: -0.02,
+                breathiness_delta: 0.022,
+                open_aspiration_delta: 0.055,
+                open_asp_low_delta: 0.055,
+                roughness_delta: 0.0,
+                epilarynx_scale: 0.98,
+                larynx_offset: 0.20,
+                jaw_offset: 0.08,
+                lip_prot_offset: -0.05,
+                lip_round_mul: 0.95,
+                artic_speed_mul: 1.08,
+                vowel_space_mul: 1.12,
+                f0_per_cm_delta: 0.17,
             }),
         }
     }

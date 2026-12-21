@@ -522,3 +522,215 @@ fn render_notes_tele_records_the_live_telemetry_without_changing_the_sound() {
     let a_lip = artic["frames"][96][lip].as_f64().unwrap(); // 0.96 s = 60 tele hops
     assert!((at(60, 11 + lip) as f64 - a_lip).abs() < 1e-3, "lipAp {} vs {a_lip}", at(60, 11 + lip));
 }
+
+#[test]
+fn render_daemon_skips_english_cavity_for_non_english_and_supports_float_wav() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+
+    let conformer = concat!(env!("CARGO_MANIFEST_DIR"), "/../../public/data/prosody-en.chcf.gz");
+    let out_dir = tmp("daemon-cavity-gate");
+    let _ = std::fs::remove_dir_all(&out_dir);
+    std::fs::create_dir_all(&out_dir).unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_chimera"))
+        .args(["render", "daemon", "--jobs", "1", "--fs", "24000", "--conformer", conformer])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn chimera render daemon");
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    assert!(line.contains("\"ready\":true"), "daemon ready: {line}");
+
+    let mut rpc = |payload: &serde_json::Value| -> serde_json::Value {
+        writeln!(stdin, "{payload}").unwrap();
+        stdin.flush().unwrap();
+        let mut resp = String::new();
+        reader.read_line(&mut resp).unwrap();
+        serde_json::from_str(&resp).unwrap_or_else(|e| panic!("bad json {resp:?}: {e}"))
+    };
+
+    // Plan one non-English utterance (e.g. Mandarin/Japanese with spoken_voice=true, english_speech=false)
+    // and one English utterance (english_speech=true).
+    let plan_resp = rpc(&serde_json::json!({
+        "cmd": "plan",
+        "plans": [
+            {
+                "id": "non_en",
+                "text": "ni hao",
+                "body": {"female": 1.0, "child": 0.0},
+                "f0_hz": 168.0,
+                "rate": 1.0,
+                "english_speech": false,
+                "spoken_voice": true,
+                "phrases": [{
+                    "segments": [
+                        {"ipa": "n", "dur": 0.06},
+                        {"ipa": "i", "dur": 0.14, "stress": 1, "wordEnd": true},
+                        {"ipa": "h", "dur": 0.07},
+                        {"ipa": "aʊ̠", "dur": 0.18, "stress": 1, "wordEnd": true}
+                    ],
+                    "intonation": "statement",
+                    "pause": 0.12,
+                    "words": ["你", "好"]
+                }]
+            },
+            {
+                "id": "en",
+                "text": "Hello world.",
+                "body": {"female": 0.0, "child": 0.0}
+            }
+        ]
+    }));
+    assert_eq!(plan_resp["ok"], true, "{plan_resp}");
+
+    // Render both with default cavity flag and with disable_cavity=true, plus float WAV on non_en.
+    for (stem, plan_id, disable_cavity, float_wav) in [
+        ("non_en_default", "non_en", false, false),
+        ("non_en_nocav", "non_en", true, false),
+        ("non_en_float", "non_en", false, true),
+        ("en_default", "en", false, false),
+        ("en_nocav", "en", true, false),
+    ] {
+        let r = rpc(&serde_json::json!({
+            "cmd": "render",
+            "out_dir": out_dir,
+            "disable_cavity": disable_cavity,
+            "float": float_wav,
+            "jobs": [{"stem": stem, "plan_id": plan_id}]
+        }));
+        assert_eq!(r["ok"], true, "{stem}: {r}");
+    }
+
+    let q = rpc(&serde_json::json!({"cmd": "quit"}));
+    assert_eq!(q["ok"], true, "{q}");
+    let status = child.wait().unwrap();
+    assert!(status.success(), "daemon exit: {status}");
+
+    // Non-English must ignore English CHCV0002 cavity weights and match disable_cavity=true bit-for-bit.
+    let non_en_def = std::fs::read(format!("{out_dir}/non_en_default.wav")).unwrap();
+    let non_en_nocav = std::fs::read(format!("{out_dir}/non_en_nocav.wav")).unwrap();
+    assert_eq!(non_en_def, non_en_nocav, "English CHCV0002 cavity leaked into non-English render");
+
+    // English must still apply CHCV0002 cavity weights by default.
+    let en_def = std::fs::read(format!("{out_dir}/en_default.wav")).unwrap();
+    let en_nocav = std::fs::read(format!("{out_dir}/en_nocav.wav")).unwrap();
+    assert_ne!(en_def, en_nocav, "English render unexpectedly skipped CHCV0002 cavity");
+
+    // float=true writes an IEEE float WAV (format tag 3, 32-bit).
+    let fwav = std::fs::read(format!("{out_dir}/non_en_float.wav")).unwrap();
+    let fmt_tag = u16::from_le_bytes([fwav[20], fwav[21]]);
+    let bits = u16::from_le_bytes([fwav[34], fwav[35]]);
+    assert_eq!((fmt_tag, bits), (3, 32), "expected 32-bit IEEE float WAV");
+}
+
+#[test]
+fn render_daemon_flushes_cavity_latency_at_48k() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+
+    let conformer = concat!(env!("CARGO_MANIFEST_DIR"), "/../../public/data/prosody-en.chcf.gz");
+    let out_dir = tmp("daemon-cavity-latency-48k");
+    let _ = std::fs::remove_dir_all(&out_dir);
+    std::fs::create_dir_all(&out_dir).unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_chimera"))
+        .args(["render", "daemon", "--jobs", "1", "--fs", "48000", "--conformer", conformer])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn chimera render daemon");
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    assert!(line.contains("\"ready\":true"), "daemon ready: {line}");
+
+    let mut rpc = |payload: &serde_json::Value| -> serde_json::Value {
+        writeln!(stdin, "{payload}").unwrap();
+        stdin.flush().unwrap();
+        let mut resp = String::new();
+        reader.read_line(&mut resp).unwrap();
+        serde_json::from_str(&resp).unwrap_or_else(|e| panic!("bad json {resp:?}: {e}"))
+    };
+
+    let plan_resp = rpc(&serde_json::json!({
+        "cmd": "plan",
+        "plans": [{
+            "id": "en48",
+            "text": "The birch canoe slid on the smooth planks.",
+            "body": {"female": 1.0, "child": 0.0}
+        }]
+    }));
+    assert_eq!(plan_resp["ok"], true, "{plan_resp}");
+
+    for (stem, disable_cavity) in [("with_cav", false), ("no_cav", true)] {
+        let r = rpc(&serde_json::json!({
+            "cmd": "render",
+            "out_dir": out_dir,
+            "disable_cavity": disable_cavity,
+            "jobs": [{"stem": stem, "plan_id": "en48"}]
+        }));
+        assert_eq!(r["ok"], true, "{stem}: {r}");
+    }
+
+    let q = rpc(&serde_json::json!({"cmd": "quit"}));
+    assert_eq!(q["ok"], true, "{q}");
+    assert!(child.wait().unwrap().success());
+
+    let wav_i16 = |name: &str| -> Vec<i16> {
+        let b = std::fs::read(format!("{out_dir}/{name}.wav")).unwrap();
+        let data_bytes = u32::from_le_bytes([b[40], b[41], b[42], b[43]]) as usize;
+        b[44..44 + data_bytes]
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]))
+            .collect()
+    };
+    let s_with = wav_i16("with_cav");
+    let s_no = wav_i16("no_cav");
+    let n_with = s_with.len();
+    let n_no = s_no.len();
+
+    let raw_gz = std::fs::read(conformer).unwrap();
+    let mut dec = flate2::read::GzDecoder::new(&raw_gz[..]);
+    let mut raw = Vec::new();
+    std::io::Read::read_to_end(&mut dec, &mut raw).expect("gunzip conformer");
+    let model = chimera::phonetics::conformer::ConformerModel::from_bytes(&raw)
+        .expect("load shipped conformer");
+    let is_noncausal_v8 = model
+        .cavity()
+        .is_some_and(|c| c.raw_magic() == chimera::voice::cavity::CAVITY_MAGIC_V8);
+    if is_noncausal_v8 {
+        // CHCV0008 is whole-phrase sample-0 aligned (`cavity_latency_samples() == 0`):
+        // output length matches `no_cav` with zero leading silence or utterance-final truncation,
+        // while the cavity waveform differs clearly from raw FDTD.
+        assert_eq!(
+            n_with, n_no,
+            "daemon CHCV0008 non-causal render must stay sample-0 aligned: with_cav={n_with}, no_cav={n_no}"
+        );
+        let max_diff = s_with
+            .iter()
+            .zip(s_no.iter())
+            .map(|(&a, &b)| (a as i32 - b as i32).abs())
+            .max()
+            .unwrap_or(0);
+        assert!(
+            max_diff > 500,
+            "daemon CHCV0008 render must apply non-causal cavity (max_diff={max_diff})"
+        );
+    } else {
+        // Streaming CHCV0002..CHCV0007 lookahead at 48 kHz adds > 15,000 samples (~312+ ms)
+        // that must be flushed by `render daemon` just like `render text`, never truncating final words.
+        assert!(
+            n_with >= n_no + 15_000,
+            "daemon must flush streaming cavity latency: with_cav={n_with}, no_cav={n_no}"
+        );
+    }
+}

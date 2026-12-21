@@ -278,3 +278,44 @@ class WavLMLargeECAPASV(nn.Module):
         pooled = self.bn(self.pooling(feat, mask=t_mask))
         emb = self.linear(pooled)
         return F.normalize(emb, dim=-1)
+
+    def forward_with_stats(
+        self, wav_16k: torch.Tensor, lengths: list[int] | torch.Tensor, return_xraw: bool = False
+    ) -> tuple[Any, ...]:
+        """Exact read-only forward returning (emb_256, pool_3072, pre_in_stats_2048[, x_raw_1024_t, feat_lens])."""
+        bsz, max_l = wav_16k.shape
+        device = wav_16k.device
+        lens_t = torch.as_tensor(lengths, device=device, dtype=torch.long)
+        attn_mask = torch.arange(max_l, device=device)[None, :] < lens_t[:, None]
+        cnt = lens_t.to(wav_16k.dtype).clamp_min(1.0)[:, None]
+        x_masked = wav_16k * attn_mask.to(wav_16k.dtype)
+        mean = x_masked.sum(dim=1, keepdim=True) / cnt
+        var = (((wav_16k - mean) ** 2) * attn_mask.to(wav_16k.dtype)).sum(dim=1, keepdim=True) / cnt
+        x_norm = ((wav_16k - mean) / torch.sqrt(var + 1e-7)) * attn_mask.to(wav_16k.dtype)
+        feat_lens = self.wavlm._get_feat_extract_output_lengths(lens_t)
+
+        out_w = self.wavlm(x_norm, attention_mask=attn_mask, output_hidden_states=True)
+        hs = torch.stack(out_w.hidden_states, dim=0)
+        w = F.softmax(self.feature_weight, dim=0).view(25, 1, 1, 1)
+        x_raw = (hs * w).sum(dim=0).transpose(1, 2) + 1e-6
+
+        t_len = x_raw.shape[2]
+        t_mask = torch.arange(t_len, device=device)[None, :] < feat_lens[:, None]
+        t_cnt = feat_lens.to(x_raw.dtype).clamp_min(1.0).view(bsz, 1, 1)
+        xm = x_raw * t_mask.unsqueeze(1).to(x_raw.dtype)
+        mu = xm.sum(dim=2, keepdim=True) / t_cnt
+        var_t = (((x_raw - mu) ** 2) * t_mask.unsqueeze(1).to(x_raw.dtype)).sum(dim=2, keepdim=True) / t_cnt
+        std_t = torch.sqrt(var_t + 1e-5)
+        pre_in_2048 = torch.cat([mu.squeeze(2), std_t.squeeze(2)], dim=1)
+        x = ((x_raw - mu) / std_t) * t_mask.unsqueeze(1).to(x_raw.dtype)
+
+        out1 = self.layer1(x)
+        out2 = self.layer2(out1)
+        out3 = self.layer3(out2)
+        out4 = self.layer4(out3)
+        feat = F.relu(self.conv(torch.cat([out2, out3, out4], dim=1)))
+        pooled = self.bn(self.pooling(feat, mask=t_mask))
+        emb = F.normalize(self.linear(pooled), dim=-1)
+        if return_xraw:
+            return emb, pooled, pre_in_2048, x_raw, feat_lens
+        return emb, pooled, pre_in_2048

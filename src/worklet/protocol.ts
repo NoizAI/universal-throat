@@ -22,8 +22,10 @@ export type ToWorklet =
   | { type: "spokenEnglish"; on: boolean }
   /** optional spoken-English CHCV0002 causal WOLA acoustic cavity weights */
   | { type: "cavityWeights"; bytes: Uint8Array | null }
+  /** fast zero-allocation bypass toggle for loaded cavity weights */
+  | { type: "cavityEnabled"; on: boolean }
   /** optional spoken-English cavity emotion id (0=neutral,1=happy,2=angry,3=sad,4=surprise) */
-  | { type: "cavityEmotion"; emoId: number }
+  | { type: "cavityEmotion"; emoId: number; intensity?: number }
   /** live overrides for the spoken-English physics & voice-quality stack */
   | { type: "speechTuning"; values: Partial<SpeechTuning> }
   /** pure-physical speaker identity profile (zero-allocation sculpting / cloning) */
@@ -34,6 +36,10 @@ export type ToWorklet =
   /** gestures planned on the main thread with times relative to "now" (the worklet adds its clock) */
   | { type: "schedule"; gestures: Gesture[]; segments: PlannedSegment[]; end: number; srcSpans?: number[][]; cavitySpans?: number[][]; id: number; replace: boolean; lead?: number }
   | { type: "stopSpeech" }
+  /** dedicated MessagePort directly from the Speak Web Worker */
+  | { type: "speakPort"; port: MessagePort }
+  /** immediately cancel any Speak Worker stream with streamId < minStreamId (zero tail bleed) */
+  | { type: "speakStreamStop"; minStreamId: number }
   /** switch the active voice: "human" or a creature id */
   | { type: "creature"; id: string; params?: Record<string, number> }
   | { type: "cparams"; values: Record<string, number> }
@@ -56,6 +62,8 @@ export interface TelemetryMessage {
   nOr: number;
   /** beatbox step under the playhead (−1 when the sequencer is stopped) */
   beatStep: number;
+  /** set when emitted from the Speak Web Worker stream (used to drop stale frames) */
+  streamId?: number;
 }
 
 export interface PlannedMessage {
@@ -64,6 +72,7 @@ export interface PlannedMessage {
   t0: number;
   end: number;
   segments: PlannedSegment[];
+  streamId?: number;
 }
 
 export interface CreatureTelemetryMessage {
@@ -77,4 +86,5 @@ export type FromWorklet =
   | TelemetryMessage
   | CreatureTelemetryMessage
   | PlannedMessage
+  | { type: "speakStreamEnded"; streamId: number; planId: number; playedSamples: number }
   | { type: "error"; message: string };

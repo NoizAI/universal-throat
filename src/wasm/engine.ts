@@ -4,7 +4,7 @@
  * after `initChimera()` has resolved (main.tsx does this before loading any UI module): the
  * constants below are read from the engine when this module loads.
  */
-import { call } from "./chimera.ts";
+import { call, loadEnProsodyBytes } from "./chimera.ts";
 import { CREATURE_VISUALS } from "../ui/creatureVisuals.ts";
 import type {
   ArticKey, ArticSpec, BeatPreset, BodyMix, BeatSound, BeatStep, CreatureDef, CreatureTelemetry, DemoSong, Gesture, HumanArtic, HumanBody,
@@ -150,10 +150,12 @@ export class EnglishG2P {
   }
 
   setProsodyBytes(bytes: Uint8Array): void {
-    call("enProsodyLoad", { b64: bytesToB64(bytes) });
+    const { cavityOffset: cavOff, cavityLen: cavLen } = loadEnProsodyBytes(bytes);
     this.isProsodyLoaded = true;
-    const cavLen = call<number>("enCavityLen");
-    this._cavityBytes = cavLen > 0 && cavLen <= bytes.length ? bytes.slice(bytes.length - cavLen) : null;
+    this._cavityBytes =
+      cavLen > 0 && cavOff >= 0 && cavOff + cavLen <= bytes.length
+        ? bytes.slice(cavOff, cavOff + cavLen)
+        : null;
   }
 
   clearProsody(): void {
@@ -161,6 +163,30 @@ export class EnglishG2P {
     this.isProsodyLoaded = false;
     this._cavityBytes = null;
     this.prosodyLoading = null;
+  }
+
+  private _cjkLoraBytes: Uint8Array | null = null;
+  private cjkLoraLoading: Promise<Uint8Array | null> | null = null;
+
+  get cjkLoraBytes(): Uint8Array | null {
+    return this._cjkLoraBytes;
+  }
+
+  /** Lazy-load optional `CHCL0003` CJK LoRA acoustic cavity adapter (`cavity-cjk-lora.chcl.gz`). */
+  loadCjkCavityLora(url = "/data/cavity-cjk-lora.chcl.gz"): Promise<Uint8Array | null> {
+    if (this._cjkLoraBytes) return Promise.resolve(this._cjkLoraBytes);
+    if (this.cjkLoraLoading) return this.cjkLoraLoading;
+    this.cjkLoraLoading = fetchGzBytes(url).then(
+      (bytes) => {
+        this._cjkLoraBytes = bytes;
+        return bytes;
+      },
+      () => {
+        this.cjkLoraLoading = null;
+        return null;
+      },
+    );
+    return this.cjkLoraLoading;
   }
 
   setDictionaryText(text: string): void {
@@ -422,18 +448,30 @@ export function planPhrasesWithOverride(
   options: PlanOptions,
   override: ExternalProsodyOverride,
   emotion?: Emotion,
+  emotionIntensity?: number,
 ): Plan {
   return call("planPhrasesWithOverride", {
     phrases: phrases.map((p) => ({ segments: p.segments, intonation: p.intonation, pause: p.pause, words: p.words })),
     options,
     override,
-    ...(emotion && emotion !== "neutral" ? { emotion } : {}),
+    ...(emotion && emotion !== "neutral"
+      ? { emotion, ...(emotionIntensity !== undefined ? { emotionIntensity } : {}) }
+      : {}),
   });
 }
 
 /** Pure-Rust CHCF0002 zero-auto-cut neural phrasing fallback (returns null if HeadPause isn't loaded). */
 export function rephraseEnglishRaw(phrases: Phrase[], female: boolean): Phrase[] | null {
   return call<Phrase[] | null>("enRephraseRaw", { phrases, female });
+}
+
+/**
+ * Refine syntactic English phrases for connected neural prosody: merges short-clause (`<= 10` words)
+ * `Flat` cuts except at `stop/affricate + obstruent/h` boundaries (protecting `/dʒ|t/`, `/d|h/`, `/p|k/`
+ * intelligibility while eliminating mid-clause vowel-juncture holes and preserving heavy-subject breaks).
+ */
+export function refineEnglishPhrases(phrases: Phrase[]): Phrase[] {
+  return call<Phrase[]>("enRefinePhrases", { phrases });
 }
 
 /**
@@ -445,7 +483,7 @@ export function rephraseEnglishRaw(phrases: Phrase[], female: boolean): Phrase[]
 export async function planEnglishWithG384(
   text: string,
   phrasesRaw: Phrase[],
-  options: PlanOptions & { emotion?: Emotion },
+  options: PlanOptions & { emotion?: Emotion; emotionIntensity?: number },
   endpoint = "/api/prosody-g384",
 ): Promise<{ phrases: Phrase[]; plan: Plan; model: string } | null> {
   if (typeof fetch !== "function") return null;
@@ -531,11 +569,11 @@ export async function planEnglishWithG384(
       }),
     };
   }
-  const { emotion, ...planOpts } = options;
+  const { emotion, emotionIntensity, ...planOpts } = options;
   const plan = ov
-    ? planPhrasesWithOverride(phrases, planOpts, ov, emotion)
+    ? planPhrasesWithOverride(phrases, planOpts, ov, emotion, emotionIntensity)
     : emotion && emotion !== "neutral"
-      ? planPhrasesWithOverride(phrases, planOpts, {}, emotion)
+      ? planPhrasesWithOverride(phrases, planOpts, {}, emotion, emotionIntensity)
       : base1.plan;
   return { phrases, plan, model: pros.model ?? "g384" };
 }
@@ -658,18 +696,28 @@ export async function planJapaneseWithProsodyJa(
 
 export type Emotion = "neutral" | "happy" | "angry" | "sad" | "surprise";
 
-export function applyEmotion(profile: VoiceProfile | undefined, emotion: Emotion, isFemale: boolean): VoiceProfile {
-  return call("applyEmotion", { profile, emotion, isFemale });
+export function applyEmotion(
+  profile: VoiceProfile | undefined,
+  emotion: Emotion,
+  isFemale: boolean,
+  intensity = 1.0,
+): VoiceProfile {
+  return call("applyEmotion", { profile, emotion, isFemale, intensity });
 }
 
-export function planPhrases(phrases: { segments: Segment[]; intonation?: Intonation; pause?: number; words?: string[] }[], options: PlanOptions & { emotion?: Emotion }): Plan {
-  const { emotion, ...planOpts } = options;
+export function planPhrases(
+  phrases: { segments: Segment[]; intonation?: Intonation; pause?: number; words?: string[] }[],
+  options: PlanOptions & { emotion?: Emotion; emotionIntensity?: number },
+): Plan {
+  const { emotion, emotionIntensity, ...planOpts } = options;
   return call("planPhrases", {
     phrases: phrases.map((p) => ({ segments: p.segments, intonation: p.intonation, pause: p.pause, words: p.words })),
     options: planOpts,
     ...(planOpts.endBreath !== undefined ? { endBreath: planOpts.endBreath } : {}),
     ...(planOpts.f0Gain !== undefined ? { f0Gain: planOpts.f0Gain } : {}),
-    ...(emotion && emotion !== "neutral" ? { emotion } : {}),
+    ...(emotion && emotion !== "neutral"
+      ? { emotion, ...(emotionIntensity !== undefined ? { emotionIntensity } : {}) }
+      : {}),
   });
 }
 
