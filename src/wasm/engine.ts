@@ -419,9 +419,15 @@ export class MandarinLexicon {
   private isLoaded = false;
   private segmenterLoading: Promise<void> | null = null;
   private segmenterLoaded = false;
+  private prosodyLoading: Promise<void> | null = null;
+  private isProsodyLoaded = false;
 
   get loaded(): boolean {
     return this.isLoaded;
+  }
+
+  get prosodyLoaded(): boolean {
+    return this.isProsodyLoaded;
   }
 
   load(url = `${DATA_BASE}mandarin.txt.gz`): Promise<void> {
@@ -455,6 +461,23 @@ export class MandarinLexicon {
       },
     );
     return this.segmenterLoading;
+  }
+
+  /** Lazy-load pure-Rust CHCZ0001 Mandarin neural prosody weights (`prosody-zh.chcz.gz`). */
+  loadProsody(url = `${DATA_BASE}prosody-zh.chcz.gz`): Promise<void> {
+    if (this.isProsodyLoaded) return Promise.resolve();
+    if (this.prosodyLoading) return this.prosodyLoading;
+    this.prosodyLoading = fetchGzBytes(url, true).then(
+      (bytes) => {
+        call("zhProsodyLoad", { b64: bytesToB64(bytes) });
+        this.isProsodyLoaded = true;
+      },
+      (e) => {
+        this.prosodyLoading = null;
+        throw e;
+      },
+    );
+    return this.prosodyLoading;
   }
 }
 
@@ -494,10 +517,23 @@ export function mandarinPhrases(text: string, f0: number): Phrase[] {
 /** Hiragana or katakana, which spoken Japanese reads once it is not also a Han line. */
 export const hasKana = (text: string): boolean => /[\u3040-\u30ff\uff66-\uff9d]/u.test(text);
 
-/** Spoken-Japanese word breaks (`public/data/nlp-ja.bin.gz`). Singing does not use this. */
+/** Spoken-Japanese word breaks (`public/data/nlp-ja.bin.gz`), MeCab-lite lexicon (`ja-lexicon.bin.gz`),
+ *  and pure-Rust CHCJ0001 neural prosody (`prosody-ja.chcj.gz`). Singing does not use this. */
 export class JapaneseSegmenter {
   private loading: Promise<void> | null = null;
   private isLoaded = false;
+  private lexLoading: Promise<void> | null = null;
+  private isLexLoaded = false;
+  private prosodyLoading: Promise<void> | null = null;
+  private isProsodyLoaded = false;
+
+  get lexiconLoaded(): boolean {
+    return this.isLexLoaded;
+  }
+
+  get prosodyLoaded(): boolean {
+    return this.isProsodyLoaded;
+  }
 
   load(url = `${DATA_BASE}nlp-ja.bin.gz`): Promise<void> {
     if (this.isLoaded) return Promise.resolve();
@@ -514,9 +550,60 @@ export class JapaneseSegmenter {
     );
     return this.loading;
   }
+
+  /** Lazy-load pure-Rust JLEX0001 Japanese kanji/reading/accent lexicon (`ja-lexicon.bin.gz`). */
+  loadLexicon(url = `${DATA_BASE}ja-lexicon.bin.gz`): Promise<void> {
+    if (this.isLexLoaded) return Promise.resolve();
+    if (this.lexLoading) return this.lexLoading;
+    this.lexLoading = fetchGzBytes(url, true).then(
+      (bytes) => {
+        call("jaLexiconLoad", { b64: bytesToB64(bytes) });
+        this.isLexLoaded = true;
+      },
+      (e) => {
+        this.lexLoading = null;
+        throw e;
+      },
+    );
+    return this.lexLoading;
+  }
+
+  /** Lazy-load pure-Rust CHCJ0001 Japanese neural prosody weights (`prosody-ja.chcj.gz`). */
+  loadProsody(url = `${DATA_BASE}prosody-ja.chcj.gz`): Promise<void> {
+    if (this.isProsodyLoaded) return Promise.resolve();
+    if (this.prosodyLoading) return this.prosodyLoading;
+    this.prosodyLoading = fetchGzBytes(url, true).then(
+      (bytes) => {
+        call("jaProsodyLoad", { b64: bytesToB64(bytes) });
+        this.isProsodyLoaded = true;
+      },
+      (e) => {
+        this.prosodyLoading = null;
+        throw e;
+      },
+    );
+    return this.prosodyLoading;
+  }
 }
 
 export const jaSeg = new JapaneseSegmenter();
+
+/** Pure-Rust/WASM Mandarin neural prosody planning (zero Python server required). */
+export function planMandarinNeural(
+  text: string,
+  options: PlanOptions,
+  useDefaultBody = true,
+): { phrases: Phrase[]; plan: Plan; model: string; profilePatch?: Partial<VoiceProfile>; bodyMix?: BodyMix } | null {
+  return call("planMandarinNeural", { text, options, useDefaultBody });
+}
+
+/** Pure-Rust/WASM Japanese neural prosody planning (zero Python server required). */
+export function planJapaneseNeural(
+  text: string,
+  options: PlanOptions,
+): { phrases: Phrase[]; plan: Plan; model: string } | null {
+  return call("planJapaneseNeural", { text, options });
+}
 
 /** Kana → spoken phrases. Pitch is Tokyo heiban around `f0`; a loaded segmenter splits accent phrases. */
 export function japanesePhrases(text: string, f0: number): Phrase[] {

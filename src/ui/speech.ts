@@ -5,7 +5,7 @@
 import { create } from "zustand";
 import { inPlugin } from "../audio/pluginBridge.ts";
 import type { BodyMix, Intonation, SpeechTuning, VoiceProfile } from "../wasm/types.ts";
-import { EnglishG2P, MandarinLexicon, applyEmotion, finnishPhrases, hasHan, hasKana, jaSeg, japanesePhrases, mandarinPhrases, planEnglishWithG384, planJapaneseWithProsodyJa, planMandarinWithProsodyZh, planPhrases, refineEnglishPhrases, tokenizeIpa, turkishPhrases, type Emotion, type Lang, type Phrase, type Plan, type Segment } from "../wasm/engine.ts";
+import { EnglishG2P, MandarinLexicon, applyEmotion, finnishPhrases, hasHan, hasKana, jaSeg, japanesePhrases, mandarinPhrases, planEnglishWithG384, planJapaneseNeural, planJapaneseWithProsodyJa, planMandarinNeural, planMandarinWithProsodyZh, planPhrases, refineEnglishPhrases, tokenizeIpa, turkishPhrases, type Emotion, type Lang, type Phrase, type Plan, type Segment } from "../wasm/engine.ts";
 import { engine } from "../audio/AudioEngine.ts";
 import type { Gesture } from "../wasm/types.ts";
 import { ipaPhraseTexts } from "./skipped.ts";
@@ -432,8 +432,18 @@ export async function speakText(text: string, o: { ipa: boolean; lang?: SpeakLan
       await Promise.all([
         g2p.loadProsody().catch(() => {}),
         g2p.loadCjkCavityLora().catch(() => null),
+        jaSeg.loadLexicon().catch(() => {}),
+        jaSeg.loadProsody().catch(() => {}),
       ]);
       const jaRate = Math.max(0.65, Math.min(1.5, o.rate / READING_RATE));
+      // Primary path: 100% pure-Rust/WASM JLEX0001 + CHCJ0001 (zero Python server required).
+      if (jaSeg.prosodyLoaded) {
+        const rustJa = planJapaneseNeural(text, { ...o, englishSpeech: false, rate: jaRate, t0: 0 });
+        if (rustJa) {
+          return speakPhrases(rustJa.phrases, { ...o, ipaInput: false, englishSpeech: false, spokenVoice: true, cavityLang: 2, preplanned: rustJa.plan });
+        }
+      }
+      // Optional legacy fallback when pure-Rust CHCJ weights are absent: local /api/prosody-ja.
       const pja = await planJapaneseWithProsodyJa(text, { ...o, englishSpeech: false, rate: jaRate, t0: 0 });
       if (pja) {
         return speakPhrases(pja.phrases, { ...o, ipaInput: false, englishSpeech: false, spokenVoice: true, cavityLang: 2, preplanned: pja.plan });
@@ -468,8 +478,17 @@ export async function speakText(text: string, o: { ipa: boolean; lang?: SpeakLan
       await Promise.all([
         g2p.loadProsody().catch(() => {}),
         g2p.loadCjkCavityLora().catch(() => null),
+        zh.loadProsody().catch(() => {}),
       ]);
       const zhRate = Math.max(0.65, Math.min(1.5, o.rate / READING_RATE));
+      // Primary path: 100% pure-Rust/WASM MandarinLexicon + CHCZ0001 (zero Python server required).
+      if (zh.prosodyLoaded) {
+        const rustZh = planMandarinNeural(text, { ...o, englishSpeech: false, rate: zhRate, t0: 0 }, st.voicePresetId === "default");
+        if (rustZh) {
+          return speakPhrases(rustZh.phrases, { ...o, ipaInput: false, englishSpeech: false, spokenVoice: true, cavityLang: 1, preplanned: rustZh.plan, profilePatch: rustZh.profilePatch, bodyOverride: rustZh.bodyMix });
+        }
+      }
+      // Optional legacy fallback when pure-Rust CHCZ weights are absent: local /api/prosody-zh.
       const pzh = await planMandarinWithProsodyZh(text, { ...o, englishSpeech: false, rate: zhRate, t0: 0 }, "/api/prosody-zh", st.voicePresetId === "default");
       if (pzh) {
         return speakPhrases(pzh.phrases, { ...o, ipaInput: false, englishSpeech: false, spokenVoice: true, cavityLang: 1, preplanned: pzh.plan, profilePatch: pzh.profilePatch, bodyOverride: pzh.bodyMix });

@@ -9,6 +9,7 @@ use chimera::control::beat_player::BeatPlayer;
 use chimera::creatures::voice::CreatureVoice;
 use chimera::math;
 use chimera::phonetics::beatbox::{self, BeatStep};
+use chimera::phonetics::cjk_prosody::{JaLexicon, JaProsodyModel, ZhProsodyModel};
 use chimera::phonetics::conformer::{
     CavitySpanProbe, ConformerModel, EmotionProsodyConfig, ExternalProsodyOverride, ProsodyConfig,
     apply_emotion_prosody, apply_external_override, build_cavity_text_spans, sample_plan_f0_frames,
@@ -48,6 +49,12 @@ struct State {
     /// spoken-English neural prosody & coarticulation (`public/data/prosody-en.chcf.gz`), loaded
     /// alongside CMUdict when the page prepares English reading
     en_prosody: Option<ConformerModel>,
+    /// spoken-Mandarin pure-Rust neural prosody (`public/data/prosody-zh.chcz.gz`)
+    zh_prosody: Option<ZhProsodyModel>,
+    /// spoken-Japanese pure-Rust MeCab-lite kanji/accent lexicon (`public/data/ja-lexicon.bin.gz`)
+    ja_lex: Option<JaLexicon>,
+    /// spoken-Japanese pure-Rust neural prosody (`public/data/prosody-ja.chcj.gz`)
+    ja_prosody: Option<JaProsodyModel>,
 }
 
 thread_local! {
@@ -224,6 +231,25 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
             st.mandarin.load_segmenter(&raw)?;
             Ok(json!(true))
         }
+        "zhProsodyLoad" => {
+            let raw = decode_b64(&arg::<String>(req, "b64")?)?;
+            st.zh_prosody = Some(ZhProsodyModel::from_bytes(&raw)?);
+            Ok(json!(true))
+        }
+        "zhProsodyClear" => {
+            st.zh_prosody = None;
+            Ok(json!(true))
+        }
+        "planMandarinNeural" => {
+            let Some(ref model) = st.zh_prosody else { return Ok(json!(null)); };
+            if !st.mandarin.is_loaded() {
+                return Ok(json!(null));
+            }
+            let text = arg::<String>(req, "text")?;
+            let options: PlanOptions = arg(req, "options")?;
+            let use_default_body = arg::<Option<bool>>(req, "useDefaultBody")?.unwrap_or(true);
+            to_json(&model.plan_text(&st.mandarin, &text, &options, use_default_body))
+        }
         "jaSegLoad" => {
             let raw = decode_b64(&arg::<String>(req, "b64")?)?;
             let model = LinearModel::parse(raw)?;
@@ -232,6 +258,26 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
             }
             st.ja = Some(model);
             Ok(json!(true))
+        }
+        "jaLexiconLoad" => {
+            let raw = decode_b64(&arg::<String>(req, "b64")?)?;
+            st.ja_lex = Some(JaLexicon::from_bytes(&raw)?);
+            Ok(json!(true))
+        }
+        "jaProsodyLoad" => {
+            let raw = decode_b64(&arg::<String>(req, "b64")?)?;
+            st.ja_prosody = Some(JaProsodyModel::from_bytes(&raw)?);
+            Ok(json!(true))
+        }
+        "jaProsodyClear" => {
+            st.ja_prosody = None;
+            Ok(json!(true))
+        }
+        "planJapaneseNeural" => {
+            let Some(ref model) = st.ja_prosody else { return Ok(json!(null)); };
+            let text = arg::<String>(req, "text")?;
+            let options: PlanOptions = arg(req, "options")?;
+            to_json(&model.plan_text(st.ja_lex.as_ref(), &text, &options))
         }
         "jaPhrases" => {
             let text = arg::<String>(req, "text")?;

@@ -96,6 +96,10 @@ CREATURE_SPECIES = {
     "seal": "Pinniped vocal tract & resonant calls",
     "alligator": "Reptilian low-frequency subglottal/tract bellows",
     "elephant": "Long nasal trunk tube with lip-reed trumpet",
+    "wolf": "Canine vocal tract with rounded howl lips & growl chaos",
+    "cat": "Feline vocal tract with vowel glides, 26 Hz purr & hiss",
+    "elk": "Dual-source laryngeal roar + supraglottal whistle bugle",
+    "frog": "Amphibian buccal cavity + inflatable radiating vocal sac",
 }
 
 MIME_BY_FORMAT = {
@@ -341,6 +345,43 @@ class PersistentEngineDaemon:
         f0_req = float(f0_hz) if (f0_hz is not None and f0_hz > 40.0) else (
             float(profile["f0Hz"]) if (isinstance(profile, dict) and profile.get("f0Hz")) else (168.0 if female else 84.5)
         )
+        zh_rate = round(max(0.65, min(1.5, speed)), 4)
+
+        # Primary path: 100% pure-Rust CHCZ0001 neural prosody inside chimera daemon (zero zh_server.py required).
+        if (REPO / "public/data/prosody-zh.chcz.gz").is_file() and (REPO / "public/data/mandarin.txt.gz").is_file():
+            plan_item_rust: dict[str, Any] = {
+                "id": "req_zh",
+                "lang": "zh",
+                "text": text,
+                "body": body_mix,
+                "f0_hz": f0_req,
+                "rate": zh_rate,
+                "english_speech": False,
+                "spoken_voice": True,
+                "use_default_body": profile is None,
+            }
+            job_rust: dict[str, Any] = {"stem": stem, "plan_id": "req_zh"}
+            if profile is not None:
+                job_rust["profile"] = profile
+            with self.lock:
+                r1 = self._rpc({"cmd": "plan", "plans": [plan_item_rust]})
+                if r1.get("ok"):
+                    r2 = self._rpc({
+                        "cmd": "render",
+                        "out_dir": str(out_dir),
+                        "disable_cavity": False,
+                        "enable_cavity": True,
+                        "cavity_lang": "zh",
+                        "float": wav_float,
+                        "jobs": [job_rust],
+                    })
+                    if not r2.get("ok"):
+                        raise RuntimeError(f"render failed: {r2.get('error')}")
+                    wav_path = out_dir / f"{stem}.wav"
+                    if not wav_path.exists():
+                        raise RuntimeError("daemon reported ok but WAV output is missing")
+                    return wav_path
+
         base_url = zh_prosody_url.rstrip("/")
 
         def post_zh(path: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -451,6 +492,49 @@ class PersistentEngineDaemon:
         f0_req = float(f0_hz) if (f0_hz is not None and f0_hz > 40.0) else (
             float(profile["f0Hz"]) if (isinstance(profile, dict) and profile.get("f0Hz")) else (168.0 if female else 84.5)
         )
+        ja_rate = round(max(0.65, min(1.5, speed)), 4)
+
+        # Primary path: 100% pure-Rust JLEX0001 + CHCJ0001 neural prosody inside chimera daemon (zero ja_server.py required).
+        if (REPO / "public/data/prosody-ja.chcj.gz").is_file():
+            eff_body_ja = dict(body_mix)
+            job_ja: dict[str, Any] = {"stem": stem, "plan_id": "req_ja"}
+            if profile is not None:
+                job_ja["profile"] = profile
+            else:
+                def_ja = STUDIO_PRESETS.get("ja_haruka" if female else "ja_kenji")
+                if def_ja and isinstance(def_ja.get("profile"), dict):
+                    job_ja["profile"] = {k: v for k, v in def_ja["profile"].items() if k not in ("base", "f0Hz")}
+                    if female and eff_body_ja.get("child", 0.0) == 0.0:
+                        eff_body_ja = {"female": eff_body_ja.get("female", 1.0), "child": 0.04}
+            plan_item_rust_ja: dict[str, Any] = {
+                "id": "req_ja",
+                "lang": "ja",
+                "text": text,
+                "body": eff_body_ja,
+                "f0_hz": f0_req,
+                "rate": ja_rate,
+                "english_speech": False,
+                "spoken_voice": True,
+            }
+            with self.lock:
+                r1 = self._rpc({"cmd": "plan", "plans": [plan_item_rust_ja]})
+                if r1.get("ok"):
+                    r2 = self._rpc({
+                        "cmd": "render",
+                        "out_dir": str(out_dir),
+                        "disable_cavity": False,
+                        "enable_cavity": True,
+                        "cavity_lang": "ja",
+                        "float": wav_float,
+                        "jobs": [job_ja],
+                    })
+                    if not r2.get("ok"):
+                        raise RuntimeError(f"render failed: {r2.get('error')}")
+                    wav_path = out_dir / f"{stem}.wav"
+                    if not wav_path.exists():
+                        raise RuntimeError("daemon reported ok but WAV output is missing")
+                    return wav_path
+
         base_url = ja_prosody_url.rstrip("/")
 
         def post_ja(path: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -640,7 +724,7 @@ class BeatboxRequest(BaseModel):
 
 
 class CreatureRequest(BaseModel):
-    species: Literal["songbird", "seal", "alligator", "elephant"] = Field(default="songbird")
+    species: Literal["songbird", "seal", "alligator", "elephant", "wolf", "cat", "elk", "frog"] = Field(default="songbird")
     response_format: Literal["wav", "wav_float", "mp3", "ogg", "flac"] = Field(default="wav")
 
 
@@ -660,7 +744,7 @@ def create_app(
             "First-principles physical-modeling vocal tract API in Rust/FDTD. "
             "Zero audio samples, zero neural vocoders. Supports OpenAI-compatible TTS "
             "(EN/ZH/JA/TR/FI/IPA), 700-byte pure-physical voice cloning, singing, beatboxing, "
-            "and cross-species vocal anatomy (songbird, seal, alligator, elephant)."
+            "and cross-species vocal anatomy (songbird, seal, alligator, elephant, wolf, cat, elk, frog)."
         ),
     )
     app.add_middleware(
@@ -742,6 +826,8 @@ def create_app(
             return {"ok": False, "ready": False, "error": str(e)}
 
     def check_zh_prosody_backend() -> dict[str, Any]:
+        if (REPO / "public/data/prosody-zh.chcz.gz").is_file() and (REPO / "public/data/mandarin.txt.gz").is_file():
+            return {"ok": True, "mode": "pure-rust", "model": "prosody-zh.chcz.gz", "g2p": "mandarin.txt.gz"}
         try:
             with urllib.request.urlopen(f"{zh_prosody_url.rstrip('/')}/health", timeout=1.5) as resp:
                 return json.loads(resp.read().decode("utf-8"))
@@ -749,6 +835,14 @@ def create_app(
             return {"ok": False, "error": str(e)}
 
     def check_ja_prosody_backend() -> dict[str, Any]:
+        if (REPO / "public/data/prosody-ja.chcj.gz").is_file():
+            has_lex = (REPO / "public/data/ja-lexicon.bin.gz").is_file()
+            return {
+                "ok": True,
+                "mode": "pure-rust",
+                "model": "prosody-ja.chcj.gz",
+                "g2p": "ja-lexicon.bin.gz" if has_lex else "kana-fallback",
+            }
         try:
             with urllib.request.urlopen(f"{ja_prosody_url.rstrip('/')}/health", timeout=1.5) as resp:
                 return json.loads(resp.read().decode("utf-8"))

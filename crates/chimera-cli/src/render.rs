@@ -130,6 +130,58 @@ fn load_cjk_lora_flag(a: &[String]) -> Result<Option<std::sync::Arc<chimera::voi
     Ok(None)
 }
 
+#[derive(Default)]
+struct CjkProsodyBundle {
+    zh_lex: Option<chimera::phonetics::mandarin::MandarinLexicon>,
+    zh_prosody: Option<chimera::phonetics::cjk_prosody::ZhProsodyModel>,
+    ja_lex: Option<chimera::phonetics::cjk_prosody::JaLexicon>,
+    ja_prosody: Option<chimera::phonetics::cjk_prosody::JaProsodyModel>,
+}
+
+fn load_cjk_prosody_bundle(a: &[String]) -> CjkProsodyBundle {
+    let data_dir = a
+        .iter()
+        .position(|s| s == "--conformer")
+        .and_then(|pos| a.get(pos + 1))
+        .filter(|p| !p.starts_with("--"))
+        .and_then(|p| std::path::Path::new(p).parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| std::path::PathBuf::from(repo_path("public/data")));
+
+    let mut b = CjkProsodyBundle::default();
+    let zh_lex_p = data_dir.join("mandarin.txt.gz");
+    let zh_mod_p = data_dir.join("prosody-zh.chcz.gz");
+    if zh_lex_p.is_file() && zh_mod_p.is_file() {
+        if let (Ok(lb), Ok(mb)) = (
+            gunzip_bytes(&zh_lex_p.to_string_lossy()),
+            gunzip_bytes(&zh_mod_p.to_string_lossy()),
+        ) {
+            let mut lex = chimera::phonetics::mandarin::MandarinLexicon::new();
+            lex.load(&String::from_utf8_lossy(&lb));
+            if let Ok(m) = chimera::phonetics::cjk_prosody::ZhProsodyModel::from_bytes(&mb) {
+                b.zh_lex = Some(lex);
+                b.zh_prosody = Some(m);
+            }
+        }
+    }
+    let ja_mod_p = data_dir.join("prosody-ja.chcj.gz");
+    if ja_mod_p.is_file() {
+        if let Ok(mb) = gunzip_bytes(&ja_mod_p.to_string_lossy()) {
+            if let Ok(m) = chimera::phonetics::cjk_prosody::JaProsodyModel::from_bytes(&mb) {
+                b.ja_prosody = Some(m);
+            }
+        }
+    }
+    let ja_lex_p = data_dir.join("ja-lexicon.bin.gz");
+    if ja_lex_p.is_file() {
+        if let Ok(lb) = gunzip_bytes(&ja_lex_p.to_string_lossy()) {
+            if let Ok(l) = chimera::phonetics::cjk_prosody::JaLexicon::from_bytes(&lb) {
+                b.ja_lex = Some(l);
+            }
+        }
+    }
+    b
+}
+
 fn parse_cavity_lang_val(v: Option<&serde_json::Value>) -> u8 {
     match v {
         Some(serde_json::Value::Number(n)) => n.as_u64().unwrap_or(0).min(2) as u8,
@@ -863,6 +915,7 @@ struct CachedPlan {
     align: AlignOverride,
     english_speech: bool,
     plan: Plan,
+    default_profile_patch: Option<VoiceProfile>,
 }
 
 fn parse_align_from_job(job: &serde_json::Value) -> AlignOverride {
@@ -893,7 +946,12 @@ fn parse_align_from_job(job: &serde_json::Value) -> AlignOverride {
     }
 }
 
-fn build_cached_plan(g: &EnglishG2P, item: &serde_json::Value, conformer: Option<&ConformerModel>) -> Result<(String, CachedPlan), String> {
+fn build_cached_plan(
+    g: &EnglishG2P,
+    item: &serde_json::Value,
+    conformer: Option<&ConformerModel>,
+    cjk: &CjkProsodyBundle,
+) -> Result<(String, CachedPlan), String> {
     let id = item
         .get("id")
         .and_then(|v| v.as_str())
@@ -912,6 +970,66 @@ fn build_cached_plan(g: &EnglishG2P, item: &serde_json::Value, conformer: Option
     let over = style_env()?;
     let f0_scale = over.get("f0Scale").and_then(|x| x.as_f64()).unwrap_or(1.0);
     let f0 = base_f0 * f0_scale;
+    let tail = align.tail.unwrap_or(0.3);
+
+    // Pure-Rust Mandarin (`lang == "zh"`) or Japanese (`lang == "ja"`) neural prosody path
+    let lang_str = item.get("lang").and_then(|v| v.as_str()).unwrap_or("");
+    if item.get("phrases").is_none() && align.external_override.is_none() && (lang_str == "zh" || lang_str == "ja") {
+        let rate_opt = align.rate.or(Some(1.0));
+        let t0 = align.t0.unwrap_or(0.05);
+        let opts = PlanOptions {
+            body: mix,
+            t0,
+            f0: Some(f0),
+            rate: rate_opt,
+            english_speech: false,
+            ..Default::default()
+        };
+        let planned = if lang_str == "zh" {
+            let (Some(lex), Some(zm)) = (cjk.zh_lex.as_ref(), cjk.zh_prosody.as_ref()) else {
+                return Err("pure-Rust ZH prosody weights (prosody-zh.chcz.gz / mandarin.txt.gz) not loaded".to_string());
+            };
+            let use_def = item.get("use_default_body").and_then(|v| v.as_bool()).unwrap_or(true);
+            zm.plan_text(lex, text, &opts, use_def)
+                .ok_or_else(|| format!("plan {id}: ZH neural planner returned empty plan"))?
+        } else {
+            let Some(jm) = cjk.ja_prosody.as_ref() else {
+                return Err("pure-Rust JA prosody weights (prosody-ja.chcj.gz) not loaded".to_string());
+            };
+            jm.plan_text(cjk.ja_lex.as_ref(), text, &opts)
+                .ok_or_else(|| format!("plan {id}: JA neural planner returned empty plan"))?
+        };
+        let eff_mix = if item.get("use_default_body").and_then(|v| v.as_bool()).unwrap_or(true) && mix.child == 0.0 {
+            planned.body_mix.unwrap_or(mix)
+        } else {
+            mix
+        };
+        let inputs: Vec<PhraseInput> = planned
+            .phrases
+            .iter()
+            .map(|p| PhraseInput {
+                segments: p.segments.clone(),
+                intonation: Some(p.intonation),
+                pause: Some(p.pause),
+            })
+            .collect();
+        return Ok((
+            id,
+            CachedPlan {
+                mix: eff_mix,
+                f0: base_f0,
+                f0_scale,
+                tail,
+                phrases: planned.phrases,
+                inputs,
+                align,
+                english_speech: false,
+                plan: planned.plan,
+                default_profile_patch: planned.profile_patch,
+            },
+        ));
+    }
+
     let english_speech = item.get("english_speech").and_then(|v| v.as_bool()).unwrap_or(true);
     let phrases: Vec<Phrase> = item
         .get("phrases")
@@ -990,6 +1108,7 @@ fn build_cached_plan(g: &EnglishG2P, item: &serde_json::Value, conformer: Option
             align,
             english_speech,
             plan,
+            default_profile_patch: None,
         },
     ))
 }
@@ -1013,6 +1132,7 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let g = g2p()?;
     let mut conformer = load_conformer_flag(a)?;
     let cjk_lora = load_cjk_lora_flag(a)?;
+    let cjk_prosody = load_cjk_prosody_bundle(a);
     let mut plans: HashMap<String, CachedPlan> = HashMap::new();
     let stdout = std::io::stdout();
     let mut out_lock = stdout.lock();
@@ -1210,7 +1330,7 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                 };
                 let mut err: Option<String> = None;
                 for item in items {
-                    match build_cached_plan(&g, item, conformer.as_ref()) {
+                    match build_cached_plan(&g, item, conformer.as_ref(), &cjk_prosody) {
                         Ok((id, cached)) => {
                             plans.insert(id, cached);
                         }
@@ -1289,7 +1409,7 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                             continue;
                                         }
                                     },
-                                    _ => None,
+                                    _ => cached.default_profile_patch.clone(),
                                 };
                                 let job_emo = match parse_emotion_opt(job.get("emotion"), stem) {
                                     Ok(e) => e,

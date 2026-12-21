@@ -61,6 +61,18 @@ impl MandarinLexicon {
         !self.chars.is_empty()
     }
 
+    pub(crate) fn longest_phrase(&self) -> usize {
+        self.longest
+    }
+
+    pub(crate) fn lookup_char(&self, c: char) -> Option<&str> {
+        self.chars.get(&c).map(String::as_str)
+    }
+
+    pub(crate) fn lookup_phrase(&self, w: &str) -> Option<&[String]> {
+        self.phrases.get(w).map(Vec::as_slice)
+    }
+
     /// Load a `LTAG` segmentation model (4 tags: B I E S). The bytes are the raw table, not gzip.
     pub fn load_segmenter(&mut self, bytes: &[u8]) -> Result<(), String> {
         let model = LinearModel::parse(bytes.to_vec())?;
