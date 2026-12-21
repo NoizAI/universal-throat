@@ -886,4 +886,28 @@ describe("Spoken-English tuning presets & BiomechTracker", () => {
     expect(studioSrc).not.toContain('{ id: "tr"');
     expect(studioSrc).not.toContain('{ id: "fi"');
   });
+
+  test("Christmas holiday theme strings and SpeakStudio decorations are wired cleanly", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { uiText } = await import("../src/ui/i18n.ts");
+
+    for (const locale of ["zh", "en", "ja"] as const) {
+      const s = uiText(locale);
+      expect(s.christmasBtn.length).toBeGreaterThan(0);
+      expect(s.christmasToggleTitle.length).toBeGreaterThan(0);
+      expect(s.christmasExample.length).toBeGreaterThan(0);
+    }
+
+    const studioSrc = readFileSync(new URL("../src/ui/SpeakStudio.tsx", import.meta.url), "utf8");
+    const studioCss = readFileSync(new URL("../src/ui/speakStudio.css", import.meta.url), "utf8");
+    expect(studioSrc).toContain("is-christmas");
+    expect(studioSrc).toContain("ChristmasSnowCanvas");
+    expect(studioSrc).toContain("ChristmasGarland");
+    expect(studioSrc).toContain("SantaHatIcon");
+    expect(studioSrc).toContain("toggleChristmas");
+    expect(studioCss).toContain(".studio.is-christmas");
+    expect(studioCss).toContain(".st-xmas-snow");
+    expect(studioCss).toContain(".st-xmas-garland");
+    expect(studioCss).toContain("prefers-reduced-motion");
+  });
 });

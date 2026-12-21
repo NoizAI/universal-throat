@@ -56,6 +56,20 @@ import {
 import { skippedLines } from "./skipped.ts";
 import { tokenizeIpa, type Emotion } from "../wasm/engine.ts";
 import { setUiLang, uiText, useUiLang, type UiLang } from "./i18n.ts";
+import { ChristmasGarland, ChristmasSnowCanvas, SantaHatIcon, SnowflakeIcon } from "./components/ChristmasDecor.tsx";
+
+const CHRISTMAS_STORAGE_KEY = "chimera:christmas:v1";
+
+function readInitialChristmas(): boolean {
+  try {
+    if (typeof localStorage !== "undefined") {
+      return localStorage.getItem(CHRISTMAS_STORAGE_KEY) !== "0";
+    }
+  } catch {
+    // restricted storage
+  }
+  return true;
+}
 
 const AnatomyView3D = lazy(() => import("./components/AnatomyView3D.tsx").then((m) => ({ default: m.AnatomyView3D })));
 
@@ -306,6 +320,21 @@ export function SpeakStudio() {
   const [labTab, setLabTab] = useState<"physics" | "monitor">("physics");
   const [monitorTab, setMonitorTab] = useState<"score" | "airway" | "ipa">("score");
   const [moreVoicesOpen, setMoreVoicesOpen] = useState(false);
+  const [christmas, setChristmas] = useState<boolean>(readInitialChristmas);
+
+  const toggleChristmas = () => {
+    setChristmas((prev) => {
+      const next = !prev;
+      try {
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem(CHRISTMAS_STORAGE_KEY, next ? "1" : "0");
+        }
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const cancelLabClose = () => {
     if (labCloseTimerRef.current !== null) {
@@ -616,7 +645,10 @@ export function SpeakStudio() {
 
   const pickLang = (l: StudioLang) => {
     if (l === studioLang && !ipa) return;
-    if (l !== studioLang && (EXAMPLES[studioLang].includes(text) || !text.trim())) {
+    const prevHoliday = uiText(studioLang).christmasExample;
+    if (l !== studioLang && text === prevHoliday) {
+      edit({ text: uiText(l).christmasExample, lang: l, ipa: false });
+    } else if (l !== studioLang && (EXAMPLES[studioLang].includes(text) || !text.trim())) {
       edit({ text: EXAMPLES[l][0], lang: l, ipa: false });
     } else {
       edit({ lang: l, ipa: false });
@@ -699,12 +731,18 @@ export function SpeakStudio() {
   };
 
   return (
-    <div className={`studio${realistic ? " style-realistic" : " is-vector"}`}>
+    <div className={`studio${realistic ? " style-realistic" : " is-vector"}${christmas ? " is-christmas" : ""}`}>
       {/* ---- Clean Minimal Top Bar ---- */}
       <header className="st-bar">
         <div className="st-brand">
           <span className="st-title">
-            UNIVERSAL <span className="st-title-accent">THROAT</span>
+            {christmas && (
+              <span className="st-xmas-hat-wrap" aria-hidden="true" data-layout="overlay">
+                <SantaHatIcon className="st-xmas-hat" />
+              </span>
+            )}
+            <span>UNIVERSAL</span>
+            <span className="st-title-accent">THROAT</span>
           </span>
           <span className="st-brand-sub">{t.brandLead}</span>
         </div>
@@ -729,6 +767,17 @@ export function SpeakStudio() {
               onChange={(e) => setVolume(Number(e.target.value))}
             />
           </label>
+
+          <button
+            type="button"
+            className={`st-ghost-btn st-xmas-btn${christmas ? " on" : ""}`}
+            onClick={toggleChristmas}
+            aria-pressed={christmas}
+            title={t.christmasToggleTitle}
+          >
+            <SnowflakeIcon className="st-icon st-xmas-flake" />
+            <span>{t.christmasBtn}</span>
+          </button>
 
           <button
             ref={labTriggerRef}
@@ -762,6 +811,7 @@ export function SpeakStudio() {
             ))}
           </div>
         </div>
+        {christmas && <ChristmasGarland />}
       </header>
 
       {/* ---- Main 2-Column Layout: Clean 3D Vocal Stage + User-Friendly Studio ---- */}
@@ -772,6 +822,7 @@ export function SpeakStudio() {
             <Suspense fallback={null}>
               <Face slots={speechSlots} info={speechInfo} overlay={speechWords} />
             </Suspense>
+            {christmas && <ChristmasSnowCanvas speaking={isSpeaking} />}
 
             {/* Minimal live indicator — only visible while speaking */}
             {isSpeaking && (
@@ -927,6 +978,16 @@ export function SpeakStudio() {
 
             {/* Quick clickable example prompts */}
             <div className="st-examples" role="group" aria-label={t.examplesPlaceholder}>
+              {christmas && (
+                <button
+                  type="button"
+                  className={`st-example-chip festive${!ipa && text === t.christmasExample ? " on" : ""}`}
+                  onClick={() => edit({ text: t.christmasExample, ipa: false })}
+                >
+                  <SnowflakeIcon className="st-example-icon" />
+                  <span>{t.christmasExample}</span>
+                </button>
+              )}
               {EXAMPLES[studioLang].map((ex) => (
                 <button
                   key={ex}

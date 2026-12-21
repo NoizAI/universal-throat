@@ -66,6 +66,8 @@
 
 /* ---------- Minimal Top Header */
 .st-bar {
+  position: relative;
+  z-index: 10;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -84,6 +86,10 @@
 }
 
 .st-title {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.32em;
   font-weight: 800;
   font-size: 16px;
   letter-spacing: 0.12em;
@@ -1442,6 +1448,7 @@
   }
   .st-right-bar {
     width: 100%;
+    flex-wrap: wrap;
     justify-content: space-between;
     gap: 8px;
   }
@@ -1468,5 +1475,176 @@
     bottom: 8px;
     width: auto;
     max-height: 78vh;
+  }
+}
+
+/* ---------- Christmas Holiday Theme (Midnight Pine & Crimson Gold) */
+.studio.is-christmas {
+  --bg: #050908;
+  --stage-bg: #020605;
+  --surface: #0b1210;
+  --surface-2: #121c18;
+  --surface-hover: #182621;
+  --glass: rgba(11, 18, 16, 0.88);
+  --line: rgba(246, 201, 103, 0.12);
+  --line-mid: rgba(246, 201, 103, 0.24);
+  --coral: #e63946;
+  --coral-hot: #ff6b78;
+  --coral-soft: rgba(230, 57, 70, 0.16);
+  --coral-border: rgba(230, 57, 70, 0.52);
+  --coral-glow: rgba(230, 57, 70, 0.36);
+  --xmas-gold: #f6c967;
+  --xmas-gold-soft: rgba(246, 201, 103, 0.14);
+  --xmas-gold-border: rgba(246, 201, 103, 0.44);
+  --xmas-pine: #2ec486;
+}
+
+.studio.is-vector.is-christmas {
+  --xmas-gold: #ffd97d;
+  --xmas-gold-soft: rgba(255, 217, 125, 0.14);
+  --xmas-gold-border: rgba(255, 217, 125, 0.45);
+}
+
+.studio.is-christmas .st-bar {
+  background: rgba(7, 14, 12, 0.92);
+  border-bottom-color: rgba(246, 201, 103, 0.22);
+}
+
+.st-xmas-hat-wrap {
+  position: absolute;
+  top: -8px;
+  left: -9px;
+  width: 18px;
+  height: 15px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.st-xmas-hat {
+  display: block;
+  width: 18px;
+  height: 15px;
+  transform: rotate(-16deg);
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.55));
+}
+
+.st-xmas-garland {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -10px;
+  width: 100%;
+  height: 16px;
+  pointer-events: none;
+  z-index: 6;
+}
+
+@keyframes st-xmas-twinkle {
+  0%, 100% {
+    opacity: 0.72;
+    filter: drop-shadow(0 0 2px rgba(246, 201, 103, 0.35));
+  }
+  50% {
+    opacity: 1;
+    filter: drop-shadow(0 0 5px rgba(255, 232, 168, 0.78));
+  }
+}
+
+.st-bulb-a {
+  animation: st-xmas-twinkle 2.8s ease-in-out infinite;
+}
+
+.st-bulb-b {
+  animation: st-xmas-twinkle 3.4s ease-in-out 0.9s infinite;
+}
+
+.st-bulb-c {
+  animation: st-xmas-twinkle 3.1s ease-in-out 1.7s infinite;
+}
+
+.st-xmas-btn.on {
+  background: linear-gradient(135deg, rgba(230, 57, 70, 0.22) 0%, var(--xmas-gold-soft) 100%);
+  border-color: var(--xmas-gold-border);
+  color: #fff6df;
+}
+
+.st-xmas-btn.on .st-xmas-flake {
+  color: var(--xmas-gold);
+}
+
+.st-xmas-snow {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.studio.is-christmas .st-stage {
+  background:
+    radial-gradient(circle at 22% 18%, rgba(46, 196, 134, 0.08) 0%, transparent 44%),
+    radial-gradient(circle at 78% 82%, rgba(230, 57, 70, 0.08) 0%, transparent 46%),
+    radial-gradient(circle at 48% 50%, #0d1613 0%, var(--stage-bg) 64%, #010302 100%);
+}
+
+.studio.is-christmas .st-workspace {
+  background: linear-gradient(180deg, #070d0b 0%, var(--bg) 100%);
+}
+
+.studio.is-christmas .st-card {
+  box-shadow:
+    inset 0 1px 0 rgba(246, 201, 103, 0.18),
+    0 8px 28px rgba(0, 0, 0, 0.36);
+}
+
+.studio.is-christmas .st-speak-btn:not(.playing) {
+  background: linear-gradient(135deg, #d62839 0%, #b81d2c 55%, #a12032 100%);
+  border-color: var(--xmas-gold-border);
+  color: #fff8f5;
+  box-shadow:
+    0 4px 18px var(--coral-glow),
+    inset 0 1px 0 rgba(246, 201, 103, 0.32);
+}
+
+.studio.is-christmas .st-voice-card.active {
+  border-color: var(--xmas-gold-border);
+  background: linear-gradient(180deg, rgba(230, 57, 70, 0.16) 0%, rgba(246, 201, 103, 0.05) 100%);
+  box-shadow: 0 0 0 1px rgba(246, 201, 103, 0.18);
+}
+
+.st-example-chip.festive {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-color: var(--xmas-gold-border);
+  background: var(--xmas-gold-soft);
+  color: #fce9ba;
+}
+
+.st-example-chip.festive:hover {
+  background: rgba(246, 201, 103, 0.22);
+  border-color: var(--xmas-gold);
+  color: #fff6df;
+}
+
+.st-example-chip.festive.on {
+  background: linear-gradient(135deg, rgba(230, 57, 70, 0.24) 0%, rgba(246, 201, 103, 0.2) 100%);
+  border-color: var(--xmas-gold);
+  color: #fff8eb;
+}
+
+.st-example-icon {
+  width: 12px;
+  height: 12px;
+  color: var(--xmas-gold);
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .st-bulb-a,
+  .st-bulb-b,
+  .st-bulb-c {
+    animation: none;
   }
 }

@@ -246,6 +246,9 @@ export interface StudioStrings {
   transcriptionLabel: string;
   voiceGender: Record<"male" | "female" | "child", string>;
   emotionShort: Record<"neutral" | "happy" | "angry" | "sad" | "surprise", string>;
+  christmasBtn: string;
+  christmasToggleTitle: string;
+  christmasExample: string;
 }
 
 const STRINGS: Record<UiLang, StudioStrings> = {
@@ -399,6 +402,9 @@ const STRINGS: Record<UiLang, StudioStrings> = {
       sad: "悲伤",
       surprise: "惊讶",
     },
+    christmasBtn: "圣诞",
+    christmasToggleTitle: "切换圣诞主题装饰",
+    christmasExample: "圣诞快乐！愿冬日温暖常伴左右。",
   },
   en: {
     brandLead: "VOCAL PHYSICS ENGINE",
@@ -550,6 +556,9 @@ const STRINGS: Record<UiLang, StudioStrings> = {
       sad: "Sad",
       surprise: "Surprise",
     },
+    christmasBtn: "Holiday",
+    christmasToggleTitle: "Toggle Christmas holiday theme",
+    christmasExample: "Merry Christmas! Wishing you warmth and joy!",
   },
   ja: {
     brandLead: "声道物理エンジン",
@@ -701,6 +710,9 @@ const STRINGS: Record<UiLang, StudioStrings> = {
       sad: "悲しみ",
       surprise: "驚き",
     },
+    christmasBtn: "クリスマス",
+    christmasToggleTitle: "クリスマス限定テーマを切替",
+    christmasExample: "メリークリスマス！素敵な聖夜をお過ごしください。",
   },
 };
 
