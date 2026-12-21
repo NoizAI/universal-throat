@@ -29,21 +29,11 @@ A first-principles physical vocal tract in **Rust, WASM SIMD128 & WebGPU** — s
 ---
 
 <a id="christmas-film"></a>
-## 🎄 Christmas Film: *Silent Night*
+## 🎄 Watch: *Silent Night* (Christmas Edition)
 
-*One throat. An entire choir.* Every sound in our Christmas film — songbird, Weddell seal, alligator, elephant, a 700-byte cloned voice, ages 6 to 85, four emotions, and a **16-part pure-FDTD a cappella choir singing *Silent Night*** — comes from simulated air and geometry. Zero recorded vocals.
+https://github.com/user-attachments/assets/0dcaf5da-1e54-4163-acec-140ee6b653b7
 
-<div align="center">
-  <a href="https://x.com/WeijiaChen79758/status/2134982317227852194">
-    <img src="docs/christmas-cover.jpg" width="480" alt="Watch Universal Throat — Silent Night (Christmas Edition)" />
-  </a>
-  <br />
-  <sub><b>▶ <a href="https://x.com/WeijiaChen79758/status/2134982317227852194">Watch on X: <i>Universal Throat — Silent Night (Christmas Edition)</i></a></b> · 1:33 · 48 kHz Stereo · Zero Recorded Vocals</sub>
-</div>
-
-`0:00` Species & Syrinx · `0:14` 3D Tongue & 48 kHz Speech · `0:24` 700 B Clone (EN/ZH/JA) · `0:34` Age 6→85 & Emotions · `0:54` 16-Part *"Silent Night"* Choir
-
-<sub>Anatomical visuals: BodyParts3D / Anatomography, © DBCLS ([CC BY-SA 2.1 Japan](https://creativecommons.org/licenses/by-sa/2.1/jp/deed.en)) · [ATTRIBUTION.md](public/models/ATTRIBUTION.md)</sub>
+<sub>*Zero recorded vocals — 100% synthesized by Universal Throat.* · <a href="https://x.com/WeijiaChen79758/status/2134982317227852194">Watch &amp; share on X →</a> · <a href="https://noizai.github.io/universal-throat/">Try Live 3D Studio →</a></sub>
 
 ---
 
