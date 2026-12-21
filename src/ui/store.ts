@@ -200,7 +200,7 @@ export const useStore = create<State>((set, get) => ({
   heldNotes: [],
   view: inPlugin
     ? { pressure: true, particles: true, grid: false, calipers: true, threeD: false, style: "vector", throat: true, handles: true, partsMap: false }
-    : { pressure: true, particles: true, grid: false, calipers: true, threeD: true, style: "realistic", throat: true, handles: true, partsMap: true },
+    : { pressure: true, particles: true, grid: false, calipers: false, threeD: true, style: "realistic", throat: true, handles: false, partsMap: false },
   // Speak is the primary focus in the browser (the plugin still opens on Sing)
   mode: inPlugin ? "sing" : "speak",
   setMode: (m) => {

@@ -221,6 +221,31 @@ export interface StudioStrings {
   hudVelum: string;
   hudOpen: string;
   hudShut: string;
+  // Redesigned SpeakStudio UI
+  viewBtn: string;
+  viewSectionStyle: string;
+  viewSectionPhysics: string;
+  viewSectionOverlays: string;
+  labBtn: string;
+  labTitle: string;
+  labTabPhysics: string;
+  labTabMonitor: string;
+  labClose: string;
+  voicesTitle: string;
+  bodyLabel: string;
+  ageLabel: string;
+  ageUnit: (age: number) => string;
+  ageYoung: string;
+  ageAdult: string;
+  moreVoices: string;
+  hideMoreVoices: string;
+  cloneDropHint: string;
+  cloneClose: string;
+  stageHint: string;
+  ipaInputToggle: string;
+  transcriptionLabel: string;
+  voiceGender: Record<"male" | "female" | "child", string>;
+  emotionShort: Record<"neutral" | "happy" | "angry" | "sad" | "surprise", string>;
 }
 
 const STRINGS: Record<UiLang, StudioStrings> = {
@@ -344,6 +369,36 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     hudVelum: "软腭",
     hudOpen: "开",
     hudShut: "闭",
+    viewBtn: "视图",
+    viewSectionStyle: "渲染风格",
+    viewSectionPhysics: "声道物理可视化",
+    viewSectionOverlays: "解剖与工程叠加",
+    labBtn: "高级调节",
+    labTitle: "实验室 · 高级调节",
+    labTabPhysics: "声道物理",
+    labTabMonitor: "诊断与音标",
+    labClose: "关闭",
+    voicesTitle: "音色",
+    bodyLabel: "体型",
+    ageLabel: "声道年龄",
+    ageUnit: (age) => `${age} 岁`,
+    ageYoung: "童声",
+    ageAdult: "成年",
+    moreVoices: "更多其他语言音色",
+    hideMoreVoices: "收起其他语言",
+    cloneDropHint: "拖入或点击选择 3–15 秒清晰人声（支持 1–6 段）",
+    cloneClose: "取消",
+    stageHint: "拖动旋转视角 · 滚轮缩放 · 双击重置",
+    ipaInputToggle: "IPA 音标",
+    transcriptionLabel: "实时音标",
+    voiceGender: { male: "男声", female: "女声", child: "童声" },
+    emotionShort: {
+      neutral: "自然",
+      happy: "开心",
+      angry: "愤怒",
+      sad: "悲伤",
+      surprise: "惊讶",
+    },
   },
   en: {
     brandLead: "VOCAL PHYSICS ENGINE",
@@ -465,6 +520,36 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     hudVelum: "VELUM",
     hudOpen: "OPEN",
     hudShut: "SHUT",
+    viewBtn: "View",
+    viewSectionStyle: "Rendering",
+    viewSectionPhysics: "Airway Visuals",
+    viewSectionOverlays: "Overlays & Tools",
+    labBtn: "Advanced",
+    labTitle: "Lab · Advanced Controls",
+    labTabPhysics: "Airway Physics",
+    labTabMonitor: "Diagnostics & IPA",
+    labClose: "Close",
+    voicesTitle: "Voices",
+    bodyLabel: "Body",
+    ageLabel: "Vocal Age",
+    ageUnit: (age) => `${age} yrs`,
+    ageYoung: "Child",
+    ageAdult: "Adult",
+    moreVoices: "More language voices",
+    hideMoreVoices: "Hide other languages",
+    cloneDropHint: "Drop or choose 3–15 s clean speech audio (1–6 clips)",
+    cloneClose: "Cancel",
+    stageHint: "Drag to orbit · Scroll to zoom · Double-click to reset",
+    ipaInputToggle: "IPA",
+    transcriptionLabel: "Transcription",
+    voiceGender: { male: "Male", female: "Female", child: "Child" },
+    emotionShort: {
+      neutral: "Neutral",
+      happy: "Happy",
+      angry: "Angry",
+      sad: "Sad",
+      surprise: "Surprise",
+    },
   },
   ja: {
     brandLead: "声道物理エンジン",
@@ -586,6 +671,36 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     hudVelum: "口蓋帆",
     hudOpen: "開",
     hudShut: "閉",
+    viewBtn: "表示",
+    viewSectionStyle: "表示スタイル",
+    viewSectionPhysics: "声道ビジュアライズ",
+    viewSectionOverlays: "解剖・工程オーバーレイ",
+    labBtn: "詳細設定",
+    labTitle: "ラボ · 詳細設定",
+    labTabPhysics: "声道物理",
+    labTabMonitor: "診断・IPA",
+    labClose: "閉じる",
+    voicesTitle: "ボイス",
+    bodyLabel: "声質",
+    ageLabel: "声の年齢",
+    ageUnit: (age) => `${age} 歳`,
+    ageYoung: "子ども",
+    ageAdult: "大人",
+    moreVoices: "他言語のボイスを表示",
+    hideMoreVoices: "他言語を閉じる",
+    cloneDropHint: "3〜15 秒の参照音声をドロップまたは選択（最大 6 件）",
+    cloneClose: "キャンセル",
+    stageHint: "ドラッグで回転 · スクロールで拡大 · ダブルクリックで戻す",
+    ipaInputToggle: "IPA",
+    transcriptionLabel: "音素表記",
+    voiceGender: { male: "男性", female: "女性", child: "子ども" },
+    emotionShort: {
+      neutral: "自然",
+      happy: "喜び",
+      angry: "怒り",
+      sad: "悲しみ",
+      surprise: "驚き",
+    },
   },
 };
 

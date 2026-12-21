@@ -848,12 +848,42 @@ describe("Spoken-English tuning presets & BiomechTracker", () => {
     }
   });
 
-  test("SpeakStudio formats blended BodyMix cleanly (never \"null\") and scales BodyPad SVG to fit its container", async () => {
+  test("SpeakStudio formats blended BodyMix cleanly and replaces legacy BodyPad with a vocal Age slider", async () => {
     const { readFileSync } = await import("node:fs");
     const studioSrc = readFileSync(new URL("../src/ui/SpeakStudio.tsx", import.meta.url), "utf8");
     const studioCss = readFileSync(new URL("../src/ui/speakStudio.css", import.meta.url), "utf8");
     expect(studioSrc).not.toContain('body: "${bodyKey}"');
+    expect(studioSrc).not.toContain("BodyPad");
     expect(studioSrc).toContain("morphedPresetF0");
-    expect(studioCss).toContain(".st-body-group .body-pad svg");
+    expect(studioSrc).toContain("openViewHover");
+    expect(studioSrc).toContain("st-age-row");
+    expect(studioCss).toContain(".st-age-row");
+  });
+
+  test("SpeakStudio keeps 3D anatomy uncluttered by default, removes telemetry clutter, and collapses advanced tools", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { useStore } = await import("../src/ui/store.ts");
+    const v = useStore.getState().view;
+    expect(v.threeD).toBe(true);
+    expect(v.style).toBe("realistic");
+    expect(v.throat).toBe(true);
+    expect(v.particles).toBe(true);
+    expect(v.pressure).toBe(true);
+    expect(v.partsMap).toBe(false);
+    expect(v.calipers).toBe(false);
+    expect(v.handles).toBe(false);
+
+    const studioSrc = readFileSync(new URL("../src/ui/SpeakStudio.tsx", import.meta.url), "utf8");
+    expect(studioSrc).not.toContain("throat.ts");
+    expect(studioSrc).not.toContain("LiveWaveCanvas");
+    expect(studioSrc).not.toContain("LED_COUNT");
+    expect(studioSrc).toContain("st-voice-card");
+    expect(studioSrc).toContain("st-view-popover");
+    expect(studioSrc).toContain("st-lab-drawer");
+    expect(studioSrc).toContain("openLabHover");
+    expect(studioSrc).toContain("switchUiLang");
+    expect(studioSrc).not.toContain("st-lang-pills");
+    expect(studioSrc).not.toContain('{ id: "tr"');
+    expect(studioSrc).not.toContain('{ id: "fi"');
   });
 });
