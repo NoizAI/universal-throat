@@ -1919,6 +1919,65 @@
   }
 }
 
+/* Offline model precision toggle (INT8 default vs Full FP16) */
+.st-model-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.st-model-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--quiet);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.st-model-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  gap: 2px;
+}
+
+.st-model-opt {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.st-model-opt:hover:not(:disabled):not(.on) {
+  color: var(--ivory);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.st-model-opt.on {
+  color: var(--ivory);
+  background: var(--coral-soft);
+  border-color: var(--coral-border);
+}
+
+.st-model-opt:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .st-bulb-a,
   .st-bulb-b,

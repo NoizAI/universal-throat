@@ -78,6 +78,14 @@ const LOCAL_DATA_BASE = `${_env?.BASE_URL ?? "/"}data/`;
 const _cdnBase = (_env?.VITE_DATA_BASE ?? "").trim();
 const DATA_BASE = _cdnBase ? (_cdnBase.endsWith("/") ? _cdnBase : `${_cdnBase}/`) : LOCAL_DATA_BASE;
 const DATA_CACHE_NAME = "ut-data-v1";
+const FULL_PROSODY_CDN_URL = "https://noiz.ai/public/universal-throat/v2/prosody-en-f16.chcf.gz";
+
+/** Spoken acoustic-cavity weight precision: `"q8"` (default 44.5 MB INT8) or `"f16"` (80 MB Full FP16). */
+export type ModelPrecision = "q8" | "f16";
+
+export function prosodyUrlForPrecision(precision: ModelPrecision): string {
+  return precision === "f16" ? `${DATA_BASE}prosody-en-f16.chcf.gz` : `${DATA_BASE}prosody-en.chcf.gz`;
+}
 
 export interface AssetDownloadState {
   active: boolean;
@@ -146,6 +154,9 @@ export class EnglishG2P {
   private isNeuralG2pLoaded = false;
   private prosodyLoading: Promise<void> | null = null;
   private isProsodyLoaded = false;
+  private _prosodyPrecision: ModelPrecision | null = null;
+  private _loadingPrecision: ModelPrecision | null = null;
+  private _prosodyLoadSeq = 0;
   private _cavityBytes: Uint8Array | null = null;
 
   get loaded(): boolean {
@@ -154,6 +165,10 @@ export class EnglishG2P {
 
   get prosodyLoaded(): boolean {
     return this.isProsodyLoaded;
+  }
+
+  get prosodyPrecision(): ModelPrecision | null {
+    return this._prosodyPrecision;
   }
 
   get cavityBytes(): Uint8Array | null {
@@ -203,21 +218,45 @@ export class EnglishG2P {
 
   /** Load the gzipped pure-Rust CHCF0001 English prosody & coarticulation weights into WASM. */
   loadProsody(url = `${DATA_BASE}prosody-en.chcf.gz`): Promise<void> {
-    if (this.isProsodyLoaded) return Promise.resolve();
-    if (this.prosodyLoading) return this.prosodyLoading;
-    this.prosodyLoading = fetchGzBytes(url, true).then(
-      (bytes) => this.setProsodyBytes(bytes),
-      (e) => {
-        this.prosodyLoading = null;
-        throw e;
-      },
-    );
+    const precision: ModelPrecision = url.includes("-f16") ? "f16" : "q8";
+    if (this.isProsodyLoaded && this._prosodyPrecision === precision) return Promise.resolve();
+    if (this.prosodyLoading && this._loadingPrecision === precision) return this.prosodyLoading;
+    const seq = ++this._prosodyLoadSeq;
+    this._loadingPrecision = precision;
+    this.prosodyLoading = fetchGzBytes(url, true)
+      .catch((err) => {
+        if (precision === "f16" && DATA_BASE === LOCAL_DATA_BASE && url.startsWith(LOCAL_DATA_BASE)) {
+          return fetchGzBytes(FULL_PROSODY_CDN_URL, true);
+        }
+        throw err;
+      })
+      .then(
+        (bytes) => {
+          if (seq === this._prosodyLoadSeq) {
+            this.setProsodyBytes(bytes, precision);
+            this._loadingPrecision = null;
+          }
+        },
+        (e) => {
+          if (seq === this._prosodyLoadSeq) {
+            this.prosodyLoading = null;
+            this._loadingPrecision = null;
+          }
+          throw e;
+        },
+      );
     return this.prosodyLoading;
   }
 
-  setProsodyBytes(bytes: Uint8Array): void {
+  /** Load prosody & cavity weights for the requested precision (`"q8"` default or `"f16"` full). */
+  loadProsodyFor(precision: ModelPrecision = "q8"): Promise<void> {
+    return this.loadProsody(prosodyUrlForPrecision(precision));
+  }
+
+  setProsodyBytes(bytes: Uint8Array, precision: ModelPrecision = "q8"): void {
     const { cavityOffset: cavOff, cavityLen: cavLen } = loadEnProsodyBytes(bytes);
     this.isProsodyLoaded = true;
+    this._prosodyPrecision = precision;
     this._cavityBytes =
       cavLen > 0 && cavOff >= 0 && cavOff + cavLen <= bytes.length
         ? bytes.slice(cavOff, cavOff + cavLen)
@@ -227,6 +266,9 @@ export class EnglishG2P {
   clearProsody(): void {
     call("enProsodyClear");
     this.isProsodyLoaded = false;
+    this._prosodyPrecision = null;
+    this._loadingPrecision = null;
+    this._prosodyLoadSeq++;
     this._cavityBytes = null;
     this.prosodyLoading = null;
   }

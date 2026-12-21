@@ -931,4 +931,32 @@ describe("Spoken-English tuning presets & BiomechTracker", () => {
     expect(studioCss).toContain(".st-dl-notice");
     expect(studioCss).toContain(".st-dl-fill");
   });
+
+  test("INT8 default and Full FP16 model precision switcher is localized and wired", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { uiText } = await import("../src/ui/i18n.ts");
+
+    for (const locale of ["zh", "en", "ja"] as const) {
+      const s = uiText(locale);
+      expect(s.modelQualityLabel.length).toBeGreaterThan(0);
+      expect(s.modelQ8Label.length).toBeGreaterThan(0);
+      expect(s.modelQ8Title.length).toBeGreaterThan(0);
+      expect(s.modelF16Label.length).toBeGreaterThan(0);
+      expect(s.modelF16Title.length).toBeGreaterThan(0);
+    }
+
+    const engineSrc = readFileSync(new URL("../src/wasm/engine.ts", import.meta.url), "utf8");
+    const speechSrc = readFileSync(new URL("../src/ui/speech.ts", import.meta.url), "utf8");
+    const studioSrc = readFileSync(new URL("../src/ui/SpeakStudio.tsx", import.meta.url), "utf8");
+    const studioCss = readFileSync(new URL("../src/ui/speakStudio.css", import.meta.url), "utf8");
+    expect(engineSrc).toContain("prosody-en-f16.chcf.gz");
+    expect(engineSrc).toContain("loadProsodyFor");
+    expect(speechSrc).toContain('return "q8"');
+    expect(speechSrc).toContain("setModelPrecision");
+    expect(studioSrc).toContain("modelPrecision");
+    expect(studioSrc).toContain("setModelPrecision");
+    expect(studioSrc).toContain("st-model-seg");
+    expect(studioCss).toContain(".st-model-row");
+    expect(studioCss).toContain(".st-model-seg");
+  });
 });

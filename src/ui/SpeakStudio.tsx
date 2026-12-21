@@ -232,6 +232,8 @@ export function SpeakStudio() {
     voicePresetId,
     emotion,
     emotionIntensity,
+    modelPrecision,
+    modelSwitching,
     tuning,
     accent,
     phraseTaper,
@@ -239,6 +241,7 @@ export function SpeakStudio() {
     setVoicePreset,
     setEmotion,
     setEmotionIntensity,
+    setModelPrecision,
     setTuning,
     setPlanner,
     resetTuning,
@@ -1294,6 +1297,33 @@ export function SpeakStudio() {
                 <div className="st-dl-hint">{t.firstDownloadHint}</div>
               </div>
             )}
+
+            {/* Offline acoustic cavity model precision toggle (INT8 default vs Full FP16) */}
+            <div className="st-model-row">
+              <span className="st-model-label">{t.modelQualityLabel}</span>
+              <div className="st-model-seg" role="group" aria-label={t.modelQualityLabel}>
+                <button
+                  type="button"
+                  className={`st-model-opt${modelPrecision === "q8" ? " on" : ""}`}
+                  aria-pressed={modelPrecision === "q8"}
+                  disabled={modelSwitching && modelPrecision !== "q8"}
+                  title={t.modelQ8Title}
+                  onClick={() => void setModelPrecision("q8")}
+                >
+                  {t.modelQ8Label}
+                </button>
+                <button
+                  type="button"
+                  className={`st-model-opt${modelPrecision === "f16" ? " on" : ""}`}
+                  aria-pressed={modelPrecision === "f16"}
+                  disabled={modelSwitching && modelPrecision !== "f16"}
+                  title={t.modelF16Title}
+                  onClick={() => void setModelPrecision("f16")}
+                >
+                  {t.modelF16Label}
+                </button>
+              </div>
+            </div>
 
             {/* Emotion pills (English reading) */}
             {!ipa && studioLang === "en" && (

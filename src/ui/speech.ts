@@ -5,7 +5,7 @@
 import { create } from "zustand";
 import { inPlugin } from "../audio/pluginBridge.ts";
 import type { BodyMix, Intonation, SpeechTuning, VoiceProfile } from "../wasm/types.ts";
-import { EnglishG2P, MandarinLexicon, applyEmotion, finnishPhrases, hasHan, hasKana, jaSeg, japanesePhrases, mandarinPhrases, planEnglishWithG384, planJapaneseNeural, planJapaneseWithProsodyJa, planMandarinNeural, planMandarinWithProsodyZh, planPhrases, refineEnglishPhrases, tokenizeIpa, turkishPhrases, type Emotion, type Lang, type Phrase, type Plan, type Segment } from "../wasm/engine.ts";
+import { EnglishG2P, MandarinLexicon, applyEmotion, finnishPhrases, hasHan, hasKana, jaSeg, japanesePhrases, mandarinPhrases, planEnglishWithG384, planJapaneseNeural, planJapaneseWithProsodyJa, planMandarinNeural, planMandarinWithProsodyZh, planPhrases, prosodyUrlForPrecision, refineEnglishPhrases, tokenizeIpa, turkishPhrases, type Emotion, type Lang, type ModelPrecision, type Phrase, type Plan, type Segment } from "../wasm/engine.ts";
 import { engine } from "../audio/AudioEngine.ts";
 import type { Gesture } from "../wasm/types.ts";
 import { ipaPhraseTexts } from "./skipped.ts";
@@ -80,6 +80,30 @@ export function userTuningOverrides(
   return out;
 }
 
+const MODEL_PRECISION_KEY = "chimera:model-precision:v1";
+
+function readInitialModelPrecision(): ModelPrecision {
+  try {
+    if (typeof localStorage !== "undefined") {
+      const saved = localStorage.getItem(MODEL_PRECISION_KEY);
+      if (saved === "f16" || saved === "q8") return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return "q8";
+}
+
+function saveModelPrecision(p: ModelPrecision): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(MODEL_PRECISION_KEY, p);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 interface SpeechState {
   text: string;
   /** the text is IPA */
@@ -105,6 +129,10 @@ interface SpeechState {
   accent: number;
   overlap: number;
   phraseTaper: number;
+  /** Spoken acoustic cavity weight precision (`"q8"` default 44.5 MB, `"f16"` full 80 MB) */
+  modelPrecision: ModelPrecision;
+  /** Whether a model precision hot-swap is currently downloading/loading */
+  modelSwitching: boolean;
   /** in the plugin: the lines a note says, and the next one */
   lines: string[];
   cursor: number;
@@ -113,6 +141,7 @@ interface SpeechState {
   setVoicePreset: (id: string) => void;
   setEmotion: (e: Emotion) => void;
   setEmotionIntensity: (v: number) => void;
+  setModelPrecision: (p: ModelPrecision) => Promise<void>;
   setTuning: (v: Partial<SpeechTuning>) => void;
   setPlanner: (v: { accent?: number; overlap?: number; phraseTaper?: number }) => void;
   syncBodyOq: (body: BodyMix) => void;
@@ -135,8 +164,31 @@ export const useSpeech = create<SpeechState>((set, get) => ({
   accent: DEFAULT_PLANNER_TUNING.accent,
   overlap: DEFAULT_PLANNER_TUNING.overlap,
   phraseTaper: DEFAULT_PLANNER_TUNING.phraseTaper,
+  modelPrecision: readInitialModelPrecision(),
+  modelSwitching: false,
   lines: [],
   cursor: 0,
+  setModelPrecision: async (next: ModelPrecision) => {
+    if (next === get().modelPrecision && g2p.prosodyLoaded && g2p.prosodyPrecision === next) return;
+    const prev = get().modelPrecision;
+    set({ modelPrecision: next, modelSwitching: true });
+    saveModelPrecision(next);
+    if (speakingNow()) stopSpeaking();
+    try {
+      await g2p.loadProsodyFor(next);
+      if (g2p.cavityBytes) engine.setCavityWeights?.(g2p.cavityBytes);
+    } catch {
+      const restored = g2p.prosodyPrecision ?? prev;
+      if (get().modelPrecision === next) {
+        set({ modelPrecision: restored });
+        saveModelPrecision(restored);
+      }
+    } finally {
+      if (get().modelPrecision === next || !get().modelSwitching) {
+        set({ modelSwitching: false });
+      }
+    }
+  },
   edit: (e) => {
     set(e);
     if (inPlugin) engine.pluginSpeech(e);
@@ -246,8 +298,9 @@ export function preloadEnglishDict(): void {
   if (inPlugin || g2p.loaded) return;
   const run = () => {
     if (!g2p.loaded) {
+      const prosodyUrl = prosodyUrlForPrecision(useSpeech.getState().modelPrecision);
       void g2p
-        .load()
+        .load(undefined, prosodyUrl)
         .then(() => {
           if (g2p.cavityBytes) engine.setCavityWeights?.(g2p.cavityBytes);
         })
@@ -430,7 +483,7 @@ export async function speakText(text: string, o: { ipa: boolean; lang?: SpeakLan
     const st = useSpeech.getState();
     if (st.spokenProfile) {
       await Promise.all([
-        g2p.loadProsody().catch(() => {}),
+        g2p.loadProsodyFor(st.modelPrecision).catch(() => {}),
         g2p.loadCjkCavityLora().catch(() => null),
         jaSeg.loadLexicon().catch(() => {}),
         jaSeg.loadProsody().catch(() => {}),
@@ -476,7 +529,7 @@ export async function speakText(text: string, o: { ipa: boolean; lang?: SpeakLan
     const st = useSpeech.getState();
     if (st.spokenProfile) {
       await Promise.all([
-        g2p.loadProsody().catch(() => {}),
+        g2p.loadProsodyFor(st.modelPrecision).catch(() => {}),
         g2p.loadCjkCavityLora().catch(() => null),
         zh.loadProsody().catch(() => {}),
       ]);

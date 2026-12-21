@@ -253,6 +253,11 @@ export interface StudioStrings {
   firstDownloadHint: string;
   firstDownloadInit: string;
   downloadingShort: string;
+  modelQualityLabel: string;
+  modelQ8Label: string;
+  modelQ8Title: string;
+  modelF16Label: string;
+  modelF16Title: string;
   recStart: string;
   recStop: string;
   recStarting: string;
@@ -428,6 +433,11 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     firstDownloadHint: "仅首次需要下载，完成后自动本地缓存，下次秒开",
     firstDownloadInit: "正在解压并初始化离线语音引擎…",
     downloadingShort: "下载模型中",
+    modelQualityLabel: "语音模型",
+    modelQ8Label: "INT8 轻量 (44MB)",
+    modelQ8Title: "默认 INT8 量化版（44.5 MB）：下载快、音质近乎无损",
+    modelF16Label: "FP16 满血 (80MB)",
+    modelF16Title: "满血 FP16 原精度版（80 MB）：最高声学精度，首次需额外下载",
     recStart: "录制",
     recStop: "停止",
     recStarting: "启动中…",
@@ -601,6 +611,11 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     firstDownloadHint: "One-time download · cached locally for instant playback next time",
     firstDownloadInit: "Unpacking & initializing offline voice engine…",
     downloadingShort: "Downloading",
+    modelQualityLabel: "Voice Model",
+    modelQ8Label: "INT8 Lite (44MB)",
+    modelQ8Title: "Default INT8 quantized (44.5 MB): faster download, near-lossless quality",
+    modelF16Label: "FP16 Full (80MB)",
+    modelF16Title: "Full-precision FP16 (80 MB): maximum acoustic fidelity (extra one-time download)",
     recStart: "Record",
     recStop: "Stop",
     recStarting: "Starting…",
@@ -774,6 +789,11 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     firstDownloadHint: "初回のみ必要・完了後はローカルキャッシュで次回から即起動",
     firstDownloadInit: "オフライン音声エンジンを展開・初期化中…",
     downloadingShort: "ダウンロード中",
+    modelQualityLabel: "音声モデル",
+    modelQ8Label: "INT8 軽量 (44MB)",
+    modelQ8Title: "デフォルト INT8 量子化版（44.5 MB）：高速ダウンロード・ほぼ無劣化",
+    modelF16Label: "FP16 フル (80MB)",
+    modelF16Title: "フル精度 FP16 版（80 MB）：最高精度（初回のみ追加ダウンロード）",
     recStart: "録画",
     recStop: "停止",
     recStarting: "開始中…",

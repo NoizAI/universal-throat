@@ -42,7 +42,7 @@ jobs:
       - name: Build WASM + Vite bundle
         env:
           VITE_BASE: ${{ steps.pages.outputs.base_path }}/
-          VITE_DATA_BASE: https://noiz.ai/public/universal-throat/v1/
+          VITE_DATA_BASE: https://noiz.ai/public/universal-throat/v2/
         run: |
           bun run build
           touch dist/.nojekyll
