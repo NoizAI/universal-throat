@@ -83,6 +83,7 @@ export interface SpeakStats {
   rtf: number;
   latencySamples: number;
   renderMode: "stream" | "phrase";
+  backend?: "webgpu" | "wasm-cpu";
   renderedSamples: number;
   totalSamples: number;
   done: boolean;

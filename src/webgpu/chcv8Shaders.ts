@@ -1038,3 +1038,56 @@ fn defog_mel_apply(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 }
 `;
+
+/**
+ * GPU-side LoRA weight folding for `CHCL0003`:
+ * `OUT_W16[wOff + r * k2 + j] = pack2x16float(unpack2x16float(BASE_W16[...]) + B[r, :] @ A[:, 2j..2j+1])`.
+ * Runs in < 2 ms on GPU instead of ~1.5 s on JS CPU + 74 MB PCIe re-upload.
+ */
+export const WGSL_FOLD_LORA_W16 = /* wgsl */ `
+struct U {
+  p0: vec4<u32>, // rows, cols, k2, rank
+  p1: vec4<u32>, // wOff, aOff, bOff, 0
+  p2: vec4<u32>,
+  p3: vec4<u32>,
+};
+
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read> BASE_W16: array<u32>;
+@group(0) @binding(2) var<storage, read> LORA: array<f32>;
+@group(0) @binding(3) var<storage, read_write> OUT_W16: array<u32>;
+
+@compute @workgroup_size(16, 16, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let rows = u.p0.x;
+  let cols = u.p0.y;
+  let k2 = u.p0.z;
+  let rank = u.p0.w;
+  let j = gid.x;
+  let r = gid.y;
+  if (j >= k2 || r >= rows) { return; }
+
+  let wOff = u.p1.x;
+  let aOff = u.p1.y;
+  let bOff = u.p1.z;
+  let idx = wOff + r * k2 + j;
+  let base = unpack2x16float(BASE_W16[idx]);
+
+  let c0 = j * 2u;
+  let hasC1 = (c0 + 1u) < cols;
+  let bRow = bOff + r * rank;
+  var d0 = 0.0;
+  var d1 = 0.0;
+  for (var k = 0u; k < rank; k = k + 1u) {
+    let bv = LORA[bRow + k];
+    let aRow = aOff + k * cols;
+    d0 = fma(bv, LORA[aRow + c0], d0);
+    if (hasC1) {
+      d1 = fma(bv, LORA[aRow + c0 + 1u], d1);
+    }
+  }
+  let v0 = base.x + d0;
+  let v1 = select(base.y, base.y + d1, hasC1);
+  OUT_W16[idx] = pack2x16float(vec2<f32>(v0, v1));
+}
+`;

@@ -93,6 +93,7 @@ interface ActiveJob {
   firstChunkMs: number;
   renderCpuMs: number;
   chunkCount: number;
+  backend?: "webgpu" | "wasm-cpu";
   waitingForCredit: boolean;
   bufferedEstimate: number;
 }
@@ -113,6 +114,7 @@ let currentBody: BodyMix = { female: 0, child: 0 };
 let loadedCavityVersion = 0;
 let loadedCjkLoraVersion = 0;
 let cachedCjkLoraBytes: Uint8Array | null = null;
+let wasmHasCpuCjkLora = false;
 let minStreamId = 0;
 let active: ActiveJob | null = null;
 let tickQueued = false;
@@ -222,6 +224,21 @@ function isChcv8Blob(bytes: Uint8Array): boolean {
   );
 }
 
+function loadWasmCjkLora(bytes: Uint8Array | null): boolean {
+  if (!x || !h || typeof x.engine_set_cavity_cjk_lora !== "function") return false;
+  if (!bytes || bytes.length === 0) {
+    x.engine_set_cavity_cjk_lora(h, 0, 0);
+    wasmHasCpuCjkLora = false;
+    return true;
+  }
+  const p = x.chimera_alloc(bytes.length);
+  new Uint8Array(mem(), p, bytes.length).set(bytes);
+  const ok = x.engine_set_cavity_cjk_lora(h, p, bytes.length) !== 0;
+  x.chimera_free(p, bytes.length);
+  wasmHasCpuCjkLora = ok;
+  return ok;
+}
+
 function loadWasmCavityFull(bytes: Uint8Array): boolean {
   if (!x || !h) return false;
   const p = x.chimera_alloc(bytes.length);
@@ -299,17 +316,22 @@ function startGpuEngineInit(bytes: Uint8Array, fallbackToCpuOnFail: boolean): vo
       }
       gpuEngine = eng;
       if (eng) {
+        console.info(`[CHCV0008] WebGPU ready: ${eng.adapterName} (f16=${eng.hasShaderF16}, s1=${eng.hasS1})`);
         if (cachedCjkLoraBytes) eng.setCjkLora(cachedCjkLoraBytes);
-        eng.device.lost.then(() => {
+        eng.device.lost.then((info) => {
+          console.warn("[CHCV0008] WebGPU device lost:", info?.message ?? "unknown");
           if (gpuEngine === eng) gpuEngine = null;
         });
+      } else {
+        console.warn("[CHCV0008] WebGPU unavailable (non-secure HTTP or unsupported adapter); using WASM CPU fallback");
       }
       if (fallbackToCpuOnFail && (!eng || !eng.hasS1) && !wasmHasCpuCavity) {
         loadWasmCavityFull(bytes);
       }
     })
-    .catch(() => {
+    .catch((err) => {
       if (seq === gpuInitSeq) {
+        console.warn("[CHCV0008] WebGPU init failed; using WASM CPU fallback:", err);
         gpuEngine = null;
         if (fallbackToCpuOnFail && !wasmHasCpuCavity) {
           loadWasmCavityFull(bytes);
@@ -453,12 +475,14 @@ async function runPhraseNoncausalAsync(job: ActiveJob): Promise<void> {
                 const fBuf = writeWasmF32(finalHead);
                 try {
                   applied = (ex.engine_chcv8_gpu_finish(h, fBuf.ptr, finalHead.length, p, totalLen) | 0) !== 0;
+                  if (applied) job.backend = "webgpu";
                 } finally {
                   ex.chimera_free(fBuf.ptr, fBuf.bytes);
                 }
               }
-            } catch {
+            } catch (err) {
               // Transparent fallback to WASM CPU on any GPU error / device loss.
+              console.warn("[CHCV0008] WebGPU execution fallback to WASM CPU:", err);
               if (x && h && typeof x.engine_chcv8_gpu_clear === "function") {
                 x.engine_chcv8_gpu_clear(h);
               }
@@ -473,7 +497,11 @@ async function runPhraseNoncausalAsync(job: ActiveJob): Promise<void> {
               await requestCpuCavityWeights(loadedCavityVersion);
               if (isStale()) return;
             }
+            if (job.cavityLang > 0 && cachedCjkLoraBytes && !wasmHasCpuCjkLora) {
+              loadWasmCjkLora(cachedCjkLoraBytes);
+            }
             applied = ex.engine_process_noncausal_phrase(h, p, totalLen, 0.0, 1234) !== 0;
+            if (applied) job.backend = "wasm-cpu";
           }
 
           job.renderCpuMs += performance.now() - tc0;
@@ -688,6 +716,7 @@ function emitStats(job: ActiveJob, done: boolean): void {
     rtf: job.renderCpuMs / audioMs,
     latencySamples: job.latencySamples,
     renderMode: job.renderMode,
+    ...(job.backend ? { backend: job.backend } : {}),
     renderedSamples: job.emittedSamples,
     totalSamples: job.totalSamples,
     done,
@@ -1009,6 +1038,7 @@ self.onmessage = (e: MessageEvent<ToSpeakWorker>) => {
         loadedCavityVersion = 0;
         loadedCjkLoraVersion = 0;
         cachedCjkLoraBytes = null;
+        wasmHasCpuCjkLora = false;
         postMain({ type: "ready", sampleRate: workerRate, noncausal: hasNoncausalCavity() });
         break;
       }
@@ -1066,18 +1096,14 @@ self.onmessage = (e: MessageEvent<ToSpeakWorker>) => {
         if (m.version === loadedCjkLoraVersion) break;
         loadedCjkLoraVersion = m.version;
         cachedCjkLoraBytes = m.bytes && m.bytes.length > 0 ? m.bytes : null;
-        if (typeof x.engine_set_cavity_cjk_lora === "function") {
-          if (!cachedCjkLoraBytes) {
-            x.engine_set_cavity_cjk_lora(h, 0, 0);
-          } else {
-            const p = x.chimera_alloc(cachedCjkLoraBytes.length);
-            new Uint8Array(mem(), p, cachedCjkLoraBytes.length).set(cachedCjkLoraBytes);
-            x.engine_set_cavity_cjk_lora(h, p, cachedCjkLoraBytes.length);
-            x.chimera_free(p, cachedCjkLoraBytes.length);
-          }
-        }
+        wasmHasCpuCjkLora = false;
         if (gpuEngine) {
           gpuEngine.setCjkLora(cachedCjkLoraBytes);
+        }
+        // Only parse 35 MB FP32 Rust ChclWeights into WASM immediately when WebGPU is absent;
+        // otherwise defer until CPU fallback is actually needed.
+        if (!cachedCjkLoraBytes || (!gpuEngine && !gpuInitPromise)) {
+          loadWasmCjkLora(cachedCjkLoraBytes);
         }
         break;
       }

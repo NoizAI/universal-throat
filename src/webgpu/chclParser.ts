@@ -434,3 +434,163 @@ export function foldChclIntoGpuBuffers(
 
   return { w16, p32 };
 }
+
+export interface GpuFoldOp {
+  desc: DenseDesc;
+  rank: number;
+  aOff: number;
+  bOff: number;
+}
+
+export interface PackedChclGpuLora {
+  /** Concatenated f32 LoRA A/B weights uploaded once to a GPU storage buffer. */
+  loraF32: Float32Array;
+  /** Per-language fold dispatch descriptors (`opsByLang[lang]`, `lang` in `0..nLangs-1`). */
+  opsByLang: GpuFoldOp[][];
+}
+
+/**
+ * Pack all `CHCL0003` LoRA A/B matrices into one flat `Float32Array` + per-language GPU fold op list
+ * so `Chcv8WebGpuEngine` folds `W_eff = W_base + B @ A` directly on the GPU in < 2 ms (vs ~1.5 s JS CPU).
+ */
+export function packChclLoraForGpu(parsed: ParsedChcv8Gpu, chcl: ParsedChclGpu): PackedChclGpuLora {
+  const pairs: Array<{ desc: DenseDesc; lo: LoRaPairJs }> = [];
+  const push = (desc: DenseDesc, lo: LoRaPairJs) => {
+    if (desc.rows === lo.outDim && desc.cols === lo.inDim) {
+      pairs.push({ desc, lo });
+    }
+  };
+
+  if (chcl.s1 && parsed.s1) {
+    const s1 = parsed.s1;
+    const cs1 = chcl.s1;
+    push(s1.inConv.mat, cs1.inConv);
+    push(s1.fwdGru0.wIh, cs1.fwd0Ih);
+    push(s1.fwdGru0.wHh, cs1.fwd0Hh);
+    push(s1.fwdGru1.wIh, cs1.fwd1Ih);
+    push(s1.fwdGru1.wHh, cs1.fwd1Hh);
+    if (s1.ext) {
+      push(s1.ext.bwdGru0.wIh, cs1.bwd0Ih);
+      push(s1.ext.bwdGru0.wHh, cs1.bwd0Hh);
+      push(s1.ext.bwdGru1.wIh, cs1.bwd1Ih);
+      push(s1.ext.bwdGru1.wHh, cs1.bwd1Hh);
+    }
+    for (let i = 0; i < Math.min(s1.baseBlocks.length, cs1.nBase); i++) {
+      push(s1.baseBlocks[i].pw1, cs1.basePw1[i]);
+      push(s1.baseBlocks[i].pw2, cs1.basePw2[i]);
+    }
+    push(s1.outProj, cs1.outProj);
+    if (s1.ext) {
+      for (let i = 0; i < Math.min(s1.ext.symBlocks.length, cs1.nSym); i++) {
+        push(s1.ext.symBlocks[i].pw1, cs1.symPw1[i]);
+        push(s1.ext.symBlocks[i].pw2, cs1.symPw2[i]);
+      }
+      push(s1.ext.symOutProj, cs1.symOutProj);
+    }
+  }
+  if (chcl.rfm && parsed.rfm) {
+    const rfm = parsed.rfm;
+    const cr = chcl.rfm;
+    for (let i = 0; i < Math.min(rfm.condBlocks.length, cr.nCond); i++) {
+      push(rfm.condBlocks[i].pw1, cr.condPw1[i]);
+      push(rfm.condBlocks[i].pw2, cr.condPw2[i]);
+    }
+    for (let i = 0; i < Math.min(rfm.velBlocks.length, cr.nVel); i++) {
+      push(rfm.velBlocks[i].pw1, cr.velPw1[i]);
+      push(rfm.velBlocks[i].pw2, cr.velPw2[i]);
+    }
+    push(rfm.velOut, cr.velOut);
+  }
+  if (chcl.s2 && parsed.s2) {
+    const s2 = parsed.s2;
+    const cs2 = chcl.s2;
+    push(s2.embed.mat, cs2.embed);
+    for (let i = 0; i < Math.min(s2.blocks.length, cs2.nBlk); i++) {
+      push(s2.blocks[i].pw1, cs2.blkPw1[i]);
+      push(s2.blocks[i].pw2, cs2.blkPw2[i]);
+    }
+    push(s2.head, cs2.head);
+  }
+
+  let totalFloats = 0;
+  for (const { lo } of pairs) totalFloats += lo.a.length + lo.b.length;
+  const loraF32 = new Float32Array(Math.max(4, totalFloats));
+  const opsByLang: GpuFoldOp[][] = Array.from({ length: chcl.nLangs }, () => []);
+
+  let cursor = 0;
+  for (const { desc, lo } of pairs) {
+    const aBase = cursor;
+    loraF32.set(lo.a, aBase);
+    cursor += lo.a.length;
+    const bBase = cursor;
+    loraF32.set(lo.b, bBase);
+    cursor += lo.b.length;
+
+    const aStride = lo.rank * lo.inDim;
+    const bStride = lo.outDim * lo.rank;
+    const nL = Math.min(chcl.nLangs, lo.nLangs);
+    for (let l = 0; l < nL; l++) {
+      opsByLang[l].push({
+        desc,
+        rank: lo.rank,
+        aOff: aBase + l * aStride,
+        bOff: bBase + l * bStride,
+      });
+    }
+  }
+  return { loraF32, opsByLang };
+}
+
+/** Fold only the small `p32` LayerNorm FiLM + `h_film` + `mel_bias` (~0.3 ms on CPU). */
+export function foldChclP32Only(
+  parsed: ParsedChcv8Gpu,
+  chcl: ParsedChclGpu,
+  baseP32: Float32Array,
+  bank: number,
+  cjkHFilmOff: number,
+  cjkMelBiasOff: number,
+): Float32Array {
+  const p32 = baseP32.slice();
+  if (chcl.s1 && parsed.s1) {
+    const s1 = parsed.s1;
+    const cs1 = chcl.s1;
+    const d = s1.d;
+    foldFilmIntoLn(p32, s1.inLn, cs1.inFilm, bank * 2 * d);
+    p32.set(cs1.hFilm.subarray(bank * 2 * d, (bank + 1) * 2 * d), cjkHFilmOff);
+    for (let i = 0; i < Math.min(s1.baseBlocks.length, cs1.nBase); i++) {
+      foldFilmIntoLn(p32, s1.baseBlocks[i].ln, cs1.baseFilm, (bank * cs1.nBase + i) * 2 * d);
+    }
+    foldFilmIntoLn(p32, s1.outLn, cs1.outFilm, bank * 2 * d);
+    if (s1.ext) {
+      for (let i = 0; i < Math.min(s1.ext.symBlocks.length, cs1.nSym); i++) {
+        foldFilmIntoLn(p32, s1.ext.symBlocks[i].ln, cs1.symFilm, (bank * cs1.nSym + i) * 2 * d);
+      }
+      foldFilmIntoLn(p32, s1.ext.symOutLn, cs1.symOutFilm, bank * 2 * d);
+    }
+    p32.set(cs1.melBias.subarray(bank * N_MELS, (bank + 1) * N_MELS), cjkMelBiasOff);
+  }
+  if (chcl.rfm && parsed.rfm) {
+    const rfm = parsed.rfm;
+    const cr = chcl.rfm;
+    const dim = rfm.dim;
+    for (let i = 0; i < Math.min(rfm.condBlocks.length, cr.nCond); i++) {
+      foldFilmIntoLn(p32, rfm.condBlocks[i].ln, cr.condFilm, (bank * cr.nCond + i) * 2 * dim);
+    }
+    foldFilmIntoLn(p32, rfm.condOutLn, cr.condOutFilm, bank * 2 * dim);
+    for (let i = 0; i < Math.min(rfm.velBlocks.length, cr.nVel); i++) {
+      foldFilmIntoLn(p32, rfm.velBlocks[i].ln, cr.velFilm, (bank * cr.nVel + i) * 2 * dim);
+    }
+    foldFilmIntoLn(p32, rfm.velOutLn, cr.velOutFilm, bank * 2 * dim);
+  }
+  if (chcl.s2 && parsed.s2) {
+    const s2 = parsed.s2;
+    const cs2 = chcl.s2;
+    const d = s2.d;
+    foldFilmIntoLn(p32, s2.normIn, cs2.normInFilm, bank * 2 * d);
+    for (let i = 0; i < Math.min(s2.blocks.length, cs2.nBlk); i++) {
+      foldFilmIntoLn(p32, s2.blocks[i].ln, cs2.blkFilm, (bank * cs2.nBlk + i) * 2 * d);
+    }
+    foldFilmIntoLn(p32, s2.normOut, cs2.normOutFilm, bank * 2 * d);
+  }
+  return p32;
+}

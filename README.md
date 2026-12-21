@@ -7,8 +7,9 @@
 *Real-time FDTD vocal-tract acoustics in Rust & WebAssembly, paired in spoken mode with WebGPU-accelerated `CHCV0008` RFM/Vocos-24k cavity refinement, `EMOF0001-Gold` emotion FiLM, and `CHCL0003` CJK LoRA.*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE)
+[![Live Browser Demo](https://img.shields.io/badge/Demo-GitHub%20Pages-coral.svg)](https://noizai.github.io/universal-throat/)
 [![Engine: Rust + WASM](https://img.shields.io/badge/Engine-Rust%20%2B%20WASM%20SIMD128%20%2B%20WebGPU-000000.svg)](#architecture)
-[![Official UTMOST qMOS](https://img.shields.io/badge/80--Clip%20UTMOST%20qMOS-4.202%20(Fem%204.313)-10b981.svg)](#benchmarks)
+[![Official UTMOST qMOS](https://img.shields.io/badge/80--Clip%20UTMOST%20qMOS-4.207%20(Fem%204.316)-10b981.svg)](#benchmarks)
 [![Whisper WER](https://img.shields.io/badge/80--Clip%20EN%20WER-1.50%25-10b981.svg)](#benchmarks)
 [![CJK LoRA Blind A/B](https://img.shields.io/badge/CHCL0003%20ZH%2FJA%20Blind-16--0--0%20Sweep-10b981.svg)](#benchmarks)
 [![Audio Thread](https://img.shields.io/badge/Audio%20Thread-0%20Alloc%20%7C%2016--96%20kHz-3b82f6.svg)](#3-engine-contract--real-time-footprint)
@@ -37,7 +38,7 @@ One physical substrate. Every vocal modality.
 | **Singing** | Lyrics fitted to melody or live MIDI across EN, TR, FI, KO (Hangul), JA (kana), RU | Legato glides, epilaryngeal ring/twang, pitch-coupled vocal-fold thinning, vibrato (100% pure-FDTD) |
 | **Voice Cloning** | **87-parameter anatomical `VoiceProfile` (~700 B JSON)** + optional native 24 kHz `CHCV8` single-stage cloning runtime | Speaker identity encoded in vocal-tract geometry, wall impedance & glottal dynamics, with optional 24 kHz timbre adaptation |
 | **Beatbox** | Articulatory drum gestures & step sequencer | Kick, snare, hi-hat, lip bass, and ingressive sounds generated solely by closures & lip reeds |
-| **Live Organ Play** | Direct tongue/lip/jaw manipulation in 3D CT anatomy, vowel pad, Web MIDI (trilingual `中 / EN / 日` UI) | Continuous real-time fluid-structure acoustic feedback (~60 Hz telemetry) |
+| **Live Organ Play** | Clean dark Voice Studio (`SpeakStudio`): uncluttered 3D translucent CT anatomy hero (hover **View** & **Advanced/Lab** panels), visual language-grouped voice cards, **Vocal Age** (`6–30 yrs`), unified `中 / EN / 日本語` UI, vowel pad, Web MIDI | Continuous real-time fluid-structure acoustic feedback (~60 Hz telemetry) |
 | **Cross-Species Bestiary** | Continuous `BodyMix` (male ↔ female ↔ child) + parametric species topologies | Songbird (two-voice Gardner–Mindlin syrinx), seal, alligator, elephant (trunk as nasal reed) |
 
 ---
@@ -90,7 +91,22 @@ Solved directly in CGS fluid mechanics ($\rho = 1.14\times 10^{-3}\,\text{g/cm}^
 6. **4th-Order Kolmogorov Turbulent Dissipation + Incisor Obstacle Source**: Smooth aerodynamic cascade + 11.4 kHz female alveolar `/s/` / 10.8 kHz lower-incisor sibilant cap for realistic `/s z ʃ ʒ/` and stop bursts.
 7. **Anatomical Side Cavities & Phase 4–5B Articulation**: Open 3.8 kHz nasal tract, bilateral **piriform fossae** (0.80× female anatomical scaling), **epiglottic vallecula** (5.0–5.5 kHz antiresonance), **sphenoid sinus** (~1.0 kHz nasal resonance), shorter female vocal-fold duct, post-rhotic uncurled `/ɫ/` & grounded `/ɝ/` F3, contextual front-velar sealing, and VISC.
 8. **3D Finite-Head Baffle & Far-Field Radiation**: Physical Flanagan radiation ($\mathrm{d}U_L/\mathrm{d}t = p_{\text{lip}}/L_r$) with Levine–Schwinger 3D finite-head baffle (`lipBaffle = 0.50 M / 0.95 F`), trachea/chest wall radiation, 13.5 kHz air absorption, and 12-image-source torso/booth early reflections.
-9. **Spoken-Mode `CHCV0008` Acoustic Cavity, `EMOF0001-Gold` & `CHCL0003` CJK LoRA**: At 48 kHz spoken mode, raw FDTD feeds a lossless 49-tap Kaiser 48↔24 kHz split/merge (preserving calibrated 12–24 kHz studio air) around a whole-phrase non-causal `S1-V9` + zero-smear Rectified Flow Matching (`RFM`) + post-RFM Mel de-fogging & de-jagged smoothing + `Vocos-24k` pipeline, with embedded `CHCV0004` fallback at non-48 kHz rates. Offloaded to **WebGPU compute shaders** (`shader-f16`, tiled `stem2d`, BindGroup cache) with **WASM SIMD128** fallback inside a dedicated 48 kHz Speak Web Worker ring stream so the AudioWorklet remains zero-allocation. Compact `EMOF0001-Gold` FiLM adds 5-emotion expressivity (`0–150%` intensity, bit-identical Neutral), and optional `CHCL0003` (`public/data/cavity-cjk-lora.chcl.gz`, 7.15 MiB gz) adapts the frozen backbone for Mandarin and Japanese without changing English output by a single bit. `set_spoken_english(false)` bypasses the cavity completely (singing, beatbox, creatures remain 100% pure-FDTD).
+9. **Spoken-Mode `CHCV0008` Acoustic Cavity, `EMOF0001-Gold` & `CHCL0003` CJK LoRA**: At 48 kHz spoken mode, raw FDTD feeds a lossless 49-tap Kaiser 48↔24 kHz split/merge (preserving calibrated 12–24 kHz studio air) around a whole-phrase non-causal `S1-V9` + physics-anchored low-band (`0–3.2 kHz`, `DCT[0..12]` vocal-tract envelope anchor) zero-smear Rectified Flow Matching (`RFM`) + anti-plastic `apply_mel_defog` + `Vocos-24k` pipeline, with embedded `CHCV0004` fallback at non-48 kHz rates. Offloaded to **WebGPU compute shaders** (`shader-f16`, tiled `stem2d`, BindGroup cache, GPU-side `< 2 ms` `CHCL0003` LoRA weight folding `WGSL_FOLD_LORA_W16`, and 8-step CJK Heun `tmod` tables) with **WASM SIMD128** fallback inside a dedicated 48 kHz Speak Web Worker ring stream so the AudioWorklet remains zero-allocation. Compact `EMOF0001-Gold` FiLM adds 5-emotion expressivity (`0–150%` intensity, bit-identical Neutral), and optional `CHCL0003` (`public/data/cavity-cjk-lora.chcl.gz`, 7.15 MiB gz) adapts the frozen backbone for Mandarin and Japanese without changing English output by a single bit. `set_spoken_english(false)` bypasses the cavity completely (singing, beatbox, creatures remain 100% pure-FDTD).
+
+---
+
+## Research Highlights: Physics-Anchored Split-Band Flow Matching
+
+Bridging a 1D physical vocal-tract PDE simulator to studio-grade speech exposes a core generative-modeling tension: unconstrained neural rendering overwrites physical articulation, while pure 1D FDTD retains low-frequency glottal-tract artifacts. Key findings validated across our controlled ablation studies:
+
+- **Frequency–Quefrency Orthogonal Subspace Anchoring**: Rather than letting stochastic flow overwrite physics, the spoken acoustic cavity preserves calibrated `12–24 kHz` physical FDTD air (via lossless `-86.6 dB` Kaiser split/merge), locks `3.2–12 kHz` consonants to deterministic `S1`, hard-anchors `0–3.2 kHz` vocal-tract formants via a low-order `DCT[0..12]` raised-cosine envelope projection ($M_{\text{lo}} = L_{\text{env}} M_{S_1} + r_{\text{RFM}}$), and restricts Rectified Flow Matching strictly to the orthogonal high-quefrency glottal excitation residual.
+- **Controlled "Anchor-Breaking" Ablations**:
+  - *Removing band anchoring* — full-band `0..100` DiT-Flow (`CHCV0009`) collapses soprano harmonic stability (`3.543` qMOS, `p_fc 2.865` vs `4.213`).
+  - *Removing cepstral anchoring* — unlocking `DCT[0..12]` (`RFM-P5-Apex`) causes monotonic articulatory drift (`4.145 -> 4.004`).
+  - *Removing Nyquist-gated harmonic anchoring* — naive `sin/cos(2π f_mel / f0)` aliases on deep male `85–110 Hz`; Viterbi-DP FFT-YIN (`0.0%` octave errors) + resolution-gated 3-scale Gaussian harmonic guidance cuts deep-male low-band L1 by **57%**.
+  - *Removing temporal anchoring* — DTW-warped supervision introduces `14.6%` repeated frames and stutter collapse; `MMS_FA`-aligned zero-smear Copy-Synth exposure + 4-step unrolled-ODE 3-band MPD/MRD GAN + 50/50 FM/E2E weight souping reaches `4.207` qMOS with **0.00 MOS/UTMOS loss**.
+- **Anti-Plastic Pareto Calibration vs. Proxy-Metric Hacking**: Heavy 3-bin frequency smoothing (`FS_ALPHA=0.20`) lifts Official UTMOST (`+0.154`) while severely degrading blind anti-plasticity (`-0.56`); zero-smoothing `apply_mel_defog` recovers the perceptual Pareto frontier.
+- **Physics–Generator Ceiling Coupling & Zero-Degradation Control**: Upstream physical articulation upgrades (Phase 4 → 5B) directly raise the downstream RFM quality ceiling; freezing RFM and injecting a `137.6 KB` zero-initialized Stage-1 FiLM (`EMOF0001-Gold`) plus soft-knee physical F0 fusion (`fuse_emo_f0`) enables monotonic 5-emotion control (`82.5%` blind ID) with **bit-exact Neutral invariance** (whereas fine-tuning RFM FiLM blurs harmonics `-0.130 qMOS`).
 
 ---
 
@@ -100,12 +116,13 @@ All numbers below are measured end-to-end at 48 kHz on exact production Rust (`C
 
 ### 1. English Spoken Quality, Expressive Emotions & CJK LoRA
 
-| Suite | Metric | Previous (`CHCV0002`) | **Current (`CHCV0008` + `EMOF0001` + `CHCL0003`)** | Notes |
+| Suite | Metric | Previous (`CHCV0002`) | **Current (Phase 5B + `CHCV0008` + `EMOF0001` + `CHCL0003`)** | Notes |
 | :--- | :--- | :---: | :---: | :--- |
-| **80-Clip Official UTMOST (`sentences.tsv`)** | `qMOS` (ALL80 / Fem40 / Mal40 / Held) | `3.822` *(TSP-36)* | **4.202 / 4.313 / 4.092 / 4.250** | Exact-Rust 3-band E2E RFM soup + Mel de-fog |
-| **16-Clip Official UTMOST** | `qMOS` (ALL16 / Fem8 / MNat / Pre6 / MinP) | — | **4.199 / 4.296 / 4.110 / 4.100 / 3.973** | Neural phrasing + Phase 5B articulation |
+| **80-Clip Official UTMOST (`sentences.tsv`)** | `qMOS` (ALL80 / Fem40 / Mal40 / Held) | `3.822` *(TSP-36)* | **4.207 / 4.316 / 4.099 / 4.245** | Exact-Rust 3-band E2E RFM soup + Phase 5B articulation + anti-plastic Mel de-fog |
+| **16-Clip Official UTMOST** | `qMOS` (ALL16 / Fem8 / MNat / Pre6 / MinP) | — | **4.213 / 4.308 / 4.136 / 4.111 / 3.994** | Neural phrasing + Phase 5B (`+0.014`); MaleLow blind `8.80` vs Kokoro `8.30` |
+| **Browser Female Presets (`FI / FA / FC`)** | 15-Clip Official UTMOST `qMOS` | `3.9355` *(Chassis v9)* | **3.9676** (`FI 3.983 / FA 4.036 / FC 3.883`) | Phase-4 spoken-female glottis/mucosa alignment (`+0.0321`, `min +0.093`) |
 | **80-Clip EN Intelligibility** | `whisper-small.en` WER | `2.657%` *(Seed)* | **1.50%** *(F 1.33%, M 1.66%)* | 1.00% excl. `50/fifty` & `smokey/smoky` |
-| **5-Emotion `EMOF0001-Gold`** | Mean / Neutral / Angry / Happy / Sad / Surprise `qMOS` | — | **3.985** (`4.265 / 3.993 / 3.949 / 3.858 / 3.859`) | 137.6 KB FP16 FiLM, 0–150% intensity, bit-exact Neutral |
+| **5-Emotion `EMOF0001-Gold`** | Mean / Neutral / Angry / Happy / Sad / Surprise `qMOS` | — | **3.984** (`4.263 / 4.002 / 3.962 / 3.863 / 3.831`) | 137.6 KB FP16 FiLM, 0–150% intensity, bit-exact Neutral |
 | **Mandarin (`CHCL0003` CJK LoRA)** | Blind A/B vs Plan A (`Nat / Fid / Pron`) · CER · SHEET | Plan A `3.95 / 4.33 / 6.26` | **8–0–0 Sweep** (`4.45 / 5.15 / 6.45`) · **1.30% CER** · **4.0607** | +0.50 Nat / +0.82 Fid; EN bit-identical |
 | **Japanese (`CHCL0003` CJK LoRA)** | Blind A/B vs Plan A (`Nat / Fid / Pron`) · SHEET | Plan A `4.64 / 4.77 / 6.92` | **8–0–0 Sweep** (`5.79 / 6.25 / 7.30`) · **4.1090** | +1.15 Nat / +1.48 Fid; 4 curated JA presets |
 | **CSD 50-Song Singing (Pure FDTD)** | Composite Distance (↓) | `0.557` | **0.557** *(0 missed notes)* | Real Singer: `0.00` (cavity bypassed) |
@@ -140,13 +157,13 @@ Voices can be cloned purely as **87-parameter physical vocal-tract anatomy (~700
 
 ## Quick Start
 
-Requires Rust (`wasm32-unknown-unknown`) and [Bun](https://bun.sh).
+Try the live interactive browser demo directly on **[GitHub Pages](https://noizai.github.io/universal-throat/)** (automated via `.github/workflows/pages.yml`), or run locally with Rust (`wasm32-unknown-unknown`) and [Bun](https://bun.sh):
 
-### Run the Interactive 3D Web Studio
+### Run the Interactive 3D Dark Voice Studio
 
 ```bash
 bun install
-bun run dev        # builds WASM engine, launches 3D CT Vocal Physics Studio on http://127.0.0.1:5317
+bun run dev        # builds WASM engine, launches SpeakStudio (中 / EN / 日本語) on http://127.0.0.1:5317
 ```
 
 ### Run the Full Verification Suite
@@ -219,7 +236,7 @@ curl -X POST http://127.0.0.1:8780/v1/voices/clone \
 - `crates/chimera-wasm/` — WebAssembly SIMD128 C-ABI bridge for the Speak Web Worker and AudioWorklet
 - `crates/chimera-cli/` — Native offline renderer, batch render daemon, diagnostics, and vowel/consonant calibration
 - `crates/chimera-plugin/` — Cross-platform CLAP, VST3, and AU DAW instrument plugin
-- `src/` — Trilingual (`中 / EN / 日`) React studio UI, 48 kHz Speak Web Worker (`src/worker/`), WebGPU `CHCV0008`/`EMOF0001`/`CHCL0003` compute shaders (`src/webgpu/`), AudioWorklet processor, 3D BodyParts3D CT translucent anatomy, full-body nerve x-ray rig, and song engine
+- `src/` — Redesigned dark Voice Studio (`SpeakStudio`) with unified `中 / EN / 日本語` UI, hover View & Advanced/Lab panels, Vocal Age (`6–30 yrs`), 48 kHz Speak Web Worker (`src/worker/`), WebGPU `CHCV0008`/`EMOF0001`/`CHCL0003` compute shaders (`src/webgpu/`), AudioWorklet processor, 3D BodyParts3D CT translucent anatomy, full-body nerve x-ray rig, and song engine
 - `public/` — Runtime dictionaries, bundled pure-Rust `.chcf.gz` / `.chcl.gz` / `.chgp.gz` / `.bin.gz` models, fonts, and BodyParts3D CT mesh
 - `tools/api-server/` — FastAPI HTTP REST server (OpenAI-compatible `/v1/audio/speech`, `/v1/voices/clone`, `/v1/audio/sing`, `/v1/audio/beatbox`, `/v1/audio/creature`, Swagger `/docs`)
 - `tools/voice-clone/` — Pure-physical 87-dim voice cloning pipeline, native 24 kHz `CHCV8` runtime, zero-shot synthetic encoder, and local HTTP server

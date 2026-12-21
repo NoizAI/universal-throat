@@ -12,8 +12,10 @@
  */
 
 import {
+  type PackedChclGpuLora,
   type ParsedChclGpu,
-  foldChclIntoGpuBuffers,
+  foldChclP32Only,
+  packChclLoraForGpu,
   parseChclForWebGpu,
 } from "./chclParser.ts";
 import {
@@ -31,6 +33,7 @@ import {
 import {
   WGSL_CONV2D_CFT,
   WGSL_DWCONV1D_LN_ADALN,
+  WGSL_FOLD_LORA_W16,
   WGSL_GEMM_F16W,
   WGSL_GEMM_F16_NATIVE,
   WGSL_GRU_SEQ_FUSED,
@@ -56,6 +59,9 @@ import {
 const UNIFORM_STRIDE = 256; // Guaranteed WebGPU minUniformBufferOffsetAlignment
 const UNIFORM_U32S = UNIFORM_STRIDE / 4; // 64 u32s per slot
 const UNIFORM_SLOTS = 2048; // 512 KB — comfortably holds an entire S1 + 12-step RFM + Vocos phrase
+const FOLD_UNIFORM_BASE = UNIFORM_SLOTS; // Dedicated non-overlapping slots [2048..2303] for GPU LoRA folding
+const FOLD_UNIFORM_SLOTS = 256;
+const TOTAL_UNIFORM_SLOTS = UNIFORM_SLOTS + FOLD_UNIFORM_SLOTS;
 const N_MELS = 100;
 const VOCOS_HEAD_DIM = 1026; // 2 * 513
 const NO_TMOD = 0xffffffff;
@@ -138,7 +144,7 @@ export class Chcv8WebGpuEngine {
   private readonly w16Buf: GPUBufferLike;
   private readonly p32Buf: GPUBufferLike;
   private readonly uniformBuf: GPUBufferLike;
-  private readonly uniformStage = new Uint32Array(UNIFORM_SLOTS * UNIFORM_U32S);
+  private readonly uniformStage = new Uint32Array(TOTAL_UNIFORM_SLOTS * UNIFORM_U32S);
   private uniformSlot = 0;
 
   // Bind group layouts & pipelines
@@ -153,6 +159,7 @@ export class Chcv8WebGpuEngine {
   private readonly pipeDwLn: GPUComputePipelineLike;
   private readonly pipeLn: GPUComputePipelineLike;
   private readonly pipeGru: GPUComputePipelineLike;
+  private readonly pipeFoldLora: GPUComputePipelineLike;
 
   private readonly pipeS1MelDelta: GPUComputePipelineLike;
   private readonly pipeS1AddBwdGamma: GPUComputePipelineLike;
@@ -177,35 +184,93 @@ export class Chcv8WebGpuEngine {
   private disposed = false;
   private readonly baseW16: Uint32Array;
   private readonly baseP32: Float32Array;
+  private baseW16Buf: GPUBufferLike | null = null;
+  private loraF32Buf: GPUBufferLike | null = null;
+  private bgFoldLora: GPUBindGroupLike | null = null;
   private cjkLora: ParsedChclGpu | null = null;
-  private activeCjkBank = -1; // -1 = English base weights, 0..3 = folded CJK bank
+  private cjkPacked: PackedChclGpuLora | null = null;
+  private readonly cjkP32Cache = new Map<number, Float32Array>();
+  private activeCjkLang = -1; // -1 = English base w16, 0 = zh, 1 = ja
+  private activeCjkBank = -1; // -1 = English base p32, 0..3 = folded CJK bank
 
   get hasS1(): boolean {
     return this.parsed.s1 !== null;
   }
 
   get hasCjkLora(): boolean {
-    return this.cjkLora !== null;
+    return this.cjkLora !== null && this.cjkPacked !== null;
   }
 
-  /** Load or clear optional `CHCL0003` CJK LoRA weights (folded into `w16`/`p32` on bank switch). */
+  /**
+   * Load or clear optional `CHCL0003` CJK LoRA weights.
+   * Uploads LoRA A/B once (~16 MB) and folds `W_eff = W_base + B @ A` directly on the GPU in < 2 ms
+   * whenever language switches, with zero extra GPU FLOPs during inference and bit-exact English restore.
+   */
   setCjkLora(bytes: Uint8Array | null): boolean {
+    this.cjkP32Cache.clear();
     if (!bytes || bytes.length === 0) {
       this.cjkLora = null;
+      this.cjkPacked = null;
+      this.bgFoldLora = null;
+      if (this.loraF32Buf) {
+        this.loraF32Buf.destroy();
+        this.loraF32Buf = null;
+      }
       this.applyCjkBank(0, false);
       return true;
     }
     const parsed = parseChclForWebGpu(bytes);
     if (!parsed) return false;
+    const packed = packChclLoraForGpu(this.parsed, parsed);
+
+    if (!this.baseW16Buf) {
+      const w16Bytes = Math.max(16, this.baseW16.byteLength);
+      this.baseW16Buf = this.device.createBuffer({
+        size: w16Bytes,
+        usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST | GPU_BUFFER_USAGE.COPY_SRC,
+        label: "chcv8.baseW16",
+      });
+      if (this.baseW16.byteLength > 0) {
+        this.device.queue.writeBuffer(this.baseW16Buf, 0, this.baseW16);
+      }
+    }
+    if (this.loraF32Buf) this.loraF32Buf.destroy();
+    this.loraF32Buf = this.device.createBuffer({
+      size: Math.max(16, packed.loraF32.byteLength),
+      usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST,
+      label: "chcl.loraF32",
+    });
+    this.device.queue.writeBuffer(this.loraF32Buf, 0, packed.loraF32);
+    this.bgFoldLora = this.device.createBindGroup({
+      layout: this.bglP32IO,
+      entries: [
+        { binding: 0, resource: { buffer: this.uniformBuf, offset: 0, size: 64 } },
+        { binding: 1, resource: { buffer: this.baseW16Buf } },
+        { binding: 2, resource: { buffer: this.loraF32Buf } },
+        { binding: 3, resource: { buffer: this.w16Buf } },
+      ],
+    });
+
     this.cjkLora = parsed;
-    this.activeCjkBank = -2; // force re-fold on next CJK call
+    this.cjkPacked = packed;
+    this.activeCjkLang = -2;
+    this.activeCjkBank = -2;
     return true;
   }
 
   private applyCjkBank(cjkLang: number, isFem: boolean): void {
-    if (cjkLang === 0 || !this.cjkLora) {
+    if (cjkLang === 0 || !this.cjkLora || !this.cjkPacked) {
+      if (this.activeCjkLang !== -1) {
+        if (this.baseW16Buf && this.baseW16.byteLength > 0) {
+          const enc = this.device.createCommandEncoder({ label: "chcl.restoreEnW16" });
+          enc.copyBufferToBuffer(this.baseW16Buf, 0, this.w16Buf, 0, this.baseW16.byteLength);
+          this.device.queue.submit([enc.finish()]);
+        } else if (this.baseW16.byteLength > 0) {
+          this.device.queue.writeBuffer(this.w16Buf, 0, this.baseW16);
+        }
+        this.activeCjkLang = -1;
+      }
       if (this.activeCjkBank !== -1) {
-        if (this.baseW16.byteLength > 0) this.device.queue.writeBuffer(this.w16Buf, 0, this.baseW16);
         if (this.baseP32.byteLength > 0) this.device.queue.writeBuffer(this.p32Buf, 0, this.baseP32);
         this.activeCjkBank = -1;
       }
@@ -213,20 +278,65 @@ export class Chcv8WebGpuEngine {
     }
     const lang = cjkLang - 1;
     const bank = lang * 2 + (isFem ? 1 : 0);
-    if (this.activeCjkBank === bank) return;
-    const { w16, p32 } = foldChclIntoGpuBuffers(
-      this.parsed,
-      this.cjkLora,
-      this.baseW16,
-      this.baseP32,
-      lang,
-      bank,
-      this.parsed.cjkHFilmOff,
-      this.parsed.cjkMelBiasOff,
-    );
-    if (w16.byteLength > 0) this.device.queue.writeBuffer(this.w16Buf, 0, w16);
-    if (p32.byteLength > 0) this.device.queue.writeBuffer(this.p32Buf, 0, p32);
-    this.activeCjkBank = bank;
+
+    // 1. Fold w16 on GPU only when language changes (M/F share identical LoRA A/B weights!).
+    if (this.activeCjkLang !== lang && this.baseW16Buf && this.bgFoldLora) {
+      const ops = this.cjkPacked.opsByLang[lang] ?? [];
+      const enc = this.device.createCommandEncoder({ label: `chcl.foldLang${lang}` });
+      if (this.baseW16.byteLength > 0) {
+        enc.copyBufferToBuffer(this.baseW16Buf, 0, this.w16Buf, 0, this.baseW16.byteLength);
+      }
+      if (ops.length > 0) {
+        if (ops.length > FOLD_UNIFORM_SLOTS) {
+          throw new Error(`CHCL0003 fold op count ${ops.length} exceeds pool ${FOLD_UNIFORM_SLOTS}`);
+        }
+        const pass = enc.beginComputePass({ label: "pass.foldLoraW16" });
+        pass.setPipeline(this.pipeFoldLora);
+        for (let i = 0; i < ops.length; i++) {
+          const op = ops[i];
+          const slot = FOLD_UNIFORM_BASE + i;
+          const base = slot * UNIFORM_U32S;
+          this.uniformStage[base + 0] = op.desc.rows >>> 0;
+          this.uniformStage[base + 1] = op.desc.cols >>> 0;
+          this.uniformStage[base + 2] = op.desc.k2 >>> 0;
+          this.uniformStage[base + 3] = op.rank >>> 0;
+          this.uniformStage[base + 4] = op.desc.wOff >>> 0;
+          this.uniformStage[base + 5] = op.aOff >>> 0;
+          this.uniformStage[base + 6] = op.bOff >>> 0;
+          this.uniformStage[base + 7] = 0;
+          pass.setBindGroup(0, this.bgFoldLora, [slot * UNIFORM_STRIDE]);
+          pass.dispatchWorkgroups(ceilDiv(op.desc.k2, 16), ceilDiv(op.desc.rows, 16), 1);
+        }
+        pass.end();
+        this.device.queue.writeBuffer(
+          this.uniformBuf,
+          FOLD_UNIFORM_BASE * UNIFORM_STRIDE,
+          this.uniformStage,
+          FOLD_UNIFORM_BASE * UNIFORM_U32S,
+          ops.length * UNIFORM_U32S,
+        );
+      }
+      this.device.queue.submit([enc.finish()]);
+      this.activeCjkLang = lang;
+    }
+
+    // 2. Upload cached small p32 FiLM bank (~0.3 ms) when bank changes.
+    if (this.activeCjkBank !== bank) {
+      let p32 = this.cjkP32Cache.get(bank);
+      if (!p32) {
+        p32 = foldChclP32Only(
+          this.parsed,
+          this.cjkLora,
+          this.baseP32,
+          bank,
+          this.parsed.cjkHFilmOff,
+          this.parsed.cjkMelBiasOff,
+        );
+        this.cjkP32Cache.set(bank, p32);
+      }
+      if (p32.byteLength > 0) this.device.queue.writeBuffer(this.p32Buf, 0, p32);
+      this.activeCjkBank = bank;
+    }
   }
 
   private constructor(
@@ -263,7 +373,7 @@ export class Chcv8WebGpuEngine {
     }
 
     this.uniformBuf = device.createBuffer({
-      size: UNIFORM_SLOTS * UNIFORM_STRIDE,
+      size: TOTAL_UNIFORM_SLOTS * UNIFORM_STRIDE,
       usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
       label: "chcv8.uniformPool",
     });
@@ -318,6 +428,7 @@ export class Chcv8WebGpuEngine {
     this.pipeDwLn = makePipe(WGSL_DWCONV1D_LN_ADALN, this.bglP32IO, "main", "pipe.dwln");
     this.pipeLn = makePipe(WGSL_LN_ADALN_1D, this.bglP32IO, "main", "pipe.ln");
     this.pipeGru = makePipe(WGSL_GRU_SEQ_FUSED, this.bglGemm, "main", "pipe.gru");
+    this.pipeFoldLora = makePipe(WGSL_FOLD_LORA_W16, this.bglP32IO, "main", "pipe.foldLora");
 
     const auxMod = device.createShaderModule({ code: WGSL_RFM_AUX, label: "mod.aux" });
     const auxLayout = device.createPipelineLayout({ bindGroupLayouts: [this.bglAux] });
@@ -398,6 +509,14 @@ export class Chcv8WebGpuEngine {
     this.w16Buf.destroy();
     this.p32Buf.destroy();
     this.uniformBuf.destroy();
+    if (this.baseW16Buf) {
+      this.baseW16Buf.destroy();
+      this.baseW16Buf = null;
+    }
+    if (this.loraF32Buf) {
+      this.loraF32Buf.destroy();
+      this.loraF32Buf = null;
+    }
     this.device.destroy();
   }
 
@@ -847,6 +966,8 @@ export class Chcv8WebGpuEngine {
     evalSlot: number,
     B: number,
     tLen: number,
+    tmodVelInOffs: number[] = rfm.tmodVelInOffs,
+    tmodBlkOffs: number[][] = rfm.tmodBlkOffs,
   ): void {
     const nLo = rfm.nLo;
     const plane = nLo * tLen;
@@ -868,10 +989,10 @@ export class Chcv8WebGpuEngine {
     }
 
     this.encConv1d(pass, rfm.velIn, B, tLen, s.bufD, s.bufB, s.bufE);
-    this.encLn(pass, rfm.velInLn, B, tLen, s.bufE, s.bufA, rfm.tmodVelInOffs[evalSlot]);
+    this.encLn(pass, rfm.velInLn, B, tLen, s.bufE, s.bufA, tmodVelInOffs[evalSlot]);
     this.encBiGru2(pass, rfm.velBiGru, B, tLen, s.bufA, s.bufC, s.bufD, true);
 
-    const blkTmods = rfm.tmodBlkOffs[evalSlot];
+    const blkTmods = tmodBlkOffs[evalSlot];
     for (let i = 0; i < rfm.velBlocks.length; i++) {
       this.encConvNeXt(pass, rfm.velBlocks[i], B, tLen, s.bufA, s.bufB, s.bufC, blkTmods[i]);
     }
@@ -1188,8 +1309,19 @@ export class Chcv8WebGpuEngine {
       this.device.queue.submit([enc.finish()]);
     }
 
-    // 2. Folded RFM + Final Folded SymVocos (exact CJK cfg/dtSharp/applyDefog)
-    return this.executeRfmAndFinalVocos(rfm, s, tLen, true, 0, 0, chcl.rfmCfg, chcl.dtSharp, chcl.applyDefog);
+    // 2. Folded RFM + Final Folded SymVocos (exact CJK nSteps/cfg/dtSharp/applyDefog)
+    return this.executeRfmAndFinalVocos(
+      rfm,
+      s,
+      tLen,
+      true,
+      0,
+      0,
+      chcl.rfmCfg,
+      chcl.dtSharp,
+      chcl.applyDefog,
+      chcl.rfmSteps,
+    );
   }
 
   private executeRfmAndFinalVocos(
@@ -1202,13 +1334,18 @@ export class Chcv8WebGpuEngine {
     cfgOverride?: number,
     dtSharpOverride?: number,
     applyDefog = true,
+    nStepsOverride?: number,
   ): Promise<Float32Array> {
     const nLo = rfm.nLo;
     const nEl = tLen * nLo;
     const cfgVal = cfgOverride ?? this.parsed.cfgDefault;
     const useCfg = Math.abs(cfgVal - 1.0) >= 1e-3;
     const B = useCfg ? 2 : 1;
-    const nSteps = Math.max(1, this.parsed.nStepsDefault);
+    const wantSteps = Math.max(1, nStepsOverride ?? this.parsed.nStepsDefault);
+    const use8 = wantSteps === 8 && rfm.tmod8VelInOffs.length >= 16;
+    const nSteps = use8 ? 8 : Math.max(1, this.parsed.nStepsDefault);
+    const tmodVel = use8 ? rfm.tmod8VelInOffs : rfm.tmodVelInOffs;
+    const tmodBlk = use8 ? rfm.tmod8BlkOffs : rfm.tmodBlkOffs;
     const dt = 1.0 / nSteps;
     const dtBits = f32Bits(dt);
     const cfgBits = f32Bits(cfgVal);
@@ -1250,7 +1387,7 @@ export class Chcv8WebGpuEngine {
       const pass = enc.beginComputePass({ label: `pass.rfmStep${step}` });
 
       const slot0 = nSteps >= 2 ? step * 2 : step;
-      this.encPredVel(pass, rfm, s, s.rBuf, slot0, B, tLen);
+      this.encPredVel(pass, rfm, s, s.rBuf, slot0, B, tLen, tmodVel, tmodBlk);
 
       if (nSteps >= 2) {
         const uPred = this.pushU([nEl, useCfg ? 1 : 0, 0, 0, dtBits, cfgBits, 0, 0]);
@@ -1258,7 +1395,7 @@ export class Chcv8WebGpuEngine {
         pass.setBindGroup(0, this.bgAux(s.velOutBuf, s.rBuf, s.bufA, s.v0Buf, s.r1Buf), [uPred]);
         pass.dispatchWorkgroups(ceilDiv(nEl, 256), 1, 1);
 
-        this.encPredVel(pass, rfm, s, s.r1Buf, slot0 + 1, B, tLen);
+        this.encPredVel(pass, rfm, s, s.r1Buf, slot0 + 1, B, tLen, tmodVel, tmodBlk);
 
         const uCorr = this.pushU([nEl, useCfg ? 1 : 0, 1, 0, dtBits, cfgBits, 0, 0]);
         pass.setPipeline(this.pipeCfgHeun);

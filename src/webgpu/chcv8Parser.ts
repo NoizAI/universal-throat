@@ -113,6 +113,9 @@ export interface RfmGpuDesc {
   tmodVelInOffs: number[];
   /** Precomputed `vel_blocks[b].t_proj(silu(time_emb(tv)))` offsets in `p32`, `[slot][blk]`. */
   tmodBlkOffs: number[][];
+  /** Precomputed 8-step Heun `tmod` tables for `CHCL0003` CJK LoRA (`rfmSteps = 8`). */
+  tmod8VelInOffs: number[];
+  tmod8BlkOffs: number[][];
 }
 
 export interface SymVocosGpuDesc {
@@ -891,36 +894,45 @@ export function parseChcv8ForWebGpu(bytes: Uint8Array): ParsedChcv8Gpu | null {
     const velOut = r.readDenseGpu(nLo, dim, w16, p32);
 
     // Precompute exact time-conditioning adaLN vectors for every Heun eval (t0, t1).
-    const nSteps = Math.max(1, nStepsDefault);
-    const dt = 1.0 / nSteps;
     const log10k = Math.log(10_000.0);
-    const tmodVelInOffs: number[] = [];
-    const tmodBlkOffs: number[][] = [];
-    const evalTs: number[] = [];
-    for (let s = 0; s < nSteps; s++) {
-      evalTs.push(s * dt);
-      if (nSteps >= 2) evalTs.push(Math.min((s + 1) * dt, 1.0));
-    }
-    for (const tv of evalTs) {
-      const sinCos = new Float32Array(128);
-      for (let i = 0; i < 64; i++) {
-        const freq = Math.exp((-log10k * i) / 64.0);
-        const ang = tv * freq;
-        sinCos[i] = Math.sin(ang);
-        sinCos[64 + i] = Math.cos(ang);
+    const buildTmodTable = (steps: number) => {
+      const nSt = Math.max(1, steps);
+      const dt = 1.0 / nSt;
+      const vOffs: number[] = [];
+      const bTable: number[][] = [];
+      const evalTs: number[] = [];
+      for (let s = 0; s < nSt; s++) {
+        evalTs.push(s * dt);
+        if (nSt >= 2) evalTs.push(Math.min((s + 1) * dt, 1.0));
       }
-      const h1 = cpuDenseApply(tFc1, sinCos);
-      for (let i = 0; i < 256; i++) h1[i] = siluF32(h1[i]);
-      const te = cpuDenseApply(tFc2, h1);
-      const siluTe = new Float32Array(128);
-      for (let i = 0; i < 128; i++) siluTe[i] = siluF32(te[i]);
-      tmodVelInOffs.push(p32.push(cpuDenseApply(velTInp, siluTe)));
-      const bOffs: number[] = [];
-      for (let b = 0; b < blkTProjs.length; b++) {
-        bOffs.push(p32.push(cpuDenseApply(blkTProjs[b], siluTe)));
+      for (const tv of evalTs) {
+        const sinCos = new Float32Array(128);
+        for (let i = 0; i < 64; i++) {
+          const freq = Math.exp((-log10k * i) / 64.0);
+          const ang = tv * freq;
+          sinCos[i] = Math.sin(ang);
+          sinCos[64 + i] = Math.cos(ang);
+        }
+        const h1 = cpuDenseApply(tFc1, sinCos);
+        for (let i = 0; i < 256; i++) h1[i] = siluF32(h1[i]);
+        const te = cpuDenseApply(tFc2, h1);
+        const siluTe = new Float32Array(128);
+        for (let i = 0; i < 128; i++) siluTe[i] = siluF32(te[i]);
+        vOffs.push(p32.push(cpuDenseApply(velTInp, siluTe)));
+        const bOffs: number[] = [];
+        for (let b = 0; b < blkTProjs.length; b++) {
+          bOffs.push(p32.push(cpuDenseApply(blkTProjs[b], siluTe)));
+        }
+        bTable.push(bOffs);
       }
-      tmodBlkOffs.push(bOffs);
-    }
+      return { vOffs, bTable };
+    };
+    const tmodDef = buildTmodTable(nStepsDefault);
+    const tmod8 = nStepsDefault === 8 ? tmodDef : buildTmodTable(8);
+    const tmodVelInOffs = tmodDef.vOffs;
+    const tmodBlkOffs = tmodDef.bTable;
+    const tmod8VelInOffs = tmod8.vOffs;
+    const tmod8BlkOffs = tmod8.bTable;
 
     rfm = {
       nLo,
@@ -946,6 +958,8 @@ export function parseChcv8ForWebGpu(bytes: Uint8Array): ParsedChcv8Gpu | null {
       velOut,
       tmodVelInOffs,
       tmodBlkOffs,
+      tmod8VelInOffs,
+      tmod8BlkOffs,
     };
   }
 
