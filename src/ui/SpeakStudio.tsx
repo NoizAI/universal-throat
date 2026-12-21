@@ -5,7 +5,7 @@
  * - Right: Focused speech composer (language, text, examples, speak, rate, emotion) + visual voice cards + voice cloning
  * - Slide-over "Advanced / Lab" drawer (closed by default) housing the 12 physics sliders & airway diagnostics
  */
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import "./speakStudio.css";
 import { useStore } from "./store.ts";
 import { engine } from "../audio/AudioEngine.ts";
@@ -54,7 +54,7 @@ import {
   useSpeech,
 } from "./speech.ts";
 import { skippedLines } from "./skipped.ts";
-import { tokenizeIpa, type Emotion } from "../wasm/engine.ts";
+import { getAssetDownloadState, subscribeAssetDownload, tokenizeIpa, type Emotion } from "../wasm/engine.ts";
 import { setUiLang, uiText, useUiLang, type UiLang } from "./i18n.ts";
 import { ChristmasGarland, ChristmasSnowCanvas, SantaHatIcon, SnowflakeIcon } from "./components/ChristmasDecor.tsx";
 
@@ -219,6 +219,8 @@ export function SpeakStudio() {
   const start = useStore((s) => s.start);
   const uiLang = useUiLang();
   const t = uiText(uiLang);
+  const dl = useSyncExternalStore(subscribeAssetDownload, getAssetDownloadState, getAssetDownloadState);
+  const dlPct = dl.totalBytes > 0 ? Math.min(100, Math.round((dl.loadedBytes / dl.totalBytes) * 100)) : null;
 
   const {
     text,
@@ -1007,7 +1009,13 @@ export function SpeakStudio() {
                 className={`st-speak-btn${isSpeaking ? " playing" : ""}`}
                 onClick={toggleSpeak}
               >
-                {busy ? t.preparing : isSpeaking ? t.stop : t.speak}
+                {busy && dl.active && dl.phase === "downloading"
+                  ? `${t.downloadingShort}${dlPct !== null ? ` ${dlPct}%` : "…"}`
+                  : busy
+                    ? t.preparing
+                    : isSpeaking
+                      ? t.stop
+                      : t.speak}
               </button>
 
               <div className="st-action-right">
@@ -1035,6 +1043,31 @@ export function SpeakStudio() {
                 </button>
               </div>
             </div>
+
+            {dl.active && (
+              <div className="st-dl-notice" role="status" aria-live="polite">
+                <div className="st-dl-head">
+                  <span className="st-dl-title">
+                    <span className="st-dl-dot" aria-hidden="true" />
+                    {dl.phase === "initializing" ? t.firstDownloadInit : t.firstDownloadTitle}
+                  </span>
+                  {dl.phase === "downloading" && dl.loadedBytes > 0 && (
+                    <span className="st-dl-stat">
+                      {dl.totalBytes > 0
+                        ? `${(dl.loadedBytes / 1048576).toFixed(1)} / ${(dl.totalBytes / 1048576).toFixed(1)} MB · ${dlPct}%`
+                        : `${(dl.loadedBytes / 1048576).toFixed(1)} MB`}
+                    </span>
+                  )}
+                </div>
+                <div className="st-dl-track" aria-hidden="true">
+                  <div
+                    className={`st-dl-fill${dl.phase === "initializing" || dlPct === null ? " indeterminate" : ""}`}
+                    style={dl.phase === "downloading" && dlPct !== null ? { width: `${dlPct}%` } : undefined}
+                  />
+                </div>
+                <div className="st-dl-hint">{t.firstDownloadHint}</div>
+              </div>
+            )}
 
             {/* Emotion pills (English reading) */}
             {!ipa && studioLang === "en" && (

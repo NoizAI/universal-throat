@@ -79,6 +79,66 @@ const _cdnBase = (_env?.VITE_DATA_BASE ?? "").trim();
 const DATA_BASE = _cdnBase ? (_cdnBase.endsWith("/") ? _cdnBase : `${_cdnBase}/`) : LOCAL_DATA_BASE;
 const DATA_CACHE_NAME = "ut-data-v1";
 
+export interface AssetDownloadState {
+  active: boolean;
+  phase: "idle" | "downloading" | "initializing";
+  loadedBytes: number;
+  totalBytes: number;
+}
+
+type ActiveDownloadEntry = {
+  loaded: number;
+  total: number;
+  phase: "downloading" | "initializing";
+};
+
+const activeDownloads = new Map<string, ActiveDownloadEntry>();
+const downloadListeners = new Set<() => void>();
+let downloadSnapshot: AssetDownloadState = {
+  active: false,
+  phase: "idle",
+  loadedBytes: 0,
+  totalBytes: 0,
+};
+let lastDownloadEmitMs = 0;
+
+function emitAssetDownload(force = false): void {
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  if (!force && activeDownloads.size > 0 && now - lastDownloadEmitMs < 80) return;
+  lastDownloadEmitMs = now;
+  if (activeDownloads.size === 0) {
+    if (!downloadSnapshot.active) return;
+    downloadSnapshot = { active: false, phase: "idle", loadedBytes: 0, totalBytes: 0 };
+  } else {
+    let loadedBytes = 0;
+    let totalBytes = 0;
+    let hasDownloading = false;
+    for (const entry of activeDownloads.values()) {
+      loadedBytes += entry.loaded;
+      totalBytes += entry.total;
+      if (entry.phase === "downloading") hasDownloading = true;
+    }
+    downloadSnapshot = {
+      active: true,
+      phase: hasDownloading ? "downloading" : "initializing",
+      loadedBytes,
+      totalBytes,
+    };
+  }
+  for (const fn of downloadListeners) fn();
+}
+
+export function getAssetDownloadState(): AssetDownloadState {
+  return downloadSnapshot;
+}
+
+export function subscribeAssetDownload(fn: () => void): () => void {
+  downloadListeners.add(fn);
+  return () => {
+    downloadListeners.delete(fn);
+  };
+}
+
 export class EnglishG2P {
   private loading: Promise<void> | null = null;
   private isLoaded = false;
@@ -145,7 +205,7 @@ export class EnglishG2P {
   loadProsody(url = `${DATA_BASE}prosody-en.chcf.gz`): Promise<void> {
     if (this.isProsodyLoaded) return Promise.resolve();
     if (this.prosodyLoading) return this.prosodyLoading;
-    this.prosodyLoading = fetchGzBytes(url).then(
+    this.prosodyLoading = fetchGzBytes(url, true).then(
       (bytes) => this.setProsodyBytes(bytes),
       (e) => {
         this.prosodyLoading = null;
@@ -182,7 +242,7 @@ export class EnglishG2P {
   loadCjkCavityLora(url = `${DATA_BASE}cavity-cjk-lora.chcl.gz`): Promise<Uint8Array | null> {
     if (this._cjkLoraBytes) return Promise.resolve(this._cjkLoraBytes);
     if (this.cjkLoraLoading) return this.cjkLoraLoading;
-    this.cjkLoraLoading = fetchGzBytes(url).then(
+    this.cjkLoraLoading = fetchGzBytes(url, true).then(
       (bytes) => {
         this._cjkLoraBytes = bytes;
         return bytes;
@@ -222,8 +282,8 @@ async function fetchGzText(url: string): Promise<string> {
   return new TextDecoder().decode(bytes);
 }
 
-/** Fetch bytes with persistent Cache Storage caching (fails open on incognito/quota errors). */
-async function fetchCachedArrayBuffer(url: string): Promise<ArrayBuffer> {
+/** Fetch bytes with persistent Cache Storage caching and optional streamed progress tracking. */
+async function fetchCachedArrayBuffer(url: string, trackProgress = false): Promise<ArrayBuffer> {
   if (typeof caches !== "undefined") {
     try {
       const cache = await caches.open(DATA_CACHE_NAME);
@@ -237,6 +297,59 @@ async function fetchCachedArrayBuffer(url: string): Promise<ArrayBuffer> {
   }
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
+
+  if (trackProgress && res.body) {
+    const total = Number(res.headers.get("content-length") ?? 0) || 0;
+    const entry: ActiveDownloadEntry = { loaded: 0, total, phase: "downloading" };
+    activeDownloads.set(url, entry);
+    emitAssetDownload(true);
+    try {
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let loaded = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          chunks.push(value);
+          loaded += value.byteLength;
+          entry.loaded = loaded;
+          emitAssetDownload(false);
+        }
+      }
+      const merged = new Uint8Array(new ArrayBuffer(loaded));
+      let offset = 0;
+      for (const c of chunks) {
+        merged.set(c, offset);
+        offset += c.byteLength;
+      }
+      if (typeof caches !== "undefined") {
+        try {
+          const cache = await caches.open(DATA_CACHE_NAME);
+          cache
+            .put(url, new Response(merged, { status: 200, headers: { "Content-Type": "application/octet-stream" } }))
+            .catch(() => {});
+        } catch {
+          // Ignore cache write errors (quota, private browsing, opaque response).
+        }
+      }
+      entry.loaded = loaded;
+      entry.total = total || loaded;
+      entry.phase = "initializing";
+      emitAssetDownload(true);
+      return merged.buffer;
+    } catch (err) {
+      activeDownloads.delete(url);
+      emitAssetDownload(true);
+      throw err;
+    }
+  }
+
+  if (trackProgress) {
+    const total = Number(res.headers.get("content-length") ?? 0) || 0;
+    activeDownloads.set(url, { loaded: 0, total, phase: "downloading" });
+    emitAssetDownload(true);
+  }
   if (typeof caches !== "undefined") {
     try {
       const cache = await caches.open(DATA_CACHE_NAME);
@@ -245,28 +358,48 @@ async function fetchCachedArrayBuffer(url: string): Promise<ArrayBuffer> {
       // Ignore cache write errors (quota, private browsing, opaque response).
     }
   }
-  return res.arrayBuffer();
+  try {
+    const buf = await res.arrayBuffer();
+    if (trackProgress) {
+      activeDownloads.set(url, { loaded: buf.byteLength, total: buf.byteLength, phase: "initializing" });
+      emitAssetDownload(true);
+    }
+    return buf;
+  } catch (err) {
+    if (trackProgress) {
+      activeDownloads.delete(url);
+      emitAssetDownload(true);
+    }
+    throw err;
+  }
 }
 
 /** Gzipped bytes, inflated when the file still carries a gzip header. */
-async function fetchGzBytes(url: string): Promise<Uint8Array> {
+async function fetchGzBytes(url: string, trackProgress = false): Promise<Uint8Array> {
+  let usedUrl = url;
   let buf: ArrayBuffer;
   try {
-    buf = await fetchCachedArrayBuffer(url);
+    buf = await fetchCachedArrayBuffer(url, trackProgress);
   } catch (err) {
     if (DATA_BASE !== LOCAL_DATA_BASE && url.startsWith(DATA_BASE)) {
-      const fallbackUrl = `${LOCAL_DATA_BASE}${url.slice(DATA_BASE.length)}`;
-      buf = await fetchCachedArrayBuffer(fallbackUrl);
+      usedUrl = `${LOCAL_DATA_BASE}${url.slice(DATA_BASE.length)}`;
+      buf = await fetchCachedArrayBuffer(usedUrl, trackProgress);
     } else {
       throw err;
     }
   }
-  const bytes = new Uint8Array(buf);
-  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
-    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
+  try {
+    const bytes = new Uint8Array(buf);
+    if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+      const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+      return new Uint8Array(await new Response(stream).arrayBuffer());
+    }
+    return bytes;
+  } finally {
+    if (trackProgress && activeDownloads.delete(usedUrl)) {
+      emitAssetDownload(true);
+    }
   }
-  return bytes;
 }
 
 function bytesToB64(bytes: Uint8Array): string {

@@ -910,4 +910,25 @@ describe("Spoken-English tuning presets & BiomechTracker", () => {
     expect(studioCss).toContain(".st-xmas-garland");
     expect(studioCss).toContain("prefers-reduced-motion");
   });
+
+  test("first-time offline model download progress notice is localized and wired", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { uiText } = await import("../src/ui/i18n.ts");
+
+    for (const locale of ["zh", "en", "ja"] as const) {
+      const s = uiText(locale);
+      expect(s.firstDownloadTitle.length).toBeGreaterThan(0);
+      expect(s.firstDownloadHint.length).toBeGreaterThan(0);
+      expect(s.firstDownloadInit.length).toBeGreaterThan(0);
+      expect(s.downloadingShort.length).toBeGreaterThan(0);
+    }
+
+    const studioSrc = readFileSync(new URL("../src/ui/SpeakStudio.tsx", import.meta.url), "utf8");
+    const studioCss = readFileSync(new URL("../src/ui/speakStudio.css", import.meta.url), "utf8");
+    expect(studioSrc).toContain("subscribeAssetDownload");
+    expect(studioSrc).toContain("getAssetDownloadState");
+    expect(studioSrc).toContain("st-dl-notice");
+    expect(studioCss).toContain(".st-dl-notice");
+    expect(studioCss).toContain(".st-dl-fill");
+  });
 });

@@ -249,6 +249,10 @@ export interface StudioStrings {
   christmasBtn: string;
   christmasToggleTitle: string;
   christmasExample: string;
+  firstDownloadTitle: string;
+  firstDownloadHint: string;
+  firstDownloadInit: string;
+  downloadingShort: string;
 }
 
 const STRINGS: Record<UiLang, StudioStrings> = {
@@ -405,6 +409,10 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     christmasBtn: "圣诞",
     christmasToggleTitle: "切换圣诞主题装饰",
     christmasExample: "圣诞快乐！愿冬日温暖常伴左右。",
+    firstDownloadTitle: "首次加载离线语音模型",
+    firstDownloadHint: "仅首次需要下载，完成后自动本地缓存，下次秒开",
+    firstDownloadInit: "正在解压并初始化离线语音引擎…",
+    downloadingShort: "下载模型中",
   },
   en: {
     brandLead: "VOCAL PHYSICS ENGINE",
@@ -559,6 +567,10 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     christmasBtn: "Holiday",
     christmasToggleTitle: "Toggle Christmas holiday theme",
     christmasExample: "Merry Christmas! Wishing you warmth and joy!",
+    firstDownloadTitle: "First-time offline voice model download",
+    firstDownloadHint: "One-time download · cached locally for instant playback next time",
+    firstDownloadInit: "Unpacking & initializing offline voice engine…",
+    downloadingShort: "Downloading",
   },
   ja: {
     brandLead: "声道物理エンジン",
@@ -713,6 +725,10 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     christmasBtn: "クリスマス",
     christmasToggleTitle: "クリスマス限定テーマを切替",
     christmasExample: "メリークリスマス！素敵な聖夜をお過ごしください。",
+    firstDownloadTitle: "初回オフライン音声モデルをダウンロード中",
+    firstDownloadHint: "初回のみ必要・完了後はローカルキャッシュで次回から即起動",
+    firstDownloadInit: "オフライン音声エンジンを展開・初期化中…",
+    downloadingShort: "ダウンロード中",
   },
 };
 
