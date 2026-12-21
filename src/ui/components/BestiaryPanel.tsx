@@ -35,7 +35,7 @@ function Gallery() {
   return (
     <div className="specimens">
       {CREATURES.map((c) => (
-        <button key={c.id} className={`specimen${c.id === creature ? " on" : ""}`} onClick={() => setCreature(c.id)} aria-pressed={c.id === creature}>
+        <button key={c.id} className={`specimen${c.id === creature ? " on" : ""}`} onClick={() => setCreature(c.id)} aria-pressed={c.id === creature} title={c.blurb}>
           <Thumb def={c} />
           <span className="specimen-name">{c.name}</span>
           <span className="specimen-latin">{c.latin}</span>

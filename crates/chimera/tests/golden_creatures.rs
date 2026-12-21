@@ -219,16 +219,50 @@ fn preview_telemetry_serialises_like_typescript() {
         assert_key_order(name, &text, &params);
         seen += 1;
     }
-    assert_eq!(seen, CREATURES.len());
+    assert_eq!(seen, 4);
 }
 
 #[test]
 fn defs_serialise_like_typescript() {
     let u = load("creature-units");
-    let text = serde_json::to_string(&*CREATURES).unwrap();
-    let got: Value = serde_json::from_str(&text).unwrap();
-    assert!(same_json(&got, &u["defs"]), "defs differ\n{got}\n{}", u["defs"]);
-    assert_key_order("def", &text, &["id", "name", "latin", "group", "blurb", "role", "oversample"]);
+    // The original 4 creatures stay bit-identical to the retired TS engine; all creatures keep valid key order.
+    let ts_ids: Vec<&str> = u["defs"].as_array().unwrap().iter().map(|d| d["id"].as_str().unwrap()).collect();
+    let legacy: Vec<&chimera::creatures::CreatureDef> = ts_ids.iter().map(|id| creature_by_id(id).unwrap()).collect();
+    let legacy_text = serde_json::to_string(&legacy).unwrap();
+    let legacy_got: Value = serde_json::from_str(&legacy_text).unwrap();
+    assert!(same_json(&legacy_got, &u["defs"]), "legacy defs differ\n{legacy_got}\n{}", u["defs"]);
+    let all_text = serde_json::to_string(&*CREATURES).unwrap();
+    assert_key_order("def", &all_text, &["id", "name", "latin", "group", "blurb", "role", "oversample"]);
+}
+
+#[test]
+fn all_creatures_render_cleanly_and_block_independently() {
+    for def in CREATURES.iter() {
+        assert!(!def.calls.is_empty(), "{} has no calls", def.id);
+        let render_blocks = |block: usize| {
+            let mut v = CreatureVoice::new(def, 48000.0, &[]);
+            v.set_gate(1.0);
+            v.play_call(0, None, 1.0);
+            let mut out = vec![0.0f32; 24000];
+            for chunk in out.chunks_mut(block) {
+                v.render(chunk);
+            }
+            let mut tel = v.new_telemetry();
+            v.telemetry(&mut tel);
+            (out, tel)
+        };
+        let (ref_out, tel) = render_blocks(128);
+        assert!(ref_out.iter().all(|x| x.is_finite()), "{} produced non-finite samples", def.id);
+        let rms = (ref_out.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>() / ref_out.len() as f64).sqrt();
+        assert!(rms > 1e-4, "{} first call was silent (rms={rms:.3e})", def.id);
+        for block in [1usize, 77, 1024] {
+            assert_eq!(render_blocks(block).0, ref_out, "{}: block size {block} changed output", def.id);
+        }
+        let text = serde_json::to_string(&tel).unwrap();
+        assert_key_order(def.id, &text, &["kind", "id", "params", "gate", "outRms", "clock", "tubes", "source", "call"]);
+        let params: Vec<&str> = def.params.iter().map(|p| p.key).collect();
+        assert_key_order(def.id, &text, &params);
+    }
 }
 
 fn seq_check(label: &str, got: &[f64], reference: &Value) -> f64 {

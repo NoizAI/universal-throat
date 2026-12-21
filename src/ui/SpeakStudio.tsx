@@ -216,6 +216,7 @@ export function SpeakStudio() {
   const setSource = useStore((s) => s.setSource);
   const view = useStore((s) => s.view);
   const setView = useStore((s) => s.setView);
+  const setMode = useStore((s) => s.setMode);
   const start = useStore((s) => s.start);
   const uiLang = useUiLang();
   const t = uiText(uiLang);
@@ -750,6 +751,21 @@ export function SpeakStudio() {
         </div>
 
         <div className="st-right-bar">
+          <button
+            type="button"
+            className="st-ghost-btn st-bestiary-btn"
+            onClick={() => setMode("bestiary")}
+            title={t.modes.bestiary}
+          >
+            <svg className="st-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M8 2.2c-2.6 0-4.7 1.7-5.4 4.1-.5 1.8.2 3.8 1.7 4.9.5.4.8 1 .8 1.6V14h5.8v-1.2c0-.6.3-1.2.8-1.6 1.5-1.1 2.2-3.1 1.7-4.9C12.7 3.9 10.6 2.2 8 2.2zm-2 5.3a1 1 0 110-2 1 1 0 010 2zm4 0a1 1 0 110-2 1 1 0 010 2zm-3.4 2.8c.4-.4 1-.6 1.4-.6s1 .2 1.4.6l-.9.9c-.2-.2-.4-.2-.5-.2s-.3 0-.5.2l-.9-.9z"
+              />
+            </svg>
+            <span>{t.modes.bestiary}</span>
+          </button>
+
           <label className="st-vol" title={t.volumeFull}>
             <svg className="st-icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
               <path

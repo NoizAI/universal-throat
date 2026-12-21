@@ -99,6 +99,13 @@ impl Whistle {
         self.out = self.x * gain * drive;
         self.out
     }
+
+    /// Zero decaying oscillator state once it falls below the denormal threshold.
+    pub fn flush_tiny(&mut self) {
+        crate::airway::network::tiny(&mut self.x);
+        crate::airway::network::tiny(&mut self.v);
+        crate::airway::network::tiny(&mut self.out);
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

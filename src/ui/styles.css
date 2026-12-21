@@ -2658,7 +2658,7 @@ input[type="range"]::-moz-range-thumb {
    the column the height it was */
 .right-bestiary {
   grid-template-columns: minmax(0, 342fr) minmax(0, 342fr);
-  grid-template-rows: auto minmax(min-content, 196fr) minmax(min-content, 196fr) auto auto;
+  grid-template-rows: auto minmax(186px, 232fr) minmax(min-content, 176fr) auto auto;
   grid-template-areas: "act act" "gallery gallery" "wf airway" "cparams cparams" "keys keys";
 }
 
@@ -2675,19 +2675,21 @@ input[type="range"]::-moz-range-thumb {
 .s-gallery .specimens {
   position: absolute;
   inset: 0;
-  padding: 4px 14px 12px;
+  padding: 6px 12px 10px;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  grid-auto-rows: minmax(78px, 1fr);
+  gap: 6px;
+  overflow-y: auto;
 }
 
 .s-gallery .specimen {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto auto;
-  gap: 2px;
+  gap: 1px;
   justify-items: center;
   min-height: 0;
-  padding: 6px;
+  padding: 4px 6px;
   background: transparent;
   border: 1px solid transparent;
   border-radius: 0;

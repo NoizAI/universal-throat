@@ -47,6 +47,15 @@ describe("creature telemetry through the worklet", () => {
       }
       expect(t.call).toBe(def.calls[0].id);
       expect(t.outRms).toBeGreaterThan(0);
+      // Every creature must also carry valid 2D visual anatomy matching its real tubes & sources
+      expect(def.visual).toBeDefined();
+      expect(def.visual.silhouette.length).toBeGreaterThanOrEqual(3);
+      for (const vt of def.visual.tubes) {
+        expect(ref.tubes[vt.tube]).toBeDefined();
+      }
+      for (const vs of def.visual.sources ?? []) {
+        expect(ref.source[vs.key]).toBeDefined();
+      }
     }
     send({ type: "creature", id: "human" });
     posted.length = 0;
