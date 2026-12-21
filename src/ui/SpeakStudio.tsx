@@ -5,7 +5,7 @@
  * - Right: Focused speech composer (language, text, examples, speak, rate, emotion) + visual voice cards + voice cloning
  * - Slide-over "Advanced / Lab" drawer (closed by default) housing the 12 physics sliders & airway diagnostics
  */
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import "./speakStudio.css";
 import { useStore } from "./store.ts";
 import { engine } from "../audio/AudioEngine.ts";
@@ -55,11 +55,79 @@ import {
   useSpeech,
 } from "./speech.ts";
 import { skippedLines } from "./skipped.ts";
-import { getAssetDownloadState, subscribeAssetDownload, tokenizeIpa, type Emotion } from "../wasm/engine.ts";
+import { CREATURES, creatureById, getAssetDownloadState, subscribeAssetDownload, tokenizeIpa, type CreatureDef, type Emotion } from "../wasm/engine.ts";
+import { useLiveCreature } from "./creatureLive.ts";
 import { setUiLang, uiText, useUiLang, type UiLang } from "./i18n.ts";
 import { ChristmasGarland, ChristmasSnowCanvas, SantaHatIcon, SnowflakeIcon } from "./components/ChristmasDecor.tsx";
 
 const AnatomyView3D = lazy(() => import("./components/AnatomyView3D.tsx").then((m) => ({ default: m.AnatomyView3D })));
+const CreatureView3D = lazy(() => import("./components/CreatureView3D.tsx").then((m) => ({ default: m.CreatureView3D })));
+const CreatureView = lazy(() => import("./components/CreatureView.tsx").then((m) => ({ default: m.CreatureView })));
+
+/** Cute animal-face toggle icon shared between the human composer and creature header. */
+function CreatureSwitchIcon() {
+  return (
+    <svg className="st-creature-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+      <path
+        d="M5.2 9.4 4.3 4.6c-.1-.5.5-.9 1-.6l4 2.4a8.2 8.2 0 0 1 5.4 0l4-2.4c.5-.3 1.1.1 1 .6l-.9 4.8c.8 1.2 1.2 2.5 1.2 4 0 4-3.6 6.8-8 6.8s-8-2.8-8-6.8c0-1.5.4-2.8 1.2-4Z"
+        fill="currentColor"
+        fillOpacity="0.16"
+        stroke="currentColor"
+        strokeWidth="1.65"
+        strokeLinejoin="round"
+      />
+      <circle cx="9.1" cy="12.7" r="1.25" fill="currentColor" />
+      <circle cx="14.9" cy="12.7" r="1.25" fill="currentColor" />
+      <circle cx="6.8" cy="14.7" r="1.15" fill="#ff7b93" fillOpacity="0.65" />
+      <circle cx="17.2" cy="14.7" r="1.15" fill="#ff7b93" fillOpacity="0.65" />
+      <path
+        d="M10.9 14.3h2.2l-1.1 1.1-1.1-1.1Zm-1.2 2c.6.8 1.7.8 2.3 0 .6.8 1.7.8 2.3 0"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/** Mini silhouette + airway SVG preview for the in-place species selector grid. */
+const CreatureThumb = memo(function CreatureThumb({ def }: { def: CreatureDef }) {
+  const v = def.visual;
+  const vw = v.view.x1 - v.view.x0;
+  const vh = v.view.y1 - v.view.y0;
+  const pad = Math.max(vw, vh) * 0.08;
+  const stroke = Math.max(vw, vh) * 0.018;
+  const pts = (p: [number, number][]) => p.map(([x, y]) => `${x},${-y}`).join(" ");
+  return (
+    <svg
+      className="st-creature-thumb"
+      viewBox={`${v.view.x0 - pad} ${-v.view.y1 - pad} ${vw + 2 * pad} ${vh + 2 * pad}`}
+      preserveAspectRatio="xMidYMid meet"
+      aria-hidden="true"
+    >
+      <polygon points={pts(v.silhouette)} fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinejoin="round" />
+      {v.tubes.map((t) => (
+        <polyline
+          key={t.tube}
+          points={pts(t.path)}
+          fill="none"
+          stroke="var(--amber)"
+          strokeWidth={stroke * 0.95}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ))}
+    </svg>
+  );
+});
+
+function formatCreatureParam(v: number, p: CreatureDef["params"][number]): string {
+  const digits = p.digits ?? (p.max - p.min <= 2 ? 2 : v < 100 && p.log ? 1 : 0);
+  const unit = p.unit ? ` ${p.unit}` : "";
+  return `${v.toFixed(digits)}${unit}`;
+}
 
 type StudioLang = "en" | "zh" | "ja";
 
@@ -204,7 +272,19 @@ export function SpeakStudio() {
   const setSource = useStore((s) => s.setSource);
   const view = useStore((s) => s.view);
   const setView = useStore((s) => s.setView);
+  const mode = useStore((s) => s.mode);
   const setMode = useStore((s) => s.setMode);
+  const creature = useStore((s) => s.creature);
+  const cparams = useStore((s) => s.cparams);
+  const hold = useStore((s) => s.hold);
+  const setCreature = useStore((s) => s.setCreature);
+  const setCParam = useStore((s) => s.setCParam);
+  const playCall = useStore((s) => s.playCall);
+  const toggleBreath = useStore((s) => s.toggleBreath);
+  const isBestiary = mode === "bestiary";
+  const activeCreature = creatureById(creature);
+  const liveCreature = useLiveCreature(isBestiary ? creature : "");
+  const creatureSounding = isBestiary && Boolean(liveCreature?.call || (liveCreature && liveCreature.gate > 0.05));
   const start = useStore((s) => s.start);
   const uiLang = useUiLang();
   const t = uiText(uiLang);
@@ -908,12 +988,16 @@ export function SpeakStudio() {
         <section className="st-stage" aria-label="Live 3D vocal anatomy">
           <div className="st-stage-viewport" ref={stageViewportRef}>
             <Suspense fallback={null}>
-              <Face slots={speechSlots} info={speechInfo} overlay={speechWords} />
+              {isBestiary ? (
+                view.threeD ? <CreatureView3D /> : <CreatureView />
+              ) : (
+                <Face slots={speechSlots} info={speechInfo} overlay={speechWords} />
+              )}
             </Suspense>
-            {christmas && <ChristmasSnowCanvas speaking={isSpeaking} />}
+            {christmas && <ChristmasSnowCanvas speaking={isBestiary ? creatureSounding : isSpeaking} />}
 
-            {/* Minimal live indicator — only visible while speaking */}
-            {isSpeaking && (
+            {/* Minimal live indicator — only visible while speaking / calling */}
+            {(isBestiary ? creatureSounding : isSpeaking) && (
               <div className="st-stage-live" aria-live="polite">
                 <span className="st-live-dot" />
                 <span>{t.live}</span>
@@ -1136,8 +1220,132 @@ export function SpeakStudio() {
           </div>
         </section>
 
-        {/* Right: Focused Consumer-Grade Speech Studio */}
+        {/* Right: Focused Consumer-Grade Speech Studio / In-Place Creature Controls */}
         <aside className="st-workspace">
+          {isBestiary && activeCreature ? (
+            <>
+              <section className="st-card st-composer st-creature-composer" aria-label={activeCreature.name}>
+                <div className="st-creature-head">
+                  <div className="st-creature-title-group">
+                    <h2 className="st-creature-name">{activeCreature.name}</h2>
+                    <span className="st-creature-latin">{activeCreature.latin}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="st-creature-fab st-creature-fab-inline on"
+                    onClick={() => setMode("speak")}
+                    title={t.backToHuman}
+                    aria-label={t.backToHuman}
+                    aria-pressed={true}
+                  >
+                    <CreatureSwitchIcon />
+                  </button>
+                </div>
+                {activeCreature.blurb && <p className="st-creature-blurb">{activeCreature.blurb}</p>}
+                <div className="st-creature-calls">
+                  {activeCreature.calls.map((c) => {
+                    const playing = liveCreature?.call === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        className={`st-call-btn${playing ? " playing" : ""}`}
+                        title={c.hint}
+                        onClick={() => {
+                          if (playing) engine.stopCall();
+                          else playCall(c.id);
+                        }}
+                      >
+                        {playing ? t.stop : c.name}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    className={`st-chip${hold ? " on" : ""}`}
+                    onClick={() => void toggleBreath()}
+                    title={t.creatureBreatheTitle}
+                    aria-pressed={hold}
+                  >
+                    {t.creatureBreathe}
+                  </button>
+                </div>
+              </section>
+
+              <section className="st-card st-voices" aria-label={t.creatureSpeciesTitle}>
+                <div className="st-section-head">
+                  <div className="st-section-title-group">
+                    <h2 className="st-section-title">{t.creatureSpeciesTitle}</h2>
+                  </div>
+                </div>
+                <div className="st-creature-grid">
+                  {CREATURES.map((c) => {
+                    const active = c.id === creature;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        className={`st-creature-card${active ? " active" : ""}`}
+                        onClick={() => setCreature(c.id)}
+                        aria-pressed={active}
+                        title={c.blurb}
+                      >
+                        <CreatureThumb def={c} />
+                        <span className="st-creature-card-name">{c.name}</span>
+                        <span className="st-creature-card-latin">{c.latin}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <section className="st-card st-creature-params-card" aria-label={t.creatureControlsTitle}>
+                <div className="st-section-head">
+                  <div className="st-section-title-group">
+                    <h2 className="st-section-title">{t.creatureControlsTitle}</h2>
+                  </div>
+                </div>
+                {activeCreature.role && <p className="st-creature-role">{activeCreature.role}</p>}
+                <div className="st-creature-param-list">
+                  {activeCreature.params.map((p) => {
+                    const calling = Boolean(liveCreature?.call);
+                    const mine = cparams[activeCreature.id]?.[p.key] ?? p.default;
+                    const cur = calling ? (liveCreature?.params[p.key] ?? mine) : mine;
+                    const useLog = Boolean(p.log && p.min > 0 && p.max > p.min);
+                    const norm = useLog
+                      ? (Math.log(Math.max(p.min, cur)) - Math.log(p.min)) / (Math.log(p.max) - Math.log(p.min))
+                      : (cur - p.min) / Math.max(1e-9, p.max - p.min);
+                    const pct = Math.max(0, Math.min(100, norm * 100));
+                    return (
+                      <label key={p.key} className="st-creature-param-row">
+                        <div className="st-creature-param-head">
+                          <span>{p.label}</span>
+                          <span className="st-rate-val">{formatCreatureParam(cur, p)}</span>
+                        </div>
+                        <input
+                          className="st-slider"
+                          type="range"
+                          min={0}
+                          max={1000}
+                          step={1}
+                          value={Math.round(Math.max(0, Math.min(1, norm)) * 1000)}
+                          style={{ "--pct": `${pct}%` } as React.CSSProperties}
+                          onChange={(e) => {
+                            const tNorm = Number(e.target.value) / 1000;
+                            const nextVal = useLog
+                              ? p.min * Math.pow(p.max / p.min, tNorm)
+                              : p.min + (p.max - p.min) * tNorm;
+                            setCParam(p.key, nextVal);
+                          }}
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+              </section>
+            </>
+          ) : (
+            <>
           {/* 1. Core Speech Composer */}
           <section className="st-card st-composer" aria-label={t.synthTitle}>
             <div className="st-input-wrap">
@@ -1162,28 +1370,7 @@ export function SpeakStudio() {
                 aria-label={t.modes.bestiary}
                 data-layout="overlay"
               >
-                <svg className="st-creature-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                  <path
-                    d="M5.2 9.4 4.3 4.6c-.1-.5.5-.9 1-.6l4 2.4a8.2 8.2 0 0 1 5.4 0l4-2.4c.5-.3 1.1.1 1 .6l-.9 4.8c.8 1.2 1.2 2.5 1.2 4 0 4-3.6 6.8-8 6.8s-8-2.8-8-6.8c0-1.5.4-2.8 1.2-4Z"
-                    fill="currentColor"
-                    fillOpacity="0.16"
-                    stroke="currentColor"
-                    strokeWidth="1.65"
-                    strokeLinejoin="round"
-                  />
-                  <circle cx="9.1" cy="12.7" r="1.25" fill="currentColor" />
-                  <circle cx="14.9" cy="12.7" r="1.25" fill="currentColor" />
-                  <circle cx="6.8" cy="14.7" r="1.15" fill="#ff7b93" fillOpacity="0.65" />
-                  <circle cx="17.2" cy="14.7" r="1.15" fill="#ff7b93" fillOpacity="0.65" />
-                  <path
-                    d="M10.9 14.3h2.2l-1.1 1.1-1.1-1.1Zm-1.2 2c.6.8 1.7.8 2.3 0 .6.8 1.7.8 2.3 0"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.35"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
+                <CreatureSwitchIcon />
               </button>
             </div>
 
@@ -1580,6 +1767,8 @@ export function SpeakStudio() {
               )}
             </div>
           </section>
+            </>
+          )}
         </aside>
       </main>
 

@@ -968,4 +968,30 @@ describe("Spoken-English tuning presets & BiomechTracker", () => {
     expect(studioCss).toContain(".st-model-row");
     expect(studioCss).toContain(".st-model-seg");
   });
+
+  test("Bestiary renders in-place 3D creature stage inside SpeakStudio", async () => {
+    const { readFileSync, existsSync } = await import("node:fs");
+    const { uiText } = await import("../src/ui/i18n.ts");
+
+    for (const locale of ["zh", "en", "ja"] as const) {
+      const s = uiText(locale);
+      expect(s.backToHuman.length).toBeGreaterThan(0);
+      expect(s.creatureBreathe.length).toBeGreaterThan(0);
+      expect(s.creatureBreatheTitle.length).toBeGreaterThan(0);
+      expect(s.creatureSpeciesTitle.length).toBeGreaterThan(0);
+      expect(s.creatureControlsTitle.length).toBeGreaterThan(0);
+    }
+
+    const appSrc = readFileSync(new URL("../src/ui/App.tsx", import.meta.url), "utf8");
+    const studioSrc = readFileSync(new URL("../src/ui/SpeakStudio.tsx", import.meta.url), "utf8");
+    const c3dUrl = new URL("../src/ui/components/CreatureView3D.tsx", import.meta.url);
+    expect(existsSync(c3dUrl)).toBe(true);
+    const c3dSrc = readFileSync(c3dUrl, "utf8");
+    expect(appSrc).toContain('mode === "speak" || mode === "bestiary"');
+    expect(studioSrc).toContain("CreatureView3D");
+    expect(studioSrc).toContain("st-creature-grid");
+    expect(studioSrc).toContain("st-creature-calls");
+    expect(c3dSrc).toContain("ExtrudeGeometry");
+    expect(c3dSrc).toContain("OrbitControls");
+  });
 });

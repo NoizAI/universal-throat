@@ -230,9 +230,9 @@ export function App() {
         <DuetPage id={show} />
       </Suspense>
     );
-  // Standalone web app uses the clean dedicated SpeakStudio UI in Speak mode and Wall for
-  // Bestiary / Play / Sing / Beatbox; DAW plugin keeps its legacy Wall.
-  if (!inPlugin && mode === "speak") return <SpeakStudio />;
+  // Standalone web app keeps the dedicated SpeakStudio UI (with in-place 3D creature morphing)
+  // for Speak & Bestiary; DAW plugin and other modes use Wall.
+  if (!inPlugin && (mode === "speak" || mode === "bestiary")) return <SpeakStudio />;
   return <Wall />;
 }
 

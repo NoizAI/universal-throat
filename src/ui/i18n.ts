@@ -258,6 +258,11 @@ export interface StudioStrings {
   modelQ8Title: string;
   modelF16Label: string;
   modelF16Title: string;
+  backToHuman: string;
+  creatureBreathe: string;
+  creatureBreatheTitle: string;
+  creatureSpeciesTitle: string;
+  creatureControlsTitle: string;
   recStart: string;
   recStop: string;
   recStarting: string;
@@ -438,6 +443,11 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     modelQ8Title: "默认 INT8 量化韵律控制模型（44.5 MB）：驱动物理声道，下载更快、近乎无损",
     modelF16Label: "FP16 满血 (80MB)",
     modelF16Title: "满血 FP16 韵律控制模型（80 MB）：最高精度驱动物理声道，首次需额外下载",
+    backToHuman: "返回人声声道",
+    creatureBreathe: "持续发声",
+    creatureBreatheTitle: "保持气流持续发声，拖动下方物理参数实时塑形",
+    creatureSpeciesTitle: "生物声道 (8 物种)",
+    creatureControlsTitle: "物理参数",
     recStart: "录制",
     recStop: "停止",
     recStarting: "启动中…",
@@ -616,6 +626,11 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     modelQ8Title: "Default INT8 prosody control model (44.5 MB): drives the physical tract, faster download",
     modelF16Label: "FP16 Full (80MB)",
     modelF16Title: "Full-precision FP16 prosody control model (80 MB): maximum fidelity (extra one-time download)",
+    backToHuman: "Back to human voice",
+    creatureBreathe: "Breathe",
+    creatureBreatheTitle: "Keep breath on and shape the sound live with sliders",
+    creatureSpeciesTitle: "Species (8 Physical Models)",
+    creatureControlsTitle: "Physical Controls",
     recStart: "Record",
     recStop: "Stop",
     recStarting: "Starting…",
@@ -794,6 +809,11 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     modelQ8Title: "デフォルト INT8 韻律制御モデル（44.5 MB）：物理声道を駆動・高速ダウンロード",
     modelF16Label: "FP16 フル (80MB)",
     modelF16Title: "フル精度 FP16 韻律制御モデル（80 MB）：最高精度（初回のみ追加ダウンロード）",
+    backToHuman: "人声声道に戻る",
+    creatureBreathe: "持続発声",
+    creatureBreatheTitle: "気流を保ったまま下の物理パラメータでリアルタイム調整",
+    creatureSpeciesTitle: "生物声道 (8種)",
+    creatureControlsTitle: "物理パラメータ",
     recStart: "録画",
     recStop: "停止",
     recStarting: "開始中…",
