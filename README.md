@@ -33,21 +33,12 @@ A first-principles physical vocal tract in **Rust, WASM SIMD128 & WebGPU** — s
 
 *One throat. An entire choir.* Every sound in our Christmas film — songbird, Weddell seal, alligator, elephant, a 700-byte cloned voice, ages 6 to 85, four emotions, and a **16-part pure-FDTD a cappella choir singing *Silent Night*** — comes from simulated air and geometry. Zero recorded vocals.
 
-<!--
-  Drop in your video by replacing the blockquote below:
-  1. GitHub native video (recommended, <10 MB Free / <100 MB Paid):
-     Drag MP4 into an Issue or README web editor and paste the returned
-     https://github.com/user-attachments/assets/<id> URL on its own line.
-  2. External link (YouTube / X / Bilibili):
-     Copy promo/draft-v9/launch-christmas-speak-v3/Christmas-Cover.jpg to
-     docs/christmas-cover.jpg and use [![Watch Film](docs/christmas-cover.jpg)](URL).
--->
-
 <div align="center">
-
-> ### 🎬 Christmas Demo Video — Coming Soon
-> ***Silent Night · Christmas Edition*** (`1:33` · `1080×1080` · `48 kHz Stereo`) · **[Try the Live 3D Studio →](https://noizai.github.io/universal-throat/)**
-
+  <a href="https://x.com/WeijiaChen79758/status/2134982317227852194">
+    <img src="docs/christmas-cover.jpg" width="480" alt="Watch Universal Throat — Silent Night (Christmas Edition)" />
+  </a>
+  <br />
+  <sub><b>▶ <a href="https://x.com/WeijiaChen79758/status/2134982317227852194">Watch on X: <i>Universal Throat — Silent Night (Christmas Edition)</i></a></b> · 1:33 · 48 kHz Stereo · Zero Recorded Vocals</sub>
 </div>
 
 `0:00` Species & Syrinx · `0:14` 3D Tongue & 48 kHz Speech · `0:24` 700 B Clone (EN/ZH/JA) · `0:34` Age 6→85 & Emotions · `0:54` 16-Part *"Silent Night"* Choir
