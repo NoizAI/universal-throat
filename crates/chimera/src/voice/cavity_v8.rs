@@ -225,60 +225,92 @@ const FLAG_USE_X24_F0: u16 = 1 << 5;
 const FLAG_SMOOTH_F0: u16 = 1 << 6;
 const EMOF_MAGIC: &[u8; 8] = b"EMOF0001";
 
-/// Gentle 3-tap median + 5-tap Gaussian (`sigma ~ 1.2`) smoothing strictly over voiced frames.
-/// Eliminates single-frame YIN jitter in `RFM` harmonic guide when `FLAG_SMOOTH_F0` is set
-/// (never runs on English/JA `flags & FLAG_SMOOTH_F0 == 0` -> 100% bit-identical!).
+/// Clean edge-eroded 5-tap median + normalized `sigma = 2.0` (`rad = 6`) log2 Gaussian smoothing
+/// strictly over voiced frames. Eliminates FDTD/YIN micro-jitter and voicing-edge pitch spikes in
+/// `RFM` harmonic guide when `FLAG_SMOOTH_F0` is set (never runs on EN/JA `flags & FLAG_SMOOTH_F0 == 0`).
 fn smooth_f0_voiced_in_place(f0: &mut [f32], vo: &[f32]) {
     let n = f0.len().min(vo.len());
     if n < 5 {
         return;
     }
     let mut vm = vec![false; n];
-    let mut v_idx = Vec::with_capacity(n);
+    let mut n_voiced = 0usize;
     for i in 0..n {
-        if vo[i] > 0.35 && f0[i] > 45.0 {
+        if vo[i] > 0.45 && f0[i] > 45.0 {
             vm[i] = true;
-            v_idx.push(i);
+            n_voiced += 1;
         }
     }
-    if v_idx.len() < 5 {
+    if n_voiced < 5 {
         return;
     }
-    // Linearly bridge unvoiced gaps before filtering so voicing edges stay flat and clean.
-    let mut cont = vec![0.0f32; n];
-    let first = v_idx[0];
-    let last = *v_idx.last().unwrap();
-    for i in 0..=first { cont[i] = f0[first]; }
-    for i in last..n { cont[i] = f0[last]; }
-    for w in v_idx.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let (fa, fb) = (f0[a], f0[b]);
-        cont[a] = fa;
-        if b > a + 1 {
-            let span = (b - a) as f32;
-            for k in (a + 1)..b {
-                cont[k] = fa + (fb - fa) * ((k - a) as f32 / span);
-            }
-        }
-    }
-    // 3-tap median to reject single-frame octave glitches
-    let mut med = cont.clone();
-    for i in 1..(n - 1) {
-        let (a, b, c) = (cont[i - 1], cont[i], cont[i + 1]);
-        med[i] = a.max(b.min(c)).min(b.max(c));
-    }
-    // 5-tap Gaussian kernel (sigma ~ 1.2 frames = 13 ms)
-    const K: [f32; 5] = [0.06136, 0.24477, 0.38774, 0.24477, 0.06136];
+    // 1-frame edge erosion to reject consonant-boundary voicing onset/offset pitch spikes
+    let mut core = vm.clone();
+    let mut n_core = 0usize;
     for i in 0..n {
         if !vm[i] {
             continue;
         }
-        let mut acc = 0.0f32;
-        for (j, &w) in K.iter().enumerate() {
-            let idx = (i as isize + j as isize - 2).clamp(0, (n - 1) as isize) as usize;
-            acc += w * med[idx];
+        let prev_off = i > 0 && !vm[i - 1];
+        let next_off = i + 1 < n && !vm[i + 1];
+        if prev_off || next_off {
+            core[i] = false;
+        } else {
+            n_core += 1;
         }
-        f0[i] = acc;
+    }
+    if n_core < 5 {
+        core.copy_from_slice(&vm);
+    }
+    // 5-tap median strictly over core voiced frames
+    let mut med = f0[..n].to_vec();
+    let mut buf = [0.0f32; 5];
+    for i in 0..n {
+        if !core[i] {
+            continue;
+        }
+        let lo = i.saturating_sub(2);
+        let hi = (i + 3).min(n);
+        let mut cnt = 0usize;
+        for j in lo..hi {
+            if core[j] {
+                buf[cnt] = f0[j];
+                cnt += 1;
+            }
+        }
+        buf[..cnt].sort_by(|a, b| a.total_cmp(b));
+        med[i] = buf[cnt / 2];
+    }
+    // Normalized 13-tap Gaussian (rad=6, sigma=2.0 frames = 21.3 ms @ 93.75 Hz) in log2,
+    // evaluated over all `vm` frames so eroded edges smoothly extrapolate from interior pitch.
+    const K: [f32; 13] = [
+        0.011109, 0.043937, 0.135335, 0.324652, 0.606531, 0.882497,
+        1.000000,
+        0.882497, 0.606531, 0.324652, 0.135335, 0.043937, 0.011109,
+    ];
+    let mut log_med = vec![0.0f64; n];
+    for i in 0..n {
+        if core[i] && med[i] > 1.0 {
+            log_med[i] = log2(med[i] as f64);
+        }
+    }
+    for i in 0..n {
+        if !vm[i] {
+            continue;
+        }
+        let mut sn = 0.0f64;
+        let mut sd = 0.0f64;
+        for (k_idx, &w) in K.iter().enumerate() {
+            let j = i as isize + k_idx as isize - 6;
+            if j >= 0 && (j as usize) < n && core[j as usize] {
+                let wf = w as f64;
+                sn += wf * log_med[j as usize];
+                sd += wf;
+            }
+        }
+        if sd > 1e-6 {
+            f0[i] = pow(2.0, sn / sd) as f32;
+        }
     }
 }
 
