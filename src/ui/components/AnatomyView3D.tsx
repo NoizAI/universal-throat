@@ -431,10 +431,11 @@ export function AnatomyView3D(props: { slots?: SlotsFn; info?: InfoFn; showForma
         const readouts = readoutsRef.current && !clean;
         if (readouts && (++fTick % 4 === 0 || formants.length === 0)) formants = m.transfer(a).formants;
         const bio = realRenderer && biomech ? biomech.update(a, f, tele, dt) : null;
+        const activePresetId = !feed && st.mode === "speak" ? speechSt.voicePresetId : null;
         if (realRenderer) {
-          realRenderer.update(m, f, a, tele, { ...view, nasalOpen: nasalOn, partsMap, hoveredPartId: activePartId }, dt, bio);
+          realRenderer.update(m, f, a, tele, { ...view, nasalOpen: nasalOn, partsMap, hoveredPartId: activePartId, voicePresetId: activePresetId }, dt, bio);
         } else {
-          vecRenderer!.update(m, f, a, tele, { ...view, partsMap, hoveredPartId: activePartId }, dt);
+          vecRenderer!.update(m, f, a, tele, { ...view, partsMap, hoveredPartId: activePartId, voicePresetId: activePresetId }, dt);
         }
         gl.render(active.scene, camera);
         ctx.setTransform(1, 0, 0, 1, 0, 0);

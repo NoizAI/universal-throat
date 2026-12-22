@@ -114,7 +114,10 @@ export function AnatomyView(props: { slots?: SlotsFn; info?: InfoFn; showFormant
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         cssScale(ctx, w, h);
         const realistic = st.view.style === "realistic";
-        const view = clean ? { ...st.view, calipers: false, grid: false, realistic } : { ...st.view, realistic };
+        const voicePresetId = st.mode === "speak" ? useSpeech.getState().voicePresetId : null;
+        const view = clean
+          ? { ...st.view, calipers: false, grid: false, realistic, voicePresetId }
+          : { ...st.view, realistic, voicePresetId };
         r.draw(ctx, m, f, a, tele, view, { hover: hoverRef.current, drag: dragRef.current?.id ?? null, dt, formants: formantsRef.current && !clean ? formants : [], slots: clean ? [] : slotsRef.current(m, a, f, formants, tele), info: clean ? [] : info.map((s) => s.toUpperCase()) });
         overlayRef.current?.(ctx, r, m, f, a, { w, h, dt });
         if (!realistic) glow.apply(canvas, ctx, dpr);

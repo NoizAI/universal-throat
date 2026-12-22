@@ -59,6 +59,7 @@ import { CREATURES, creatureById, getAssetDownloadState, subscribeAssetDownload,
 import { useLiveCreature } from "./creatureLive.ts";
 import { setUiLang, uiText, useUiLang, type UiLang } from "./i18n.ts";
 import { ChristmasGarland, ChristmasSnowCanvas, SantaHatIcon, SnowflakeIcon } from "./components/ChristmasDecor.tsx";
+import { VoiceAccessoryIcon } from "./components/VoiceAccessoryIcon.tsx";
 
 const AnatomyView3D = lazy(() => import("./components/AnatomyView3D.tsx").then((m) => ({ default: m.AnatomyView3D })));
 const CreatureView3D = lazy(() => import("./components/CreatureView3D.tsx").then((m) => ({ default: m.CreatureView3D })));
@@ -231,7 +232,10 @@ function VoiceCardButton({ preset, active, uiLang, genderLabel, onSelect, onDele
     <div className={`st-voice-card${active ? " active" : ""}${preset.custom ? " custom" : ""}`}>
       <button type="button" className="st-voice-card-btn" onClick={onSelect} aria-pressed={active}>
         <div className="st-voice-card-top">
-          <span className="st-voice-name">{meta.name}</span>
+          <span className="st-voice-name-wrap">
+            {!preset.custom && <VoiceAccessoryIcon presetId={preset.id} lang={uiLang} />}
+            <span className="st-voice-name">{meta.name}</span>
+          </span>
           <span className={`st-voice-dot${active ? " on" : ""}`} aria-hidden="true" />
         </div>
         <div className="st-voice-card-meta">

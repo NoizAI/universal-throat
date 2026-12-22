@@ -28,6 +28,7 @@ import { bodyPoint, buildProfile, Gaze, jawAngle, wallX } from "./profile.ts";
 import { faceHandles, type FaceView, type ViewFlags } from "./anatomy.ts";
 import { Expression } from "./expression.ts";
 import { AnatomyPartsOverlay3D, type PartAnchor3D } from "./partsOverlay3d.ts";
+import { VoiceAccessories3D } from "./voiceAccessories.ts";
 
 type Table = readonly (readonly [number, number])[];
 type V3 = [number, number, number];
@@ -709,10 +710,12 @@ export class Anatomy3D {
   /** the narrowest constriction this frame (for the measurement label), body cm */
   caliper: { x: number; y: number; z: number; area: number } | null = null;
   private readonly partsOverlay = new AnatomyPartsOverlay3D();
+  private readonly accessories = new VoiceAccessories3D("vector");
 
   constructor() {
     this.scene.add(this.beams.group);
     this.beams.group.add(this.partsOverlay.group);
+    this.beams.group.add(this.accessories.group);
     this.scene.fog = new THREE.Fog(0x000000, 50, 100);
     for (let i = 0; i < 200; i++) this.particles.push({ s: Math.random() * 17, u: Math.random() * 2 - 1, v: Math.random() * 2 - 1, life: Math.random(), px: NaN, py: NaN, pz: NaN });
   }
@@ -831,6 +834,7 @@ export class Anatomy3D {
   dispose(): void {
     this.beams.dispose();
     this.partsOverlay.dispose();
+    this.accessories.dispose();
   }
 
   /** forget the motion so far (a replay jumped): the face's springs and held-note time, the
@@ -928,6 +932,7 @@ export class Anatomy3D {
     dt: number,
   ): void {
     this.clock += dt;
+    this.accessories.update(view.voicePresetId, model, f, a, this.facing);
     const rest = this.restFor(model);
     const k = model.tract.scale;
     const face = this.face;

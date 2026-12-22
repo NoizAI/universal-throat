@@ -998,6 +998,31 @@
   gap: 8px;
 }
 
+.st-voice-name-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.st-voice-acc {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--acc, #e2e8f0) 14%, rgba(255, 255, 255, 0.03));
+  border: 1px solid color-mix(in srgb, var(--acc, #e2e8f0) 34%, transparent);
+  transition: transform 150ms, border-color 150ms, background 150ms;
+}
+
+.st-voice-card.active .st-voice-acc {
+  background: color-mix(in srgb, var(--acc, #e2e8f0) 22%, rgba(255, 255, 255, 0.05));
+  border-color: color-mix(in srgb, var(--acc, #e2e8f0) 62%, transparent);
+}
+
 .st-voice-name {
   font-size: 13px;
   font-weight: 700;
