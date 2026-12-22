@@ -98,6 +98,36 @@ fn load_conformer_flag(a: &[String]) -> Result<Option<ConformerModel>, String> {
     Ok(Some(model))
 }
 
+/// Optional dedicated native Mandarin `CHCV0008` acoustic cavity (`--cavity-zh <path>`, or
+/// auto-discovered next to `--conformer` / `public/data/cavity-zh.chcv.gz`).
+fn load_zh_cavity_flag(a: &[String]) -> Result<Option<std::sync::Arc<chimera::voice::cavity::CavityWeights>>, String> {
+    if let Some(pos) = a.iter().position(|s| s == "--cavity-zh") {
+        let path = match a.get(pos + 1).map(|s| s.as_str()) {
+            Some(p) if !p.starts_with("--") => p.to_string(),
+            _ => repo_path("public/data/cavity-zh.chcv.gz"),
+        };
+        let bytes = gunzip_bytes(&path)?;
+        return chimera::voice::cavity::CavityWeights::from_bytes(&bytes).map(Some);
+    }
+    if let Some(pos) = a.iter().position(|s| s == "--conformer") {
+        let conf_path = match a.get(pos + 1).map(|s| s.as_str()) {
+            Some(p) if !p.starts_with("--") => p.to_string(),
+            _ => repo_path("public/data/prosody-en.chcf.gz"),
+        };
+        if let Some(dir) = std::path::Path::new(&conf_path).parent() {
+            let cand = dir.join("cavity-zh.chcv.gz");
+            if cand.is_file() {
+                if let Ok(bytes) = gunzip_bytes(&cand.to_string_lossy()) {
+                    if let Ok(w) = chimera::voice::cavity::CavityWeights::from_bytes(&bytes) {
+                        return Ok(Some(w));
+                    }
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Optional `CHCL0003` CJK LoRA acoustic cavity adapter (`--cjk-lora <path>`, or auto-discovered
 /// next to `--conformer` / `public/data/cavity-cjk-lora.chcl.gz`).
 fn load_cjk_lora_flag(a: &[String]) -> Result<Option<std::sync::Arc<chimera::voice::cavity::ChclWeights>>, String> {
@@ -709,7 +739,9 @@ fn say_phrases_with_profile_and_conformer(
         apply_f0_track(&mut plan.gestures, track);
     }
     if use_cavity {
-        plan.cavity_spans = build_cavity_text_spans(phrases, &plan);
+        if plan.cavity_spans.is_empty() {
+            plan.cavity_spans = build_cavity_text_spans(phrases, &plan);
+        }
         voice.set_cavity_spans(&plan.cavity_spans);
         let emo = align.and_then(|a| a.emotion).unwrap_or(Emotion::Neutral);
         voice.set_cavity_emotion(emo);
@@ -990,7 +1022,11 @@ fn build_cached_plan(
                 return Err("pure-Rust ZH prosody weights (prosody-zh.chcz.gz / mandarin.txt.gz) not loaded".to_string());
             };
             let use_def = item.get("use_default_body").and_then(|v| v.as_bool()).unwrap_or(true);
-            zm.plan_text(lex, text, &opts, use_def)
+            let zh_tuning = chimera::phonetics::cjk_prosody::ZhPlanTuning {
+                nuc_mul: item.get("zh_nuc_mul").and_then(|v| v.as_f64()).unwrap_or(1.0),
+                coda_mul: item.get("zh_coda_mul").and_then(|v| v.as_f64()).unwrap_or(1.0),
+            };
+            zm.plan_text_tuned(lex, text, &opts, use_def, &zh_tuning)
                 .ok_or_else(|| format!("plan {id}: ZH neural planner returned empty plan"))?
         } else {
             let Some(jm) = cjk.ja_prosody.as_ref() else {
@@ -1132,6 +1168,7 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let g = g2p()?;
     let mut conformer = load_conformer_flag(a)?;
     let cjk_lora = load_cjk_lora_flag(a)?;
+    let zh_cavity = load_zh_cavity_flag(a)?;
     let cjk_prosody = load_cjk_prosody_bundle(a);
     let mut plans: HashMap<String, CachedPlan> = HashMap::new();
     let stdout = std::io::stdout();
@@ -1451,7 +1488,8 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                     let jl = parse_cavity_lang_val(job.get("cavity_lang"));
                                     if jl > 0 { jl } else { req_cavity_lang }
                                 };
-                                let cjk_ready = job_cavity_lang > 0 && cjk_lora.is_some();
+                                let cjk_ready = (job_cavity_lang == 1 && (zh_cavity.is_some() || cjk_lora.is_some()))
+                                    || (job_cavity_lang == 2 && cjk_lora.is_some());
                                 let use_cavity = (cached.english_speech || enable_cavity || cjk_ready)
                                     && spoken_voice
                                     && !disable_cavity
@@ -1460,6 +1498,9 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                     voice.set_cavity_lang(job_cavity_lang);
                                     if job_cavity_lang > 0 {
                                         voice.set_cjk_lora_weights(cjk_lora.clone());
+                                    }
+                                    if job_cavity_lang == 1 && zh_cavity.is_some() {
+                                        voice.set_zh_cavity_weights(zh_cavity.clone());
                                     }
                                     voice.set_cavity_weights(conformer.as_ref().and_then(|c| c.cavity()));
                                 }
@@ -1604,7 +1645,11 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                 };
                                 let plan_ref = dyn_plan.as_ref().unwrap_or(&cached.plan);
                                 let cavity_spans = if (use_cavity && !no_cavity_spans) || save_meta {
-                                    build_cavity_text_spans(&cached.phrases, plan_ref)
+                                    if !plan_ref.cavity_spans.is_empty() {
+                                        plan_ref.cavity_spans.clone()
+                                    } else {
+                                        build_cavity_text_spans(&cached.phrases, plan_ref)
+                                    }
                                 } else {
                                     Vec::new()
                                 };

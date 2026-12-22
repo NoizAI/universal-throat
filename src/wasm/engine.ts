@@ -275,9 +275,15 @@ export class EnglishG2P {
 
   private _cjkLoraBytes: Uint8Array | null = null;
   private cjkLoraLoading: Promise<Uint8Array | null> | null = null;
+  private _zhCavityBytes: Uint8Array | null = null;
+  private zhCavityLoading: Promise<Uint8Array | null> | null = null;
 
   get cjkLoraBytes(): Uint8Array | null {
     return this._cjkLoraBytes;
+  }
+
+  get zhCavityBytes(): Uint8Array | null {
+    return this._zhCavityBytes;
   }
 
   /** Lazy-load optional `CHCL0003` CJK LoRA acoustic cavity adapter (`cavity-cjk-lora.chcl.gz`). */
@@ -295,6 +301,23 @@ export class EnglishG2P {
       },
     );
     return this.cjkLoraLoading;
+  }
+
+  /** Lazy-load optional dedicated native Mandarin `CHCV0008` cavity (`cavity-zh.chcv.gz`). */
+  loadZhCavity(url = `${DATA_BASE}cavity-zh.chcv.gz`): Promise<Uint8Array | null> {
+    if (this._zhCavityBytes) return Promise.resolve(this._zhCavityBytes);
+    if (this.zhCavityLoading) return this.zhCavityLoading;
+    this.zhCavityLoading = fetchGzBytes(url, true).then(
+      (bytes) => {
+        this._zhCavityBytes = bytes;
+        return bytes;
+      },
+      () => {
+        this.zhCavityLoading = null;
+        return null;
+      },
+    );
+    return this.zhCavityLoading;
   }
 
   setDictionaryText(text: string): void {

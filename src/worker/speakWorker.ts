@@ -115,6 +115,9 @@ let loadedCavityVersion = 0;
 let loadedCjkLoraVersion = 0;
 let cachedCjkLoraBytes: Uint8Array | null = null;
 let wasmHasCpuCjkLora = false;
+let loadedZhCavityVersion = 0;
+let cachedZhCavityBytes: Uint8Array | null = null;
+let wasmHasCpuZhCavity = false;
 let minStreamId = 0;
 let active: ActiveJob | null = null;
 let tickQueued = false;
@@ -122,6 +125,9 @@ let tickQueued = false;
 // Optional WebGPU accelerator for `CHCV0008` (S1 + RFM + Vocos-24k). Transparently falls back to
 // WASM SIMD128 if WebGPU is unavailable, software-only, lost, or errors during execution.
 let gpuEngine: Chcv8WebGpuEngine | null = null;
+let zhGpuEngine: Chcv8WebGpuEngine | null = null;
+let zhGpuInitSeq = 0;
+let zhGpuInitPromise: Promise<void> | null = null;
 let chcv8FetchAbort: AbortController | null = null;
 
 function abortChcv8Fetch(): void {
@@ -237,6 +243,81 @@ function loadWasmCjkLora(bytes: Uint8Array | null): boolean {
   x.chimera_free(p, bytes.length);
   wasmHasCpuCjkLora = ok;
   return ok;
+}
+
+function loadWasmZhCavityFull(bytes: Uint8Array | null): boolean {
+  if (!x || !h || typeof x.engine_set_cavity_zh !== "function") return false;
+  if (!bytes || bytes.length === 0) {
+    x.engine_set_cavity_zh(h, 0, 0);
+    wasmHasCpuZhCavity = false;
+    return true;
+  }
+  const p = x.chimera_alloc(bytes.length);
+  new Uint8Array(mem(), p, bytes.length).set(bytes);
+  const ok = x.engine_set_cavity_zh(h, p, bytes.length) !== 0;
+  x.chimera_free(p, bytes.length);
+  wasmHasCpuZhCavity = ok;
+  return ok;
+}
+
+function loadWasmZhCavityDspOnly(bytes: Uint8Array): boolean {
+  if (!x || !h || typeof x.engine_set_cavity_zh_dsp_only !== "function") {
+    return loadWasmZhCavityFull(bytes);
+  }
+  const v4Len = new DataView(bytes.buffer, bytes.byteOffset + 8, 4).getUint32(0, true);
+  const prefixLen = Math.min(bytes.length, 12 + v4Len + 512 * 1024);
+  const p = x.chimera_alloc(prefixLen);
+  new Uint8Array(mem(), p, prefixLen).set(bytes.subarray(0, prefixLen));
+  const ok = x.engine_set_cavity_zh_dsp_only(h, p, prefixLen) !== 0;
+  x.chimera_free(p, prefixLen);
+  if (!ok) return loadWasmZhCavityFull(bytes);
+  wasmHasCpuZhCavity = false;
+  return true;
+}
+
+function disposeZhGpuEngine(): void {
+  zhGpuInitSeq++;
+  zhGpuInitPromise = null;
+  if (zhGpuEngine) {
+    try {
+      zhGpuEngine.dispose();
+    } catch {
+      // Ignore cleanup errors on already-lost GPU devices.
+    }
+    zhGpuEngine = null;
+  }
+}
+
+function startZhGpuEngineInit(bytes: Uint8Array): void {
+  disposeZhGpuEngine();
+  const seq = zhGpuInitSeq;
+  zhGpuInitPromise = Chcv8WebGpuEngine.create(bytes)
+    .then((eng) => {
+      if (seq !== zhGpuInitSeq) {
+        eng?.dispose();
+        return;
+      }
+      zhGpuEngine = eng;
+      if (eng) {
+        console.info(`[CHCV0008-ZH] WebGPU ready: ${eng.adapterName} (f16=${eng.hasShaderF16}, s1=${eng.hasS1})`);
+        eng.device.lost.then((info) => {
+          console.warn("[CHCV0008-ZH] WebGPU device lost:", info?.message ?? "unknown");
+          if (zhGpuEngine === eng) zhGpuEngine = null;
+        });
+      }
+      if ((!eng || !eng.hasS1) && !wasmHasCpuZhCavity && cachedZhCavityBytes) {
+        loadWasmZhCavityFull(cachedZhCavityBytes);
+      }
+    })
+    .catch((err) => {
+      if (seq === zhGpuInitSeq) {
+        console.warn("[CHCV0008-ZH] WebGPU init failed; using WASM CPU fallback:", err);
+        zhGpuEngine = null;
+        if (!wasmHasCpuZhCavity && cachedZhCavityBytes) {
+          loadWasmZhCavityFull(cachedZhCavityBytes);
+        }
+      }
+    });
 }
 
 function loadWasmCavityFull(bytes: Uint8Array): boolean {
@@ -402,15 +483,22 @@ async function runPhraseNoncausalAsync(job: ActiveJob): Promise<void> {
           const tc0 = performance.now();
 
           // Try hardware WebGPU path (100% of neural FLOPs on GPU when S1-V9 is eligible, exact DSP in WASM).
-          const eng = gpuEngine;
+          const useNativeZh = job.cavityLang === 1 && cachedZhCavityBytes !== null;
+          if (useNativeZh && !zhGpuEngine && zhGpuInitPromise) {
+            await zhGpuInitPromise;
+            if (isStale()) return;
+          }
+          const eng = useNativeZh ? zhGpuEngine : gpuEngine;
           if (eng && typeof ex.engine_chcv8_gpu_begin === "function") {
             try {
-              const isCjk = job.cavityLang > 0;
+              const isCjk = !useNativeZh && job.cavityLang > 0;
               const useGpuS1 = eng.hasS1;
               if (isCjk && (!useGpuS1 || !eng.hasCjkLora)) {
                 // Fall back cleanly to WASM CPU when CJK LoRA isn't ready on GPU.
                 throw new Error("CJK WebGPU LoRA unavailable");
               }
+              const emoIdEff = useNativeZh ? 0 : job.cavityEmotion;
+              const emoIntEff = useNativeZh ? 0.0 : job.cavityEmotionIntensity;
               const tLen = ex.engine_chcv8_gpu_begin(h, p, totalLen, 0.0, 1234, useGpuS1 ? 1 : 0) >>> 0;
               if (tLen > 0) {
                 const hasRfm = (ex.engine_chcv8_gpu_has_rfm(h) | 0) !== 0;
@@ -420,13 +508,15 @@ async function runPhraseNoncausalAsync(job: ActiveJob): Promise<void> {
 
                 let finalHead: Float32Array;
                 let envMel: Float32Array | null = null;
-                if (isCjk && hasRfm) {
-                  // Single-pass folded CJK S1 + RFM + SymVocos (skips draft Vocos completely!).
+                if ((isCjk || (eng.useX24F0 && useGpuS1)) && hasRfm) {
+                  // Single-pass S1 + RFM + SymVocos using x24 F0 (skips draft Vocos completely!).
                   const uPadded = readWasmF32Copy(ex.engine_chcv8_gpu_buf_ptr(h, 5), ex.engine_chcv8_gpu_buf_len(h, 5));
                   const melRaw = readWasmF32Copy(ex.engine_chcv8_gpu_buf_ptr(h, 6), ex.engine_chcv8_gpu_buf_len(h, 6));
                   const f0Vec = readWasmF32Copy(ex.engine_chcv8_gpu_buf_ptr(h, 7), ex.engine_chcv8_gpu_buf_len(h, 7));
                   const harm3 = readWasmF32Copy(ex.engine_chcv8_gpu_buf_ptr(h, 4), ex.engine_chcv8_gpu_buf_len(h, 4));
-                  finalHead = await eng.runCjkS1RfmVocos(uPadded, melRaw, f0Vec, harm3, r0!, tLen, job.cavityLang);
+                  finalHead = isCjk
+                    ? await eng.runCjkS1RfmVocos(uPadded, melRaw, f0Vec, harm3, r0!, tLen, job.cavityLang)
+                    : await eng.runSinglePassS1RfmVocos(uPadded, melRaw, f0Vec, harm3, r0!, tLen);
                   if (isStale()) {
                     if (x && h) x.engine_chcv8_gpu_clear(h);
                     return;
@@ -435,7 +525,7 @@ async function runPhraseNoncausalAsync(job: ActiveJob): Promise<void> {
                   if (useGpuS1) {
                     const uPadded = readWasmF32Copy(ex.engine_chcv8_gpu_buf_ptr(h, 5), ex.engine_chcv8_gpu_buf_len(h, 5));
                     const melRaw = readWasmF32Copy(ex.engine_chcv8_gpu_buf_ptr(h, 6), ex.engine_chcv8_gpu_buf_len(h, 6));
-                    finalHead = await eng.runS1AndDraftVocos(uPadded, melRaw, tLen, job.cavityEmotion, job.cavityEmotionIntensity);
+                    finalHead = await eng.runS1AndDraftVocos(uPadded, melRaw, tLen, emoIdEff, emoIntEff);
                   } else {
                     const mS1Sh = readWasmF32Copy(ex.engine_chcv8_gpu_buf_ptr(h, 0), ex.engine_chcv8_gpu_buf_len(h, 0));
                     envMel = hasRfm
@@ -460,10 +550,10 @@ async function runPhraseNoncausalAsync(job: ActiveJob): Promise<void> {
                     const harm3 = readWasmF32Copy(ex.engine_chcv8_gpu_buf_ptr(h, 4), ex.engine_chcv8_gpu_buf_len(h, 4));
                     if (useGpuS1) {
                       const f0Vec = readWasmF32Copy(ex.engine_chcv8_gpu_buf_ptr(h, 7), ex.engine_chcv8_gpu_buf_len(h, 7));
-                      finalHead = await eng.runRfmAndFinalVocosFromF0(f0Vec, harm3, r0!, tLen, job.cavityEmotion, job.cavityEmotionIntensity);
+                      finalHead = await eng.runRfmAndFinalVocosFromF0(f0Vec, harm3, r0!, tLen, emoIdEff, emoIntEff);
                     } else {
                       const condIn = readWasmF32Copy(ex.engine_chcv8_gpu_buf_ptr(h, 3), ex.engine_chcv8_gpu_buf_len(h, 3));
-                      finalHead = await eng.runRfmAndFinalVocos(condIn, harm3, envMel!, r0!, tLen, job.cavityEmotion, job.cavityEmotionIntensity);
+                      finalHead = await eng.runRfmAndFinalVocos(condIn, harm3, envMel!, r0!, tLen, emoIdEff, emoIntEff);
                     }
                     if (isStale()) {
                       if (x && h) x.engine_chcv8_gpu_clear(h);
@@ -487,18 +577,25 @@ async function runPhraseNoncausalAsync(job: ActiveJob): Promise<void> {
                 x.engine_chcv8_gpu_clear(h);
               }
               if (gpuEngine === eng) disposeGpuEngine();
+              if (zhGpuEngine === eng) disposeZhGpuEngine();
               applied = false;
             }
           }
 
           if (!applied) {
             if (isStale()) return;
-            if (!wasmHasCpuCavity) {
-              await requestCpuCavityWeights(loadedCavityVersion);
-              if (isStale()) return;
-            }
-            if (job.cavityLang > 0 && cachedCjkLoraBytes && !wasmHasCpuCjkLora) {
-              loadWasmCjkLora(cachedCjkLoraBytes);
+            if (useNativeZh) {
+              if (cachedZhCavityBytes && !wasmHasCpuZhCavity) {
+                loadWasmZhCavityFull(cachedZhCavityBytes);
+              }
+            } else {
+              if (!wasmHasCpuCavity) {
+                await requestCpuCavityWeights(loadedCavityVersion);
+                if (isStale()) return;
+              }
+              if (job.cavityLang > 0 && cachedCjkLoraBytes && !wasmHasCpuCjkLora) {
+                loadWasmCjkLora(cachedCjkLoraBytes);
+              }
             }
             applied = ex.engine_process_noncausal_phrase(h, p, totalLen, 0.0, 1234) !== 0;
             if (applied) job.backend = "wasm-cpu";
@@ -1027,6 +1124,7 @@ self.onmessage = (e: MessageEvent<ToSpeakWorker>) => {
     switch (m.type) {
       case "init": {
         disposeGpuEngine();
+        disposeZhGpuEngine();
         resolvePendingCpuWeights(false);
         wasmHasCpuCavity = false;
         if (x && h) x.engine_free(h);
@@ -1039,6 +1137,9 @@ self.onmessage = (e: MessageEvent<ToSpeakWorker>) => {
         loadedCjkLoraVersion = 0;
         cachedCjkLoraBytes = null;
         wasmHasCpuCjkLora = false;
+        loadedZhCavityVersion = 0;
+        cachedZhCavityBytes = null;
+        wasmHasCpuZhCavity = false;
         postMain({ type: "ready", sampleRate: workerRate, noncausal: hasNoncausalCavity() });
         break;
       }
@@ -1104,6 +1205,29 @@ self.onmessage = (e: MessageEvent<ToSpeakWorker>) => {
         // otherwise defer until CPU fallback is actually needed.
         if (!cachedCjkLoraBytes || (!gpuEngine && !gpuInitPromise)) {
           loadWasmCjkLora(cachedCjkLoraBytes);
+        }
+        break;
+      }
+      case "cavityZh": {
+        if (!x || !h) break;
+        if (m.version === loadedZhCavityVersion) break;
+        loadedZhCavityVersion = m.version;
+        cachedZhCavityBytes = m.bytes && m.bytes.length > 0 ? m.bytes : null;
+        wasmHasCpuZhCavity = false;
+        disposeZhGpuEngine();
+        if (!cachedZhCavityBytes) {
+          loadWasmZhCavityFull(null);
+        } else if (
+          isChcv8Blob(cachedZhCavityBytes) &&
+          typeof navigator !== "undefined" &&
+          "gpu" in navigator &&
+          typeof x.engine_set_cavity_zh_dsp_only === "function"
+        ) {
+          if (loadWasmZhCavityDspOnly(cachedZhCavityBytes)) {
+            startZhGpuEngineInit(cachedZhCavityBytes);
+          }
+        } else {
+          loadWasmZhCavityFull(cachedZhCavityBytes);
         }
         break;
       }

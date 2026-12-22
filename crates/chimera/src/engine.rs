@@ -63,6 +63,8 @@ pub struct Engine {
     cavity_weights: Option<Arc<CavityWeights>>,
     /// optional `CHCL0003` CJK LoRA acoustic cavity adapter weights (carried across body switches)
     cjk_lora_weights: Option<Arc<crate::voice::cavity::ChclWeights>>,
+    /// optional dedicated native Mandarin `CHCV0008` cavity weights (carried across body switches)
+    zh_cavity_weights: Option<Arc<CavityWeights>>,
     /// active cavity language (`0` = English bit-identical, `1` = Mandarin, `2` = Japanese)
     cavity_lang: u8,
     /// fast bypass switch for `cavity_weights` (default `true`; carried across body switches)
@@ -73,7 +75,7 @@ impl Engine {
     pub fn new(sample_rate: f64) -> Engine {
         crate::init();
         let body = BodyMix::MALE;
-        Engine { sample_rate, body, voice: Self::make_voice(sample_rate, body), gate_level: 0.0, pos: 0, scratch: Vec::with_capacity(MAX_SCHEDULE), beat: BeatPlayer::new(), creature: None, cavity_weights: None, cjk_lora_weights: None, cavity_lang: 0, cavity_enabled: true }
+        Engine { sample_rate, body, voice: Self::make_voice(sample_rate, body), gate_level: 0.0, pos: 0, scratch: Vec::with_capacity(MAX_SCHEDULE), beat: BeatPlayer::new(), creature: None, cavity_weights: None, cjk_lora_weights: None, zh_cavity_weights: None, cavity_lang: 0, cavity_enabled: true }
     }
 
     fn make_voice(fs: f64, body: BodyMix) -> HumanVoice {
@@ -104,6 +106,9 @@ impl Engine {
         if let Some(l) = self.cjk_lora_weights.clone() {
             next.set_cjk_lora_weights(Some(l));
         }
+        if let Some(z) = self.zh_cavity_weights.clone() {
+            next.set_zh_cavity_weights(Some(z));
+        }
         if let Some(w) = self.cavity_weights.clone() {
             next.set_cavity_weights(Some(w));
         }
@@ -126,6 +131,12 @@ impl Engine {
     pub fn set_cjk_lora_weights(&mut self, lora: Option<Arc<crate::voice::cavity::ChclWeights>>) {
         self.cjk_lora_weights = lora.clone();
         self.voice.set_cjk_lora_weights(lora);
+    }
+
+    /// Attach or clear optional dedicated native Mandarin `CHCV0008` acoustic cavity weights.
+    pub fn set_zh_cavity_weights(&mut self, zh: Option<Arc<CavityWeights>>) {
+        self.zh_cavity_weights = zh.clone();
+        self.voice.set_zh_cavity_weights(zh);
     }
 
     /// Select active cavity language (`0` = English bit-identical, `1` = Mandarin, `2` = Japanese).

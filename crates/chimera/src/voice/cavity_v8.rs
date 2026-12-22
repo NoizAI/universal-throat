@@ -221,7 +221,66 @@ const FLAG_HAS_NSF_S2: u16 = 1 << 1;
 const FLAG_HAS_CFG_NULL: u16 = 1 << 2;
 const FLAG_SKIP_NC_S1: u16 = 1 << 3;
 const FLAG_HAS_EMO_FILM: u16 = 1 << 4;
+const FLAG_USE_X24_F0: u16 = 1 << 5;
+const FLAG_SMOOTH_F0: u16 = 1 << 6;
 const EMOF_MAGIC: &[u8; 8] = b"EMOF0001";
+
+/// Gentle 3-tap median + 5-tap Gaussian (`sigma ~ 1.2`) smoothing strictly over voiced frames.
+/// Eliminates single-frame YIN jitter in `RFM` harmonic guide when `FLAG_SMOOTH_F0` is set
+/// (never runs on English/JA `flags & FLAG_SMOOTH_F0 == 0` -> 100% bit-identical!).
+fn smooth_f0_voiced_in_place(f0: &mut [f32], vo: &[f32]) {
+    let n = f0.len().min(vo.len());
+    if n < 5 {
+        return;
+    }
+    let mut vm = vec![false; n];
+    let mut v_idx = Vec::with_capacity(n);
+    for i in 0..n {
+        if vo[i] > 0.35 && f0[i] > 45.0 {
+            vm[i] = true;
+            v_idx.push(i);
+        }
+    }
+    if v_idx.len() < 5 {
+        return;
+    }
+    // Linearly bridge unvoiced gaps before filtering so voicing edges stay flat and clean.
+    let mut cont = vec![0.0f32; n];
+    let first = v_idx[0];
+    let last = *v_idx.last().unwrap();
+    for i in 0..=first { cont[i] = f0[first]; }
+    for i in last..n { cont[i] = f0[last]; }
+    for w in v_idx.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let (fa, fb) = (f0[a], f0[b]);
+        cont[a] = fa;
+        if b > a + 1 {
+            let span = (b - a) as f32;
+            for k in (a + 1)..b {
+                cont[k] = fa + (fb - fa) * ((k - a) as f32 / span);
+            }
+        }
+    }
+    // 3-tap median to reject single-frame octave glitches
+    let mut med = cont.clone();
+    for i in 1..(n - 1) {
+        let (a, b, c) = (cont[i - 1], cont[i], cont[i + 1]);
+        med[i] = a.max(b.min(c)).min(b.max(c));
+    }
+    // 5-tap Gaussian kernel (sigma ~ 1.2 frames = 13 ms)
+    const K: [f32; 5] = [0.06136, 0.24477, 0.38774, 0.24477, 0.06136];
+    for i in 0..n {
+        if !vm[i] {
+            continue;
+        }
+        let mut acc = 0.0f32;
+        for (j, &w) in K.iter().enumerate() {
+            let idx = (i as isize + j as isize - 2).clamp(0, (n - 1) as isize) as usize;
+            acc += w * med[idx];
+        }
+        f0[i] = acc;
+    }
+}
 
 /// Compact FP16 Zero-Init Emotion FiLM Adapter (`EMOF0001`, 8 banks = 4 emotions x 2 genders,
 /// ~330 KB FP16). Every modulation is `y * (1 + k * gamma) + k * beta`; strictly skipped when
@@ -2204,9 +2263,11 @@ impl Chcv8Weights {
         };
         let m_s1_sh = apply_dct_sharp(&m_s1, t_len, &self.m_dct, dt_sharp_eff);
 
+        let use_x24_f0 = (self.flags & FLAG_USE_X24_F0) != 0;
+        let smooth_f0 = (self.flags & FLAG_SMOOTH_F0) != 0;
         let (m_final, f0_vo_opt, emo_post) = if let Some(ref rfm) = self.rfm {
-            let (f0_vy, vo_vy, emo_post) = if cjk_ctx.is_some() {
-                // CJK extracts pitch directly from x24 (exact match to 16-0 PyTorch eval, skips draft Vocos!)
+            let (mut f0_vy, vo_vy, emo_post) = if cjk_ctx.is_some() || use_x24_f0 {
+                // CJK / use_x24_f0 extracts pitch directly from x24 (skips draft Vocos!)
                 let (f0_x, vo_x) = viterbi_yin_24k(&x24, t_len);
                 (f0_x, vo_x, None)
             } else {
@@ -2230,6 +2291,9 @@ impl Chcv8Weights {
                 };
                 (f0_vy, vo_vy, emo_post)
             };
+            if smooth_f0 {
+                smooth_f0_voiced_in_place(&mut f0_vy, &vo_vy);
+            }
             let (f0_vec, harm3) = build_multiscale_harm_guide(&f0_vy, &vo_vy, &self.mel_hz_lo, &self.df_hz_lo);
             let env = mat_apply_frames(&self.l_env, &m_s1, t_len, true);
             let mut hi_in = vec![0.0f32; t_len * self.n_hi];
@@ -2430,9 +2494,14 @@ impl Chcv8Weights {
             };
             (Vec::new(), m_s1_sh, env, hi)
         };
-        // For CJK (cavity_lang > 0), precompute exact x24 pitch guide right in Stage 1 so WebGPU skips draft Vocos!
-        let (cond_in, f0_vec, harm3) = if is_cjk && has_rfm {
-            let (f0_vy, vo_vy) = viterbi_yin_24k(&x24, t_len);
+        // For CJK or `FLAG_USE_X24_F0` (bit 5), precompute exact x24 pitch guide right in Stage 1 so WebGPU skips draft Vocos!
+        let use_x24_f0 = (self.flags & FLAG_USE_X24_F0) != 0;
+        let smooth_f0 = (self.flags & FLAG_SMOOTH_F0) != 0;
+        let (cond_in, f0_vec, harm3) = if (is_cjk || use_x24_f0) && has_rfm {
+            let (mut f0_vy, vo_vy) = viterbi_yin_24k(&x24, t_len);
+            if smooth_f0 {
+                smooth_f0_voiced_in_place(&mut f0_vy, &vo_vy);
+            }
             let (f0_v, h3) = build_multiscale_harm_guide(&f0_vy, &vo_vy, &self.mel_hz_lo, &self.df_hz_lo);
             let cin = if !skip_s1 {
                 let n_lo = self.n_lo;
@@ -2509,11 +2578,14 @@ impl Chcv8Weights {
         let y_draft = raw_head_to_pcm24(draft_raw_head, sess.t_len, sess.x24_len, None);
         let (f0_d, vo_d) = viterbi_yin_24k(&y_draft, sess.t_len);
         let emo_on = emo_active(sess.emo_id, sess.emo_intensity);
-        let (f0_vy, vo_vy) = if emo_on {
+        let (mut f0_vy, vo_vy) = if emo_on {
             fuse_emo_f0(&sess.x24_raw, &f0_d, &vo_d, &sess.voice_cond, sess.emo_id, sess.emo_intensity)
         } else {
             (f0_d, vo_d)
         };
+        if (self.flags & FLAG_SMOOTH_F0) != 0 {
+            smooth_f0_voiced_in_place(&mut f0_vy, &vo_vy);
+        }
         sess.emo_post = if emo_on && ((self.flags & FLAG_HAS_EMO_FILM) == 0 || sess.emo_id == 2) {
             build_emo_stft_post(sess.emo_id, sess.emo_intensity, &sess.x24_raw, &y_draft, sess.t_len, sess.seed)
         } else {

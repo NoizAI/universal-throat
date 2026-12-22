@@ -100,6 +100,8 @@ export class AudioEngine {
   private cavityVersion = 0;
   private cjkLoraWeightsSent: Uint8Array | null = null;
   private cjkLoraVersion = 0;
+  private zhCavityWeightsSent: Uint8Array | null = null;
+  private zhCavityVersion = 0;
   error: string | null = null;
 
   /** The human voice's clock now (s), extrapolated from the latest telemetry; null if none. */
@@ -186,6 +188,9 @@ export class AudioEngine {
         }
         if (this.cjkLoraWeightsSent) {
           this.speakClient.setCavityCjkLora(this.cjkLoraVersion, this.cjkLoraWeightsSent);
+        }
+        if (this.zhCavityWeightsSent) {
+          this.speakClient.setCavityZh(this.zhCavityVersion, this.zhCavityWeightsSent);
         }
       } catch (e) {
         console.warn("speak worker unavailable, falling back to AudioWorklet:", e);
@@ -423,6 +428,9 @@ export class AudioEngine {
     this.speakClient.setCavityWeights(this.cavityVersion, this.cavityWeightsSent);
     if (this.cjkLoraWeightsSent) {
       this.speakClient.setCavityCjkLora(this.cjkLoraVersion, this.cjkLoraWeightsSent);
+    }
+    if (this.zhCavityWeightsSent) {
+      this.speakClient.setCavityZh(this.zhCavityVersion, this.zhCavityWeightsSent);
     }
     this.speakClient.speak({
       streamId,
@@ -686,6 +694,17 @@ export class AudioEngine {
     this.cjkLoraVersion++;
     if (this.speakClient) {
       this.speakClient.setCavityCjkLora(this.cjkLoraVersion, bytes);
+    }
+  }
+
+  /** Load or clear optional dedicated native Mandarin `CHCV0008` acoustic cavity weights. */
+  setCavityZh(bytes: Uint8Array | null): void {
+    if (inPlugin) return;
+    if (bytes === this.zhCavityWeightsSent) return;
+    this.zhCavityWeightsSent = bytes;
+    this.zhCavityVersion++;
+    if (this.speakClient) {
+      this.speakClient.setCavityZh(this.zhCavityVersion, bytes);
     }
   }
 

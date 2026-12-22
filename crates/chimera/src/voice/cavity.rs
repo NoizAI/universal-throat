@@ -574,6 +574,7 @@ pub struct CausalWolaCavity {
     emo_intensity: f32,
     cavity_lang: u8,
     cjk_lora: Option<Arc<ChclWeights>>,
+    zh_cavity: Option<Arc<CavityWeights>>,
     text_spans: Vec<[f64; 17]>,
     span_cursor: usize,
 
@@ -919,6 +920,7 @@ impl CausalWolaCavity {
             emo_intensity: 0.0,
             cavity_lang: 0,
             cjk_lora: None,
+            zh_cavity: None,
             text_spans: Vec::new(),
             span_cursor: 0,
             v5_state: if (fs_out - 48_000.0).abs() <= 1.0 {
@@ -971,6 +973,12 @@ impl CausalWolaCavity {
         self.cjk_lora = lora;
     }
 
+    /// Attach or clear optional dedicated native Mandarin `CHCV0008` cavity weights (`cavity_lang == 1`).
+    /// Never consulted for English (`0`) or Japanese (`2`).
+    pub fn set_zh_cavity_weights(&mut self, zh: Option<Arc<CavityWeights>>) {
+        self.zh_cavity = zh;
+    }
+
     /// Replace the text spans and rewind the span cursor. Does not reset `sample_count`, so a
     /// continuous streaming clock stays aligned with audio that is already in flight.
     pub fn set_text_spans(&mut self, spans: &[[f64; 17]]) {
@@ -1020,10 +1028,20 @@ impl CausalWolaCavity {
 
     /// Run `CHCV0008` whole-phrase non-causal processing on raw 48 kHz FDTD audio (`sample-0` aligned).
     /// Returns `None` if `CHCV0008` is inactive (non-48 kHz, V2..V7 weights, `dsp_only` weights,
-    /// or `cavity_lang > 0` without loaded `CHCL0003` CJK LoRA weights).
+    /// or `cavity_lang > 0` without loaded native Mandarin or `CHCL0003` CJK LoRA weights).
     pub fn process_phrase_noncausal(&self, x48: &[f32], t0_sec: f64, seed: u32) -> Option<Vec<f32>> {
         if !self.is_noncausal_active() {
             return None;
+        }
+        if self.cavity_lang == 1 {
+            if let Some(zh_w8) = self.zh_cavity.as_ref().and_then(|w| w.v8.as_ref()) {
+                if zh_w8.has_cpu_weights() {
+                    return Some(zh_w8.process_phrase_48k_lang(
+                        x48, t0_sec, &self.voice_cond_vec, 0, 0.0, &self.text_spans, seed,
+                        0, None,
+                    ));
+                }
+            }
         }
         if self.cavity_lang > 0 && self.cjk_lora.is_none() {
             return None;
@@ -1049,6 +1067,14 @@ impl CausalWolaCavity {
         if !self.is_noncausal_active() {
             return None;
         }
+        if self.cavity_lang == 1 {
+            if let Some(zh_w8) = self.zh_cavity.as_ref().and_then(|w| w.v8.as_ref()) {
+                return zh_w8.gpu_stage1_prep(
+                    x48, t0_sec, &self.voice_cond_vec, 0, 0.0, &self.text_spans, seed,
+                    skip_s1, 0, None,
+                );
+            }
+        }
         if self.cavity_lang > 0 && !skip_s1 && self.cjk_lora.is_none() {
             return None;
         }
@@ -1065,6 +1091,11 @@ impl CausalWolaCavity {
         sess: &mut Chcv8GpuSession,
         draft_raw_head: &[f32],
     ) -> Result<(), String> {
+        if self.cavity_lang == 1 {
+            if let Some(zh_w8) = self.zh_cavity.as_ref().and_then(|w| w.v8.as_ref()) {
+                return zh_w8.gpu_stage2_from_draft_head(sess, draft_raw_head);
+            }
+        }
         let w8 = self.weights.v8.as_ref().ok_or_else(|| "CHCV0008 inactive".to_string())?;
         w8.gpu_stage2_from_draft_head(sess, draft_raw_head)
     }
@@ -1075,6 +1106,11 @@ impl CausalWolaCavity {
         sess: &Chcv8GpuSession,
         final_raw_head: &[f32],
     ) -> Result<Vec<f32>, String> {
+        if self.cavity_lang == 1 {
+            if let Some(zh_w8) = self.zh_cavity.as_ref().and_then(|w| w.v8.as_ref()) {
+                return zh_w8.gpu_stage3_finish(sess, final_raw_head);
+            }
+        }
         let w8 = self.weights.v8.as_ref().ok_or_else(|| "CHCV0008 inactive".to_string())?;
         w8.gpu_stage3_finish(sess, final_raw_head)
     }

@@ -263,6 +263,7 @@ struct SpokenPropagation {
     emotion_intensity: f32,
     cavity_lang: u8,
     cjk_lora: Option<Arc<super::cavity::ChclWeights>>,
+    zh_cavity: Option<Arc<CavityWeights>>,
     text_spans: Vec<[f64; 17]>,
 }
 
@@ -325,6 +326,7 @@ impl SpokenPropagation {
             emotion_intensity: 0.0,
             cavity_lang: 0,
             cjk_lora: None,
+            zh_cavity: None,
             text_spans: Vec::new(),
         }
     }
@@ -373,6 +375,7 @@ impl SpokenPropagation {
         let emo_int = self.emotion_intensity;
         let lang = self.cavity_lang;
         let cjk = self.cjk_lora.clone();
+        let zh = self.zh_cavity.clone();
         let fs_out = self.fs_out;
         let spans = if self.text_spans.is_empty() { None } else { Some(self.text_spans.clone()) };
         self.cavity = weights.map(|w| {
@@ -384,6 +387,7 @@ impl SpokenPropagation {
             }
             cav.set_cavity_lang(lang);
             cav.set_cjk_lora_weights(cjk);
+            cav.set_zh_cavity_weights(zh);
             if let Some(sp) = spans.as_deref() {
                 cav.set_text_spans(sp);
             }
@@ -403,6 +407,12 @@ impl SpokenPropagation {
         self.cjk_lora = lora.clone();
         if let Some(cav) = self.cavity.as_mut() {
             cav.set_cjk_lora_weights(lora);
+        }
+    }
+    fn set_zh_cavity_weights(&mut self, zh: Option<Arc<CavityWeights>>) {
+        self.zh_cavity = zh.clone();
+        if let Some(cav) = self.cavity.as_mut() {
+            cav.set_zh_cavity_weights(zh);
         }
     }
     fn set_cavity_voice_cond_full(&mut self, cond: CavityVoiceCond) {
@@ -1333,6 +1343,11 @@ impl HumanVoice {
     /// Attach or clear optional `CHCL0003` CJK LoRA acoustic cavity adapter weights.
     pub fn set_cjk_lora_weights(&mut self, lora: Option<Arc<super::cavity::ChclWeights>>) {
         self.propagation.set_cjk_lora_weights(lora);
+    }
+
+    /// Attach or clear optional dedicated native Mandarin `CHCV0008` cavity weights (`cavity_lang == 1`).
+    pub fn set_zh_cavity_weights(&mut self, zh: Option<Arc<CavityWeights>>) {
+        self.propagation.set_zh_cavity_weights(zh);
     }
 
     fn cavity_f0_hz(&self) -> f64 {

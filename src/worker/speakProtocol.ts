@@ -73,6 +73,7 @@ export type ToSpeakWorker =
   | { type: "cavityWeights"; version: number; bytes: Uint8Array | null }
   | { type: "cavityWeightsCpu"; version: number; bytes: Uint8Array }
   | { type: "cavityCjkLora"; version: number; bytes: Uint8Array | null }
+  | { type: "cavityZh"; version: number; bytes: Uint8Array | null }
   | ({ type: "speak" } & SpeakRequestPayload)
   | { type: "stop"; streamId: number };
 

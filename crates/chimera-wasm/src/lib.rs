@@ -350,6 +350,49 @@ pub unsafe extern "C" fn engine_set_cavity_cjk_lora(h: *mut Handle, ptr: *const 
     }
 }
 
+/// Load or clear optional dedicated native Mandarin `CHCV0008` cavity weights (`cavity-zh.chcv.gz` gunzipped).
+/// Returns 1 on success, 0 on parse failure.
+///
+/// # Safety
+/// `h` must be a live handle and `ptr[..len]` must be valid for reads when non-empty.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_set_cavity_zh(h: *mut Handle, ptr: *const u8, len: usize) -> u32 {
+    let h = handle!(h);
+    if ptr.is_null() || len == 0 {
+        h.engine.set_zh_cavity_weights(None);
+        return 1;
+    }
+    let slice = unsafe { core::slice::from_raw_parts(ptr, len) };
+    match chimera::voice::cavity::CavityWeights::from_bytes(slice) {
+        Ok(w) => {
+            h.engine.set_zh_cavity_weights(Some(w));
+            1
+        }
+        Err(_) => 0,
+    }
+}
+
+/// Load dedicated native Mandarin `CHCV0008` in DSP-only mode (for WebGPU execution).
+///
+/// # Safety
+/// `h` must be a live handle and `ptr[..len]` must be valid for reads when non-empty.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_set_cavity_zh_dsp_only(h: *mut Handle, ptr: *const u8, len: usize) -> u32 {
+    let h = handle!(h);
+    if ptr.is_null() || len == 0 {
+        h.engine.set_zh_cavity_weights(None);
+        return 1;
+    }
+    let slice = unsafe { core::slice::from_raw_parts(ptr, len) };
+    match chimera::voice::cavity::CavityWeights::from_bytes_dsp_only(slice) {
+        Ok(w) => {
+            h.engine.set_zh_cavity_weights(Some(w));
+            1
+        }
+        Err(_) => 0,
+    }
+}
+
 /// Select active cavity language (`0` = English bit-identical, `1` = Mandarin, `2` = Japanese).
 ///
 /// # Safety

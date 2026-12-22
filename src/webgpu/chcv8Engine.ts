@@ -197,6 +197,11 @@ export class Chcv8WebGpuEngine {
     return this.parsed.s1 !== null;
   }
 
+  /** True when the CHCV0008 blob sets header bit `FLAG_USE_X24_F0` (`1 << 5`), skipping draft Vocos. */
+  get useX24F0(): boolean {
+    return (this.parsed.flags & 32) !== 0;
+  }
+
   get hasCjkLora(): boolean {
     return this.cjkLora !== null && this.cjkPacked !== null;
   }
@@ -1322,6 +1327,104 @@ export class Chcv8WebGpuEngine {
       chcl.applyDefog,
       chcl.rfmSteps,
     );
+  }
+
+  /** Single-pass native `S1 + RFM + SymVocos` using precomputed `x24` F0 (`flags & 8`, skips draft Vocos). */
+  async runSinglePassS1RfmVocos(
+    uPadded: Float32Array,
+    melRaw: Float32Array,
+    f0Vec: Float32Array,
+    harm3: Float32Array,
+    r0: Float32Array,
+    tLen: number,
+  ): Promise<Float32Array> {
+    const s1 = this.parsed.s1;
+    const rfm = this.parsed.rfm;
+    if (!s1 || !rfm) {
+      throw new Error("CHCV0008 single-pass S1+RFM unavailable");
+    }
+    if (this.activeCjkLang !== -1 || this.activeCjkBank !== -1) {
+      this.applyCjkBank(0, false);
+    }
+
+    const s = this.ensureScratch(tLen);
+    const tPad = tLen + 6;
+    const tH = tLen + 2;
+    const nLo = rfm.nLo;
+    const nEl = tLen * nLo;
+
+    this.device.queue.writeBuffer(s.uPadded, 0, uPadded, 0, tPad * s1.uDim);
+    this.device.queue.writeBuffer(s.melRaw, 0, melRaw, 0, tLen * N_MELS);
+    this.device.queue.writeBuffer(s.f0Buf, 0, f0Vec, 0, tLen * 4);
+    this.device.queue.writeBuffer(s.harm3, 0, harm3, 0, tLen * 3 * nLo);
+    this.device.queue.writeBuffer(s.rBuf, 0, r0, 0, nEl);
+    this.uniformSlot = 0;
+
+    {
+      const startSlot = this.uniformSlot;
+      const enc = this.device.createCommandEncoder({ label: "chcv8.s1SinglePass" });
+      const pass = enc.beginComputePass({ label: "pass.s1SinglePass" });
+
+      this.encConv1d(pass, s1.inConv, 1, tPad, s.uPadded, s.bufB, s.bufD, tH);
+      this.encLn(pass, s1.inLn, 1, tH, s.bufD, s.bufA, NO_TMOD, EPS_1E5_BITS);
+
+      if (s1.ext) {
+        this.encLn(pass, s1.ext.bwdLn, 1, tLen, s.bufA, s.bufB);
+        this.encUniGru(pass, s1.ext.bwdGru0, tLen, s.bufB, s.bufC, s.bufD, false, true);
+        this.encUniGru(pass, s1.ext.bwdGru1, tLen, s.bufD, s.bufC, s.bufE, false, true);
+      }
+
+      this.encUniGru(pass, s1.fwdGru0, tH, s.bufA, s.bufC, s.bufD, false, false);
+      this.encUniGru(pass, s1.fwdGru1, tH, s.bufD, s.bufC, s.bufA, true, false);
+
+      if (s1.ext) {
+        const uBwd = this.pushU([tH, tLen, s1.d, s1.ext.bwdGammaOff]);
+        pass.setPipeline(this.pipeS1AddBwdGamma);
+        pass.setBindGroup(0, this.bgAux(s.bufE, s.bufB, s.bufC, s.bufA, s.bufD), [uBwd]);
+        pass.dispatchWorkgroups(ceilDiv(tH * s1.d, 256), 1, 1);
+      }
+
+      for (let bi = 0; bi < s1.baseBlocks.length; bi++) {
+        this.encConvNeXt(pass, s1.baseBlocks[bi], 1, tH, s.bufA, s.bufB, s.bufC, NO_TMOD);
+      }
+      this.encLn(pass, s1.outLn, 1, tLen, s.bufA, s.bufB, NO_TMOD);
+      this.encGemm(pass, s1.outProj, tLen, s.bufB, s.bufE, 0, 0);
+
+      const nMelEl = tLen * N_MELS;
+      if (s1.ext) {
+        for (let bi = 0; bi < s1.ext.symBlocks.length; bi++) {
+          this.encConvNeXt(pass, s1.ext.symBlocks[bi], 1, tH, s.bufA, s.bufB, s.bufC, NO_TMOD);
+        }
+        this.encLn(pass, s1.ext.symOutLn, 1, tLen, s.bufA, s.bufB, NO_TMOD);
+        this.encGemm(pass, s1.ext.symOutProj, tLen, s.bufB, s.bufC, 0, 0);
+        const uDelta = this.pushU([nMelEl, 1, NO_TMOD, 0]);
+        pass.setPipeline(this.pipeS1MelDelta);
+        pass.setBindGroup(0, this.bgAux(s.melRaw, s.bufE, s.bufC, s.mS1, s.bufD), [uDelta]);
+        pass.dispatchWorkgroups(ceilDiv(nMelEl, 256), 1, 1);
+      } else {
+        const uDelta = this.pushU([nMelEl, 0, NO_TMOD, 0]);
+        pass.setPipeline(this.pipeS1MelDelta);
+        pass.setBindGroup(0, this.bgAux(s.melRaw, s.bufE, s.bufC, s.mS1, s.bufD), [uDelta]);
+        pass.dispatchWorkgroups(ceilDiv(nMelEl, 256), 1, 1);
+      }
+      {
+        const uDct = this.pushU([tLen, s1.mDctOff, s1.lEnvOff, 0]);
+        pass.setPipeline(this.pipeS1DctEnv);
+        pass.setBindGroup(0, this.bgAux(s.mS1, s.bufA, s.bufB, s.bufD, s.envMel), [uDct]);
+        pass.dispatchWorkgroups(ceilDiv(nMelEl, 256), 1, 1);
+      }
+      {
+        const uDt = this.pushU([tLen, f32Bits(this.parsed.dtSharp), 0, 0]);
+        pass.setPipeline(this.pipeS1DtSharp);
+        pass.setBindGroup(0, this.bgAux(s.bufD, s.bufA, s.bufB, s.mS1Sh, s.bufE), [uDt]);
+        pass.dispatchWorkgroups(ceilDiv(nMelEl, 256), 1, 1);
+      }
+      pass.end();
+      this.flushUniforms(startSlot);
+      this.device.queue.submit([enc.finish()]);
+    }
+
+    return this.executeRfmAndFinalVocos(rfm, s, tLen, true, 0, 0);
   }
 
   private executeRfmAndFinalVocos(

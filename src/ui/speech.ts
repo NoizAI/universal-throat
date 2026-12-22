@@ -393,10 +393,12 @@ export function speakPhrases(
     activeBodyOverride = null;
   }
   const cjkLang = o.cavityLang ?? 0;
-  const useCjkCavity = cjkLang > 0 && useSpokenVoice && g2p.cavityBytes !== null && g2p.cjkLoraBytes !== null;
+  const useNativeZhCavity = cjkLang === 1 && useSpokenVoice && g2p.cavityBytes !== null && g2p.zhCavityBytes !== null;
+  const useCjkCavity = useNativeZhCavity || (cjkLang > 0 && useSpokenVoice && g2p.cavityBytes !== null && g2p.cjkLoraBytes !== null);
   engine.setCavityLang?.(useCjkCavity ? cjkLang : 0);
   if (g2p.cavityBytes) engine.setCavityWeights?.(g2p.cavityBytes);
   if (g2p.cjkLoraBytes) engine.setCavityCjkLora?.(g2p.cjkLoraBytes);
+  if (g2p.zhCavityBytes) engine.setCavityZh?.(g2p.zhCavityBytes);
   engine.setSpokenEnglish(useSpokenVoice);
   const emoInt = o.emotionIntensity ?? st.emotionIntensity;
   const emoActive = applyWordTuning && !!o.emotion && o.emotion !== "neutral" && emoInt > 1e-4;
@@ -461,7 +463,7 @@ export function speakPhrases(
     segments: plan.segments,
     end: plan.end,
     srcSpans: plan.srcSpans,
-    cavitySpans: useCjkCavity ? [] : plan.cavitySpans,
+    cavitySpans: (useCjkCavity && !useNativeZhCavity) ? [] : plan.cavitySpans,
     ...(chcv8ApplyUrl ? { chcv8ApplyUrl } : {}),
   };
   const id = engine.scheduleSpeech ? engine.scheduleSpeech(payload) : engine.schedule(payload);
@@ -530,6 +532,7 @@ export async function speakText(text: string, o: { ipa: boolean; lang?: SpeakLan
     if (st.spokenProfile) {
       await Promise.all([
         g2p.loadProsodyFor(st.modelPrecision).catch(() => {}),
+        g2p.loadZhCavity().catch(() => null),
         g2p.loadCjkCavityLora().catch(() => null),
         zh.loadProsody().catch(() => {}),
       ]);
