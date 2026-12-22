@@ -1574,11 +1574,10 @@ impl ZhProsodyModel {
                         cav_seg_info.push((i, 1, last, 0.0));
                         glide_sub = 0.016;
                     } else if matches!(rem_ipa, "əɝ" | "aɝ" | "ɤ" | "a" | "ɑ" | "aɪ" | "aʊ̠" | "əʊ̠" | "ə")
-                        && k > 0
-                        && (!is_v2 || syls[i - 1].word_end)
+                        && (!is_v2 || k == 0 || syls[i - 1].word_end || syls[i - 1].coda.is_some())
                     {
                         let mut gs = Segment::new("ʔ");
-                        let gd = if is_v2 { 0.010 } else { 0.014 };
+                        let gd = if is_v2 { 0.022 } else { 0.014 };
                         gs.dur = Some(gd);
                         on_total += gd;
                         segs.push(gs);
@@ -1626,7 +1625,15 @@ impl ZhProsodyModel {
                     }
                     let cd = coda_d_opt.unwrap_or(0.0);
                     let raw_nuc = pred_syl_v2 - 0.72 * on_total - 0.75 * cd;
-                    let n_max = if t == 5 { 0.128 } else if is_diph { 0.248 } else { 0.200 };
+                    let n_max = if t == 5 {
+                        0.128
+                    } else if is_diph {
+                        0.242
+                    } else if t == 4 && !last {
+                        0.155
+                    } else {
+                        0.195
+                    };
                     (raw_nuc * nuc_mul).clamp(n_min, n_max)
                 } else {
                     let base_d = if t == 5 {
@@ -1660,13 +1667,17 @@ impl ZhProsodyModel {
                         raw_lex[2],
                     ];
                     let decl_st = 0.78 - 2.05 * pos_frac;
+                    let nn_mean: f64 = (0..5).map(|r| f0_p[i][r] as f64).sum::<f64>() * 0.2;
                     let mut out5 = [0.0f64; 5];
                     for r in 0..5 {
                         if is_v3 {
-                            // CHCZ0003 PLBERT-distilled Hanzi continuous 5-pt F0 (94% direct neural + 6% anchor)
-                            let nn = f0_p[i][r] as f64;
+                            // CHCZ0003 PLBERT-distilled Hanzi continuous 5-pt F0 with gentle intra-syllable
+                            // tone-slope reinforcement (1.14x) + 16% canonical lexical tone anchor so Tone 2/4
+                            // stay crisp through smooth-F0 cavity rendering.
+                            let nn_raw = f0_p[i][r] as f64;
+                            let nn = nn_mean + 1.14 * (nn_raw - nn_mean);
                             let lx = lex5[r] * 1.00 + decl_st;
-                            out5[r] = (0.94 * nn + 0.06 * lx).clamp(-8.5, 9.5);
+                            out5[r] = (0.84 * nn + 0.16 * lx).clamp(-8.5, 9.5);
                         } else {
                             // CHCZ0002 continuous neural 5-pt F0 (86%) + light lexical tone anchor (14%)
                             let nn = (f0_p[i][r] as f64) * if female { 1.08 } else { 0.96 };
