@@ -1036,3 +1036,96 @@ fn refine_english_phrases_merges_smooth_flat_cuts_and_guards_obstruent_clusters(
     assert_eq!(ref_h.len(), raw_h.len(), "heavy-subject Continuation break must remain intact");
     assert_eq!(ref_h[0].intonation, Intonation::Continuation);
 }
+
+#[test]
+fn chsm0001_semantic_encoder_modulates_statements_and_unlocks_question_non_f0() {
+    use chimera::phonetics::semantic::SemanticModel;
+    use std::sync::Arc;
+
+    let (mut model, g2p) = load_model_and_g2p();
+    let sem_raw = load_gzip("public/data/sem-en.chsm.gz");
+    let sem = Arc::new(SemanticModel::from_bytes(&sem_raw).expect("parse CHSM0001"));
+    assert_eq!(model.prosody_sem_dim(), 72, "shipped ProsodyBrainV5 must use sem_dim=72");
+    model.set_semantic_model(Some(sem));
+    assert!(model.has_semantic_model());
+
+    let cfg = ProsodyConfig::default();
+
+    // 1. Statement: semantic encoder changes planned F0/duration deterministically vs no-semantic fallback.
+    let stmt = "I didn't say he stole the money, I said he borrowed it.";
+    let phrases_s = g2p.to_phrases(stmt);
+    let inputs_s: Vec<PhraseInput> = phrases_s
+        .iter()
+        .map(|p| PhraseInput { segments: p.segments.clone(), intonation: Some(p.intonation), pause: Some(p.pause) })
+        .collect();
+    let base_s = plan_phrases(
+        &inputs_s,
+        &PlanOptions { body: BodyMix::FEMALE, t0: 0.05, f0: Some(193.0), rate: Some(1.06), english_speech: true, ..Default::default() },
+    );
+    let mut plan_with_sem = base_s.clone();
+    let mut plan_with_sem_2 = base_s.clone();
+    assert!(model.apply_english_prosody(&phrases_s, &mut plan_with_sem, true, 193.0, false, &cfg));
+    assert!(model.apply_english_prosody(&phrases_s, &mut plan_with_sem_2, true, 193.0, false, &cfg));
+    assert_eq!(plan_with_sem.gestures.len(), plan_with_sem_2.gestures.len());
+    for (a, b) in plan_with_sem.gestures.iter().zip(plan_with_sem_2.gestures.iter()) {
+        assert_eq!(a.t0.to_bits(), b.t0.to_bits(), "CHSM0001 planning must be bit-deterministic");
+    }
+
+    // 2. Question: with CHSM0001 attached, non-F0 duration/breath/art/src unlock while preserving rule F0.
+    let q = "Wait, are you telling me nobody locked the studio door last night?";
+    let phrases_q = g2p.to_phrases(q);
+    let inputs_q: Vec<PhraseInput> = phrases_q
+        .iter()
+        .map(|p| PhraseInput { segments: p.segments.clone(), intonation: Some(p.intonation), pause: Some(p.pause) })
+        .collect();
+    let base_q = plan_phrases(
+        &inputs_q,
+        &PlanOptions { body: BodyMix::FEMALE, t0: 0.05, f0: Some(193.0), rate: Some(1.06), english_speech: true, ..Default::default() },
+    );
+    let mut plan_q = base_q.clone();
+    assert!(
+        model.apply_english_prosody(&phrases_q, &mut plan_q, true, 193.0, false, &cfg),
+        "CHSM0001 must unlock non-F0 prosody/articulation on questions"
+    );
+    assert!(
+        !plan_q.gestures.iter().any(|g| g.label_str() == "ctrl-f0"),
+        "question F0 must stay guarded so rising question intonation is preserved"
+    );
+    assert!(!plan_q.src_spans.is_empty(), "question must receive glottal source dynamics");
+
+    // Without CHSM0001 attached, legacy question guard still holds.
+    model.set_semantic_model(None);
+    let mut plan_q_legacy = base_q;
+    assert!(
+        !model.apply_english_prosody(&phrases_q, &mut plan_q_legacy, true, 193.0, false, &cfg),
+        "without CHSM0001 attached, legacy question guard must remain active"
+    );
+}
+
+#[test]
+fn chcf0002_flags64_sem_gate_zero_init_identity_and_pause_scope() {
+    use chimera::phonetics::semantic::SemanticModel;
+    use std::sync::Arc;
+
+    let (mut base, g2p) = load_model_and_g2p();
+    let sem_raw = load_gzip("public/data/sem-en.chsm.gz");
+    let sem = Arc::new(SemanticModel::from_bytes(&sem_raw).expect("parse CHSM0001"));
+    base.set_semantic_model(Some(sem.clone()));
+
+    let long_line = "The engineer who designed the new turbine walked across the courtyard before the rain started falling.";
+    let phrases = g2p.to_phrases_raw(long_line);
+    let sem64_raw = sem.encode_english_phrases_raw(&phrases);
+    assert!(!sem64_raw.is_empty());
+
+    let (cat, cont, flat) = chimera::phonetics::conformer::encode_english_phrases(&phrases, &Plan::default(), true);
+    assert_eq!(sem64_raw.len(), flat.len(), "raw semantic length must align 1-to-1 with encoded segments");
+
+    // Verify `predict_pause_encoded_with_sem` runs deterministically and active `flags & 64` SemGate modulates HeadPause.
+    let p_no_sem = base.predict_pause_encoded(&cat, &cont).expect("base HeadPause");
+    let p_with_sem = base.predict_pause_encoded_with_sem(&cat, &cont, Some(&sem64_raw)).expect("sem HeadPause");
+    assert_eq!(p_no_sem.len(), flat.len());
+    assert!(base.has_sem_gate(), "shipped CHCF0002 must carry flags&64 SemGate");
+    let p_with_sem_2 = base.predict_pause_encoded_with_sem(&cat, &cont, Some(&sem64_raw)).expect("sem HeadPause 2");
+    assert_eq!(p_with_sem, p_with_sem_2, "SemGate pause prediction must be bit-deterministic");
+    assert_ne!(p_no_sem, p_with_sem, "active flags&64 SemGate must modulate HeadPause when CHSM0001 is attached");
+}

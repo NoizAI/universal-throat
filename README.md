@@ -20,8 +20,8 @@ A first-principles physical vocal tract in **Rust, WASM SIMD128 & WebGPU** — s
 <br />
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE)
-[![UTMOST qMOS](https://img.shields.io/badge/UTMOST%20qMOS-4.202-10b981.svg)](#benchmarks)
-[![EN WER](https://img.shields.io/badge/EN%20WER-1.50%25-10b981.svg)](#benchmarks)
+[![Official UTMOSv2](https://img.shields.io/badge/UTMOSv2-3.693%20(Seed%203.636)-10b981.svg)](#benchmarks)
+[![Seed-TTS-Eval EN](https://img.shields.io/badge/Seed--TTS--Eval%20EN%20WER-2.41%25%20(2.09%25%20norm)-10b981.svg)](#benchmarks)
 [![Audio Thread](https://img.shields.io/badge/Audio%20Thread-0%20Alloc%20%7C%2016--96%20kHz-3b82f6.svg)](#benchmarks)
 
 </div>
@@ -126,29 +126,32 @@ cargo run --release -p chimera --example bench
 <a id="benchmarks"></a>
 ## Benchmarks
 
-Measured end-to-end at 48 kHz on production Rust (`CHCF0010` + `ProsodyBrainV5` + `CHCV0008` + `EMOF0001-Gold` + `CHCL0003`) with **0.00 MOS/UTMOS loss in training** and zero eval leakage.
+Measured end-to-end at 48 kHz on production Rust (`CHCF0002` + `ProsodyBrainV6` + `CHSM0001` + `flags & 64` `SemGate` + `CHCV0008` `soup_v3_v4s500` + `EMOF0001-Gold` + native ZH/JA cavities) with **0.00 MOS/UTMOS/UTMOSv2 loss in training** and zero eval leakage.
 
 | Metric | Result | Notes |
 | :--- | :---: | :--- |
-| **EN 80-Clip Official UTMOST `qMOS` / WER** | **4.202** *(Fem 4.313)* / **1.50%** | `whisper-small.en` (1.00% excl. `50/fifty`, `smokey/smoky`) |
+| **EN 80-Clip Deterministic `UTMOSv2` / WER** | **3.693** *(F 3.703 / M 3.683)* / **1.66%** | `+0.060` vs pre-sprint (real studio `ORACLE_24 = 3.827`); `expr40 3.639 / 0.62% WER` |
+| **Official `Seed-TTS-Eval EN` (1,088 utts)** | **2.413% WER** *(2.091% norm)* · **3.636 `UTMOSv2`** | `openai/whisper-large-v3` (M `2.23% / 1.85%`), **81.4%** perfect · `UTMOST 4.070 / eMOS 4.328` |
+| **6 English Cloned Presets (`PRE6`, Unseen `VAL12`)** | **3.532 `UTMOSv2`** · **3.868 `UTMOST`** · **1.07% WER** | `+0.069` 18-sent `UTMOSv2` (`DEV6 3.548 / 3.873`; `FC 3.498 / 3.973`) |
 | **ZH / JA `CHCL0003` Blind A/B vs Plan A** | **16–0–0 Sweep** · **1.30% ZH CER** | EN bit-identical SHA-256 with/without LoRA |
 | **Voice Cloning (6 Studio Speakers, Unseen)** | **97.2% Top-1 ID** · `~700 B` | vs `30.6%` default · `0.8103` WavLM-SV · `100%` Sex Acc |
 | **CSD 50-Song Singing (Pure FDTD)** | **0.557** *(0 missed notes)* | Real Singer: `0.00` (cavity bypassed) |
-| **Real-Time Engine Contract** | **0 B alloc** · **~16.8–36%** 1-core | `16–96 kHz` stable · 159 Bun tests (267,376 assertions) |
+| **Real-Time Engine & Footprint** | **0 B alloc** · **54.6 MB total EN** (`< 60 MB`) | `16–96 kHz` stable · `prosody-en.chcf.gz` **44.57 MB** (`q8`) + `sem-en.chsm.gz` **8.14 MB** |
 
 <details>
 <summary><strong>Full Benchmark Tables &amp; Engineering Guarantees</strong></summary>
 
 <br />
 
-### 1. English Spoken Quality, Expressive Emotions & CJK LoRA
+### 1. English Spoken Quality, Seed-TTS-Eval EN, Cloned Presets & CJK
 
-| Suite | Metric | Previous (`CHCV0002`) | **Current (`CHCV0008` + `EMOF0001` + `CHCL0003`)** | Notes |
+| Suite | Metric | Previous (`CHCV0002` / Pre-Sprint) | **Current (`CHSM0001` + `ProsodyBrainV6` + `CHCV0008` `soup_v3_v4s500`)** | Notes |
 | :--- | :--- | :---: | :---: | :--- |
-| **80-Clip Official UTMOST (`sentences.tsv`)** | `qMOS` (ALL80 / Fem40 / Mal40 / Held) | `3.822` *(TSP-36)* | **4.202 / 4.313 / 4.092 / 4.250** | Exact-Rust 3-band E2E RFM soup + Mel de-fog |
-| **16-Clip Official UTMOST** | `qMOS` (ALL16 / Fem8 / MNat / Pre6 / MinP) | — | **4.199 / 4.296 / 4.110 / 4.100 / 3.973** | Neural phrasing + Phase 5B articulation |
-| **80-Clip EN Intelligibility** | `whisper-small.en` WER | `2.657%` *(Seed)* | **1.50%** *(F 1.33%, M 1.66%)* | 1.00% excl. `50/fifty` & `smokey/smoky` |
-| **5-Emotion `EMOF0001-Gold`** | Mean / Neutral / Angry / Happy / Sad / Surprise `qMOS` | — | **3.985** (`4.265 / 3.993 / 3.949 / 3.858 / 3.859`) | 137.6 KB FP16 FiLM, 0–150% intensity, bit-exact Neutral |
+| **80-Clip EN (`sentences.tsv`)** | Deterministic **`UTMOSv2`** (ALL80 / F40 / M40 / Held) | `3.6329` *(pre-sprint)* | **3.6928 / 3.7029 / 3.6827 / 3.6472** | **`+0.0599`** vs pre-sprint (real studio `ORACLE_24 = 3.8274`); `UTMOST 4.1868` (`4.2117` R1) · `WER 1.66%` |
+| **40-Clip Unseen Expressive (`expr40`)** | Deterministic **`UTMOSv2`** / `whisper-small.en` WER | `3.5917` / `0.83%` | **3.6390** / **0.62%** *(3/484)* | **`+0.0473`** `UTMOSv2` · `-25%` WER on unseen expressive sentences |
+| **Official `Seed-TTS-Eval EN` (1,088 utts)** | `whisper-large-v3` WER (Official Mean / Corpus / Norm) | `2.657%` / `2.575%` *(M2)* | **2.413% / 2.397% / 2.091%** *(M `2.23% / 1.85%`)* | **81.43%** perfect (`250/11,943` norm); full 1,088-clip **`UTMOSv2 3.6357`** · `UTMOST 4.0704 / eMOS 4.3282` |
+| **6 English Cloned Studio Presets (`PRE6`)** | `UTMOSv2` / `UTMOST` (`DEV6` 36 · unseen `VAL12` 72) | `3.4224 / 3.8429` *(DEV6)* | **3.5477 / 3.8733** *(DEV6)* · **3.5315 / 3.8675** *(VAL12)* | `ML/MF/MH/FI/FA/FC` physical preset opt (`+0.0686` 18-sent v2; `FC 3.498 / 3.973`, `1.07%` WER) |
+| **5-Emotion `EMOF0001-Gold`** | `EMO5` (40 clips) `UTMOST` / `UTMOSv2` | `3.4132 / 3.3557` | **3.4070 / 3.3593** *(Neutral `3.979 / 3.603`)* | 137.6 KB FP16 FiLM, 0–150% intensity, bit-exact Neutral |
 | **Mandarin (`CHCL0003` CJK LoRA)** | Blind A/B vs Plan A (`Nat / Fid / Pron`) · CER · SHEET | Plan A `3.95 / 4.33 / 6.26` | **8–0–0 Sweep** (`4.45 / 5.15 / 6.45`) · **1.30% CER** · **4.0607** | +0.50 Nat / +0.82 Fid; EN bit-identical |
 | **Japanese (`CHCL0003` CJK LoRA)** | Blind A/B vs Plan A (`Nat / Fid / Pron`) · SHEET | Plan A `4.64 / 4.77 / 6.92` | **8–0–0 Sweep** (`5.79 / 6.25 / 7.30`) · **4.1090** | +1.15 Nat / +1.48 Fid; 4 curated JA presets |
 | **CSD 50-Song Singing (Pure FDTD)** | Composite Distance (↓) | `0.557` | **0.557** *(0 missed notes)* | Real Singer: `0.00` (cavity bypassed) |
@@ -173,7 +176,7 @@ Voices can be cloned purely as **87-parameter physical vocal-tract anatomy (~700
 | Property | Measured Value | Enforced By |
 | :--- | :--- | :--- |
 | **WASM Engine Binary** | **SIMD128 Release** (`chimera.wasm`, `RUSTFLAGS="-C target-feature=+simd128"`) | `bun run wasm` |
-| **Offline Pure-Rust Assets** | `prosody-en.chcf.gz` (**76.3 MiB**, `CHCF0010` + `ProsodyBrainV5` + `CHCV0008` + `EMOF0001-Gold` + `CHCV0004`) + `cavity-cjk-lora.chcl.gz` (**7.15 MiB**, `CHCL0003`) + `g2p-en.chgp.gz` (**1.00 MB**) + 90 KB POS | Pure-Rust / WebGPU in Web Worker; 0-alloc AudioWorklet |
+| **Offline Pure-Rust Assets** | `prosody-en.chcf.gz` (**44.57 MB**, INT8 `q8`: `CHCF0002` + `ProsodyBrainV6` + `flags & 64` `SemGate` + `CHCV0008` `soup_v3_v4s500` + `EMOF0001-Gold` + `CHCV0004`) + `sem-en.chsm.gz` (**8.14 MB**, `CHSM0001`) + `g2p-en.chgp.gz` (**1.03 MB**) + `cmudict.txt.gz` (**0.87 MB**) = **54.6 MB total EN** (`< 60 MB`) · `cavity-cjk-lora.chcl.gz` (**7.15 MiB**) | Pure-Rust / WebGPU in Web Worker; 0-alloc AudioWorklet |
 | **Real-Time FDTD CPU Load** *(1 core, 128-sample block)* | **~34–36%** (`os=2`, 96 kHz FDTD) / **~16.8%** (`os=1`) | `cargo run --release --example bench` |
 | **Audio-Thread Heap Allocations** | **0 bytes** | `cargo test --test core_alloc` & `realtime` |
 | **Sample-Rate Stability** | **16 kHz – 96 kHz** (zero NaN, even Bluetooth headsets) | `cargo test --test engine the_voice_holds` |
@@ -190,7 +193,7 @@ Voices can be cloned purely as **87-parameter physical vocal-tract anatomy (~700
 flowchart LR
     subgraph Frontends["Control & Articulatory Front-Ends (Off Audio Thread)"]
         Text["Text / IPA / Lyrics\nEN · ZH · JA · TR · FI · KO · RU"]
-        Prosody["Pure-Rust CHCF0010 + ProsodyBrainV5 + CHCV0008 + EMOF0001-Gold\n+ CHCL0003 CJK LoRA + CHGP0001 G2P (1.00 MB) + 90 KB POS"]
+        Prosody["Pure-Rust CHCF0002 + ProsodyBrainV6 (sem_dim=72) + CHSM0001 (8.14 MB)\n+ flags&64 SemGate + CHCV0008 + EMOF0001-Gold + CHGP0001 G2P (1.00 MB)"]
         Clone["Voice Cloner\n10 s Audio → 87-dim .voice.json (~700 B) + optional 24 kHz CHCV8"]
         Live["3D CT Cutaway / MIDI / Beatbox"]
     end
@@ -241,7 +244,7 @@ Solved directly in CGS fluid mechanics ($\rho = 1.14\times 10^{-3}\,\text{g/cm}^
 
 ### Repository Map
 
-- `crates/chimera/` — Core zero-allocation Rust FDTD vocal-tract engine, sources, anatomy, phonetics, pure-Rust `CHCF0010`/`ProsodyBrainV5`/`CHGP0001`, `CHCV0008` RFM/Vocos-24k, `EMOF0001-Gold`, and `CHCL0003` CJK LoRA
+- `crates/chimera/` — Core zero-allocation Rust FDTD vocal-tract engine, sources, anatomy, phonetics, pure-Rust `CHCF0002`/`ProsodyBrainV6`/`CHSM0001`/`CHGP0001`, `CHCV0008` `soup_v3_v4s500` RFM/Vocos-24k, `EMOF0001-Gold`, and `CHCL0003` CJK LoRA
 - `crates/chimera-wasm/` — WebAssembly SIMD128 C-ABI bridge for the Speak Web Worker and AudioWorklet
 - `crates/chimera-cli/` — Native offline renderer, batch render daemon, diagnostics, and vowel/consonant calibration
 - `crates/chimera-plugin/` — Cross-platform CLAP, VST3, and AU DAW instrument plugin

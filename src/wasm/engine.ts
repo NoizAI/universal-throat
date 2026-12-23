@@ -4,7 +4,7 @@
  * after `initChimera()` has resolved (main.tsx does this before loading any UI module): the
  * constants below are read from the engine when this module loads.
  */
-import { call, loadEnProsodyBytes } from "./chimera.ts";
+import { call, loadEnProsodyBytes, loadEnSemanticBytes } from "./chimera.ts";
 import { CREATURE_VISUALS } from "../ui/creatureVisuals.ts";
 import type {
   ArticKey, ArticSpec, BeatPreset, BodyMix, BeatSound, BeatStep, CreatureDef, CreatureTelemetry, DemoSong, Gesture, HumanArtic, HumanBody,
@@ -192,6 +192,8 @@ export class EnglishG2P {
   private isNeuralG2pLoaded = false;
   private prosodyLoading: Promise<void> | null = null;
   private isProsodyLoaded = false;
+  private semanticLoading: Promise<void> | null = null;
+  private isSemanticLoaded = false;
   private _prosodyPrecision: ModelPrecision | null = null;
   private _loadingPrecision: ModelPrecision | null = null;
   private _prosodyLoadSeq = 0;
@@ -205,6 +207,10 @@ export class EnglishG2P {
     return this.isProsodyLoaded;
   }
 
+  get semanticLoaded(): boolean {
+    return this.isSemanticLoaded;
+  }
+
   get prosodyPrecision(): ModelPrecision | null {
     return this._prosodyPrecision;
   }
@@ -214,12 +220,14 @@ export class EnglishG2P {
   }
 
   /** Load the gzipped dictionary ("word\tPHONES" lines) and, if hosted alongside it, the pure-Rust
-   *  English neural OOV G2P (`g2p-en.chgp.gz`) and prosody controller (`prosody-en.chcf.gz`).
+   *  English neural OOV G2P (`g2p-en.chgp.gz`), prosody controller (`prosody-en.chcf.gz`), and
+   *  neural semantic encoder (`sem-en.chsm.gz`).
    *  Missing neural weights fall back quietly to rule-based LTS / planning. */
   load(
     url = `${DATA_BASE}cmudict.txt.gz`,
     prosodyUrl = `${DATA_BASE}prosody-en.chcf.gz`,
     neuralG2pUrl = `${DATA_BASE}g2p-en.chgp.gz`,
+    semanticUrl = `${DATA_BASE}sem-en.chsm.gz`,
   ): Promise<void> {
     const dictDone = this.isLoaded
       ? Promise.resolve()
@@ -232,7 +240,8 @@ export class EnglishG2P {
         ));
     const neuralDone = this.loadNeuralG2p(neuralG2pUrl).catch(() => {});
     const prosodyDone = this.loadProsody(prosodyUrl).catch(() => {});
-    return Promise.all([dictDone, neuralDone, prosodyDone]).then(() => undefined);
+    const semanticDone = this.loadSemantic(semanticUrl).catch(() => {});
+    return Promise.all([dictDone, neuralDone, prosodyDone, semanticDone]).then(() => undefined);
   }
 
   /** Load the gzipped pure-Rust CHGP0001 neural OOV G2P weights into WASM. */
@@ -309,6 +318,31 @@ export class EnglishG2P {
     this._prosodyLoadSeq++;
     this._cavityBytes = null;
     this.prosodyLoading = null;
+  }
+
+  /** Load the gzipped pure-Rust CHSM0001 neural semantic encoder weights into WASM. */
+  loadSemantic(url = `${DATA_BASE}sem-en.chsm.gz`): Promise<void> {
+    if (this.isSemanticLoaded) return Promise.resolve();
+    if (this.semanticLoading) return this.semanticLoading;
+    this.semanticLoading = fetchGzBytes(url).then(
+      (bytes) => this.setSemanticBytes(bytes),
+      (e) => {
+        this.semanticLoading = null;
+        throw e;
+      },
+    );
+    return this.semanticLoading;
+  }
+
+  setSemanticBytes(bytes: Uint8Array): void {
+    loadEnSemanticBytes(bytes);
+    this.isSemanticLoaded = true;
+  }
+
+  clearSemantic(): void {
+    call("enSemanticClear");
+    this.isSemanticLoaded = false;
+    this.semanticLoading = null;
   }
 
   private _cjkLoraBytes: Uint8Array | null = null;

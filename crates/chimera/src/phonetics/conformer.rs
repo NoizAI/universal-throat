@@ -8,6 +8,7 @@ use crate::control::score::{ControlKey, Gesture, GestureScore, Targets};
 use crate::math::{exp, ln, pow, tanh, Rng as Mulberry32};
 use crate::phonetics::english::Phrase;
 use crate::phonetics::pos_tagger;
+use crate::phonetics::semantic::SemanticModel;
 use crate::phonetics::{Intonation, Plan};
 use crate::voice::cavity::CavityWeights;
 use crate::voice::profile::Emotion;
@@ -165,10 +166,22 @@ struct PauseHead {
     l3: Linear,
 }
 
+/// Optional Zero-Init Gated `CHSM0001` semantic injection (`CHCF0002`, `flags & 64`):
+/// `hs[t] += tanh(gate_raw) * proj(sem64[t])`. `scope == 1` applies only to `HeadPause`;
+/// `scope == 0` applies to all heads via `encode_hidden_with_sem`.
+#[derive(Clone)]
+struct SemGate {
+    scope: u32,
+    proj: Linear,
+    gate_raw: f32,
+}
+
 /// Residual semantic/syntactic conditioner + 8-dim conditional style sample (`CHCF0005`).
+/// Supports both legacy `sem_dim=8` and `CHSM0001`-augmented `sem_dim=72` (`8 + 64`).
 /// Touches only `[f0_on, f0_mid, f0_off]`, `log_dur`, and breath. The shared encoder and the
 /// articulator / source / pause heads stay on `hs`.
 struct ProsodyBrainV5 {
+    sem_dim: usize,
     sem_proj: Linear,
     sem_ln: LayerNorm,
     prior_l1: Linear,
@@ -213,6 +226,8 @@ pub struct ConformerModel {
     cavity_len: usize,
     has_full_prosody: bool,
     prosody_v5: Option<ProsodyBrainV5>,
+    sem_gate: Option<SemGate>,
+    semantic: Option<Arc<SemanticModel>>,
 }
 
 /// Result of probing a prefix of a `CHCF0001`/`CHCF0002` blob for an embedded `CHCV*` cavity block.
@@ -532,7 +547,7 @@ impl ConformerModel {
         let head_br = MlpHead { l1: rd.linear(64, d_model)?, l2: rd.linear(1, 64)? };
         let head_art = MlpHead { l1: rd.linear(128, d_model)?, l2: rd.linear(12, 128)? };
 
-        let (head_art4_extra, head_pause, head_src, cavity, cavity_offset, cavity_len, has_full_prosody, prosody_v5) = if is_v2 {
+        let (head_art4_extra, head_pause, head_src, cavity, cavity_offset, cavity_len, has_full_prosody, prosody_v5, sem_gate) = if is_v2 {
             let flags = rd.u32()?;
             let ex = if (flags & 1) != 0 {
                 Some(MlpHead { l1: rd.linear(128, d_model)?, l2: rd.linear(12, 128)? })
@@ -586,12 +601,13 @@ impl ConformerModel {
             let v5 = if (flags & 32) != 0 {
                 let sem_dim = rd.u32()? as usize;
                 let z_dim = rd.u32()? as usize;
-                if sem_dim != 8 || z_dim != 8 {
+                if (sem_dim != 8 && sem_dim != 72) || z_dim != 8 {
                     return Err(format!(
-                        "CHCF0005 ProsodyBrainV5 requires sem_dim=8 and z_dim=8, got {sem_dim} and {z_dim}"
+                        "CHCF0005 ProsodyBrainV5 requires sem_dim in {{8, 72}} and z_dim=8, got {sem_dim} and {z_dim}"
                     ));
                 }
                 Some(ProsodyBrainV5 {
+                    sem_dim,
                     sem_proj: rd.linear(d_model, d_model + sem_dim)?,
                     sem_ln: rd.ln(d_model)?,
                     prior_l1: rd.linear(64, d_model)?,
@@ -607,9 +623,23 @@ impl ConformerModel {
             } else {
                 None
             };
-            (ex, hp, hs, cav, cav_off, cav_len, full_pros, v5)
+            // `flags & 64` is optional Zero-Init Gated `CHSM0001` semantic injection (`SemGate`),
+            // read immediately after `ProsodyBrainV5`.
+            let sg = if (flags & 64) != 0 {
+                let sg_dim = rd.u32()? as usize;
+                let sg_scope = rd.u32()?;
+                if sg_dim != 64 {
+                    return Err(format!("CHCF0002 flags&64 SemGate requires dim=64, got {sg_dim}"));
+                }
+                let proj = rd.linear(d_model, 64)?;
+                let gate_raw = rd.f32()?;
+                Some(SemGate { scope: sg_scope, proj, gate_raw })
+            } else {
+                None
+            };
+            (ex, hp, hs, cav, cav_off, cav_len, full_pros, v5, sg)
         } else {
-            (None, None, None, None, 0, 0, false, None)
+            (None, None, None, None, 0, 0, false, None, None)
         };
 
         Ok(Self {
@@ -620,6 +650,8 @@ impl ConformerModel {
             head_f0, head_dur, head_br, head_art,
             head_art4_extra, head_pause, head_src, cavity, cavity_offset, cavity_len, has_full_prosody,
             prosody_v5,
+            sem_gate,
+            semantic: None,
         })
     }
 
@@ -650,6 +682,10 @@ impl ConformerModel {
 
     pub fn has_prosody_v5(&self) -> bool {
         self.prosody_v5.is_some()
+    }
+
+    pub fn has_sem_gate(&self) -> bool {
+        self.sem_gate.is_some()
     }
 
     pub fn cavity(&self) -> Option<Arc<CavityWeights>> {
@@ -842,7 +878,13 @@ impl ConformerModel {
         }
     }
 
-    fn encode_hidden(&self, cat: &[[usize; 6]], cont: &[[f32; 24]]) -> Vec<Vec<f32>> {
+    fn encode_hidden_with_sem(
+        &self,
+        cat: &[[usize; 6]],
+        cont: &[[f32; 24]],
+        sem64: Option<&[[f32; 64]]>,
+        for_pause: bool,
+    ) -> Vec<Vec<f32>> {
         let t_len = cat.len();
         if t_len == 0 {
             return Vec::new();
@@ -898,6 +940,21 @@ impl ConformerModel {
             }
             self.post_ln.apply_into(&h, &mut hs[t]);
         }
+        if let (Some(sg), Some(s64)) = (&self.sem_gate, sem64) {
+            let apply_here = sg.scope == 0 || (sg.scope == 1 && for_pause);
+            let k = tanh_f32(sg.gate_raw);
+            if apply_here && k.abs() > 1e-7 {
+                let mut delta = vec![0.0f32; d];
+                for t in 0..t_len {
+                    if let Some(row) = s64.get(t) {
+                        sg.proj.apply(row, &mut delta);
+                        for c in 0..d {
+                            hs[t][c] += k * delta[c];
+                        }
+                    }
+                }
+            }
+        }
         hs
     }
 
@@ -923,7 +980,31 @@ impl ConformerModel {
         cont: &[[f32; 24]],
         sem: Option<&[[f32; 8]]>,
     ) -> (Vec<[f32; 17]>, Option<Vec<[f32; 12]>>, Option<Vec<[f32; 3]>>) {
-        let hs = self.encode_hidden(cat, cont);
+        self.predict_encoded_all_v5_ext(cat, cont, sem, None)
+    }
+
+    /// Attach or detach an optional `CHSM0001` neural semantic encoder (`sem_dim=64` appended to `sem8`).
+    pub fn set_semantic_model(&mut self, sem: Option<Arc<SemanticModel>>) {
+        self.semantic = sem;
+    }
+
+    pub fn has_semantic_model(&self) -> bool {
+        self.semantic.is_some()
+    }
+
+    pub fn prosody_sem_dim(&self) -> usize {
+        self.prosody_v5.as_ref().map_or(0, |v| v.sem_dim)
+    }
+
+    /// [`Self::predict_encoded_all_v5`] with optional 64-dim neural semantic embeddings from `CHSM0001`.
+    pub fn predict_encoded_all_v5_ext(
+        &self,
+        cat: &[[usize; 6]],
+        cont: &[[f32; 24]],
+        sem: Option<&[[f32; 8]]>,
+        sem64: Option<&[[f32; 64]]>,
+    ) -> (Vec<[f32; 17]>, Option<Vec<[f32; 12]>>, Option<Vec<[f32; 3]>>) {
+        let hs = self.encode_hidden_with_sem(cat, cont, sem64, false);
         let t_len = hs.len();
         if t_len == 0 {
             return (Vec::new(), None, None);
@@ -989,7 +1070,7 @@ impl ConformerModel {
             }
         }
         if let Some(v5) = &self.prosody_v5 {
-            Self::refine_prosody_v5(v5, self.d_model, cat, &hs, sem, &mut preds);
+            Self::refine_prosody_v5(v5, self.d_model, cat, &hs, sem, sem64, &mut preds);
         }
         (preds, extras, srcs)
     }
@@ -1001,6 +1082,7 @@ impl ConformerModel {
         cat: &[[usize; 6]],
         hs: &[Vec<f32>],
         sem: Option<&[[f32; 8]]>,
+        sem64: Option<&[[f32; 64]]>,
         preds: &mut [[f32; 17]],
     ) {
         let t_len = hs.len();
@@ -1014,13 +1096,21 @@ impl ConformerModel {
             }
         }
 
-        let mut concat = vec![0.0f32; d + 8];
+        let sem_dim = v5.sem_dim;
+        let mut concat = vec![0.0f32; d + sem_dim];
         let mut proj = vec![0.0f32; d];
         let mut ln_buf = vec![0.0f32; d];
         let mut h_sem = Vec::with_capacity(t_len);
         for t in 0..t_len {
             concat[..d].copy_from_slice(&hs[t]);
             concat[d..d + 8].copy_from_slice(&sem_rows[t]);
+            if sem_dim == 72 {
+                if let Some(src64) = sem64.and_then(|s| s.get(t)) {
+                    concat[d + 8..d + 72].copy_from_slice(src64);
+                } else {
+                    concat[d + 8..d + 72].fill(0.0);
+                }
+            }
             v5.sem_proj.apply(&concat, &mut proj);
             v5.sem_ln.apply_into(&proj, &mut ln_buf);
             for v in ln_buf.iter_mut() {
@@ -1124,8 +1214,18 @@ impl ConformerModel {
 
     /// Predict per-segment `(pause_prob, expected_pause_dur_s)` using the `CHCF0002` `HeadPause`.
     pub fn predict_pause_encoded(&self, cat: &[[usize; 6]], cont: &[[f32; 24]]) -> Option<Vec<(f32, f32)>> {
+        self.predict_pause_encoded_with_sem(cat, cont, None)
+    }
+
+    /// Predict per-segment `(pause_prob, expected_pause_dur_s)` with optional `CHSM0001` `sem64` features.
+    pub fn predict_pause_encoded_with_sem(
+        &self,
+        cat: &[[usize; 6]],
+        cont: &[[f32; 24]],
+        sem64: Option<&[[f32; 64]]>,
+    ) -> Option<Vec<(f32, f32)>> {
         let hp = self.head_pause.as_ref()?;
-        let hs = self.encode_hidden(cat, cont);
+        let hs = self.encode_hidden_with_sem(cat, cont, sem64, true);
         let mut m160 = vec![0.0f32; 160];
         let mut m80 = vec![0.0f32; 80];
         let mut out2 = [0.0f32; 2];
@@ -1156,7 +1256,12 @@ impl ConformerModel {
         }
         let dummy_plan = Plan::default();
         let (cat, cont, flat) = encode_english_phrases(phrases, &dummy_plan, is_female);
-        let Some(pauses) = self.predict_pause_encoded(&cat, &cont) else {
+        let sem64 = if self.sem_gate.is_some() {
+            self.semantic.as_ref().map(|sm| sm.encode_english_phrases_raw(phrases))
+        } else {
+            None
+        };
+        let Some(pauses) = self.predict_pause_encoded_with_sem(&cat, &cont, sem64.as_deref()) else {
             return phrases.to_vec();
         };
         if pauses.len() != flat.len() || flat.is_empty() {
@@ -1341,7 +1446,10 @@ impl ConformerModel {
         } else {
             false
         };
-        if n_words <= 3 || (has_q && !cfg.q_art_unlock) {
+        let has_sem64 =
+            self.prosody_v5.as_ref().is_some_and(|v| v.sem_dim == 72) && self.semantic.is_some();
+        let allow_q_non_f0 = cfg.q_art_unlock || has_sem64;
+        if n_words <= 3 || (has_q && !allow_q_non_f0) {
             return false;
         }
 
@@ -1350,7 +1458,13 @@ impl ConformerModel {
         } else {
             None
         };
-        let (preds, extras, srcs) = self.predict_encoded_all_v5(&cat, &cont, sem.as_deref());
+        let sem64 = if self.prosody_v5.as_ref().is_some_and(|v| v.sem_dim == 72) {
+            self.semantic.as_ref().map(|sm| sm.encode_english_phrases(phrases, plan))
+        } else {
+            None
+        };
+        let (preds, extras, srcs) =
+            self.predict_encoded_all_v5_ext(&cat, &cont, sem.as_deref(), sem64.as_deref());
 
         // Optional duration-weighted vowel (+ full all-segment when `flags & 16` CHCF0004) timing contrast.
         if (cfg.a_dur_zm > 0.0 || self.has_full_prosody) && !plan.segments.is_empty() {
@@ -2949,15 +3063,20 @@ pub fn encode_english_phrases(
 
         let mut wi = 0usize;
         for s in &ph.segments {
-            if si >= segs_c.len() {
-                break;
-            }
-            let diph = si + 1 < segs_c.len() && is_diph_ipa(&s.ipa);
-            let t0 = segs_c[si].t0;
-            let t1 = if diph { segs_c[si + 1].t1 } else { segs_c[si].t1 };
-            let bd = (t1 - t0).max(0.012);
             let base = strip_diacritics(&s.ipa);
             let is_v = is_vowel_base(&base);
+            let (diph, t0, t1, bd) = if segs_c.is_empty() {
+                let d_est = if is_v { 0.085 } else { 0.060 };
+                (is_diph_ipa(&s.ipa), 0.0, d_est, d_est)
+            } else {
+                if si >= segs_c.len() {
+                    break;
+                }
+                let diph = si + 1 < segs_c.len() && is_diph_ipa(&s.ipa);
+                let t0 = segs_c[si].t0;
+                let t1 = if diph { segs_c[si + 1].t1 } else { segs_c[si].t1 };
+                (diph, t0, t1, (t1 - t0).max(0.012))
+            };
             let manner_id = infer_manner_id(&base);
             raw.push(RawSeg {
                 base,

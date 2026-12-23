@@ -8,6 +8,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const WASM = readFileSync(`${ROOT}src/wasm/chimera.wasm`);
 const DICT = gunzipSync(readFileSync(`${ROOT}public/data/cmudict.txt.gz`)).toString("utf8");
 const CHCF = new Uint8Array(gunzipSync(readFileSync(`${ROOT}public/data/prosody-en.chcf.gz`)));
+const CHSM = new Uint8Array(gunzipSync(readFileSync(`${ROOT}public/data/sem-en.chsm.gz`)));
 
 await initChimera(WASM);
 const { EnglishG2P, planPhrases, rephraseEnglishRaw } = await import("../src/wasm/engine.ts");
@@ -80,6 +81,40 @@ describe("pure-Rust CHCF0002 C256 neural prosody & phrasing in WASM", () => {
     const shortPlan = planPhrases(g2p.toPhrases("Hello world."), opts);
     expect(shortPlan.gestures.some((g) => g.label === "ctrl-f0")).toBe(false);
 
+    g2p.clearProsody();
+  });
+
+  test("loads CHSM0001 semantic encoder in WASM SIMD128, modulates contrastive statements, and unlocks question non-F0", () => {
+    const g2p = new EnglishG2P();
+    g2p.setDictionaryText(DICT);
+    g2p.clearProsody();
+    g2p.clearSemantic();
+
+    g2p.setProsodyBytes(CHCF);
+    g2p.setSemanticBytes(CHSM);
+    expect(g2p.semanticLoaded).toBe(true);
+
+    const opts = { body: { female: 1, child: 0 }, t0: 0.05, f0: 193, rate: 1.06, englishSpeech: true };
+    const stmt = g2p.toPhrases("I didn't say he stole the money, I said he borrowed it.");
+    const t0 = performance.now();
+    const semPlan = planPhrases(stmt, opts);
+    const ms = performance.now() - t0;
+    console.log(`[WASM CHCF0002 + CHSM0001] planPhrases latency: ${ms.toFixed(1)} ms (${semPlan.gestures.length} gestures)`);
+    expect(semPlan.gestures.some((g) => g.label === "ctrl-f0")).toBe(true);
+    expect(semPlan.srcSpans?.length ?? 0).toBeGreaterThan(0);
+
+    // Determinism
+    const semPlan2 = planPhrases(stmt, opts);
+    expect(semPlan2.gestures.length).toBe(semPlan.gestures.length);
+    expect(semPlan2.end).toBe(semPlan.end);
+
+    // Question with CHSM0001 unlocks non-F0 prosody/articulation/src while preserving rule question F0
+    const q = g2p.toPhrases("Wait, are you telling me nobody locked the studio door last night?");
+    const qPlan = planPhrases(q, opts);
+    expect(qPlan.gestures.some((g) => g.label === "ctrl-f0")).toBe(false);
+    expect(qPlan.srcSpans?.length ?? 0).toBeGreaterThan(0);
+
+    g2p.clearSemantic();
     g2p.clearProsody();
   });
 });

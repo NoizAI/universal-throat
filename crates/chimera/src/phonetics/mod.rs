@@ -21,6 +21,7 @@ pub mod neural_g2p;
 pub mod planner;
 pub mod pos_tagger;
 pub mod russian;
+pub mod semantic;
 pub mod sing;
 pub mod songs;
 pub mod syllables;

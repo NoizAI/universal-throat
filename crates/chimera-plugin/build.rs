@@ -47,6 +47,7 @@ fn main() {
             || rel.starts_with("shows/")
             || rel == "data/cmudict.txt.gz"
             || rel == "data/prosody-en.chcf.gz"
+            || rel == "data/sem-en.chsm.gz"
             || rel == "data/prosody-zh.chcz.gz"
             || rel == "data/prosody-ja.chcj.gz"
             || rel == "data/ja-lexicon.bin.gz"

@@ -184,3 +184,20 @@ export function loadEnProsodyBytes(bytes: Uint8Array): { cavityOffset: number; c
   const res = readResultJson<{ offset: number; len: number }>(e, "enProsodyLoadSplit", status);
   return { cavityOffset: res.offset, cavityLen: res.len };
 }
+
+/**
+ * Load raw `CHSM0001` neural semantic encoder bytes directly into main-thread WASM without
+ * Base64/JSON encoding.
+ */
+export function loadEnSemanticBytes(bytes: Uint8Array): void {
+  const e = x();
+  const loadFn = e.chimera_en_semantic_load as Fn | undefined;
+  if (typeof loadFn !== "function") {
+    throw new Error("engine loadEnSemanticBytes: binary semantic export missing from wasm");
+  }
+  const p = e.chimera_alloc(bytes.length);
+  new Uint8Array(e.memory.buffer, p, bytes.length).set(bytes);
+  const status = loadFn(p, bytes.length);
+  e.chimera_free(p, bytes.length);
+  readResultJson<{ ok: boolean }>(e, "enSemanticLoad", status);
+}

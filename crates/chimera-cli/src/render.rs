@@ -15,7 +15,7 @@ use chimera::phonetics::beatbox::{BEAT_PRESETS, BEAT_SOUNDS, BeatStep, beat_read
 use chimera::phonetics::conformer::{
     ConformerModel, EmotionProsodyConfig, ExternalProsodyOverride, ProsodyConfig,
     apply_emotion_prosody, apply_external_override, build_cavity_text_spans, encode_english_phrases,
-    sample_plan_f0_frames,
+    encode_english_semantic_features, sample_plan_f0_frames,
 };
 use chimera::phonetics::english::{EnglishG2P, Phrase};
 use chimera::phonetics::ipa::{skipped_ipa, tokenize_ipa};
@@ -84,7 +84,9 @@ fn gunzip_bytes(path: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Optional offline CHCF0002 neural prosody model (`--conformer` or `--conformer <path>`).
+/// Optional offline CHCF0002 neural prosody model (`--conformer` or `--conformer <path>`),
+/// with optional `CHSM0001` neural semantic encoder (`--semantic <path>`, or auto-discovered
+/// `sem-en.chsm.gz` next to `--conformer`).
 fn load_conformer_flag(a: &[String]) -> Result<Option<ConformerModel>, String> {
     let Some(pos) = a.iter().position(|s| s == "--conformer") else {
         return Ok(None);
@@ -94,7 +96,29 @@ fn load_conformer_flag(a: &[String]) -> Result<Option<ConformerModel>, String> {
         _ => repo_path("public/data/prosody-en.chcf.gz"),
     };
     let bytes = gunzip_bytes(&path)?;
-    let model = ConformerModel::from_bytes(&bytes).map_err(|e| format!("{path}: {e}"))?;
+    let mut model = ConformerModel::from_bytes(&bytes).map_err(|e| format!("{path}: {e}"))?;
+    if let Some(spos) = a.iter().position(|s| s == "--semantic") {
+        let spath = match a.get(spos + 1).map(|s| s.as_str()) {
+            Some(p) if !p.starts_with("--") => p.to_string(),
+            _ => repo_path("public/data/sem-en.chsm.gz"),
+        };
+        let sbytes = gunzip_bytes(&spath)?;
+        let sm = chimera::phonetics::semantic::SemanticModel::from_bytes(&sbytes)
+            .map_err(|e| format!("{spath}: {e}"))?;
+        model.set_semantic_model(Some(std::sync::Arc::new(sm)));
+    } else if model.prosody_sem_dim() == 72 {
+        let cand = std::path::Path::new(&path)
+            .parent()
+            .map(|d| d.join("sem-en.chsm.gz"))
+            .unwrap_or_else(|| std::path::PathBuf::from(repo_path("public/data/sem-en.chsm.gz")));
+        if cand.is_file() {
+            if let Ok(sbytes) = gunzip_bytes(&cand.to_string_lossy()) {
+                if let Ok(sm) = chimera::phonetics::semantic::SemanticModel::from_bytes(&sbytes) {
+                    model.set_semantic_model(Some(std::sync::Arc::new(sm)));
+                }
+            }
+        }
+    }
     Ok(Some(model))
 }
 
@@ -1300,6 +1324,19 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                     let plan = plan_phrases(&inputs, &opts);
                     let f0_frames = sample_plan_f0_frames(&plan, f0);
                     let (cat, cont, flat) = encode_english_phrases(&phrases, &plan, is_female);
+                    let sem8 = encode_english_semantic_features(&phrases, &plan);
+                    let phrases_meta: Vec<serde_json::Value> = phrases.iter().map(|p| serde_json::json!({
+                        "words": p.words,
+                        "pause": p.pause,
+                        "intonation": match p.intonation {
+                            chimera::phonetics::Intonation::Statement => 1,
+                            chimera::phonetics::Intonation::Continuation => 2,
+                            chimera::phonetics::Intonation::Flat => 3,
+                            chimera::phonetics::Intonation::Question => 4,
+                            chimera::phonetics::Intonation::Alternative => 5,
+                            chimera::phonetics::Intonation::Exclamation => 6,
+                        },
+                    })).collect();
                     let flat_js: Vec<serde_json::Value> = flat.iter().map(|s| serde_json::json!({
                         "t0": s.t0, "t1": s.t1, "isVowel": s.is_vowel, "isDiph": s.is_diph,
                         "stress": s.stress, "isSonorant": s.is_sonorant, "wordEnd": s.word_end,
@@ -1315,7 +1352,8 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                     })).collect();
                     res_items.push(serde_json::json!({
                         "f0": f0, "end": plan.end, "nSegments": plan.segments.len(),
-                        "f0Frames": f0_frames, "cat": cat, "cont": cont, "flat": flat_js,
+                        "f0Frames": f0_frames, "cat": cat, "cont": cont, "sem8": sem8,
+                        "phrasesMeta": phrases_meta, "flat": flat_js,
                     }));
                 }
                 if let Some(e) = err {

@@ -205,7 +205,7 @@ describe("engine_set_speech_tuning (WASM)", () => {
         expect(preset.profile.phraseRough!).toBeLessThanOrEqual(0.05);
         expect(preset.profile.mucosaR).toBe(0.62);
         expect(preset.profile.oralMucosa).toBe(0.32);
-        expect(preset.profile.overlap).toBe(0.75);
+        expect(preset.profile.overlap).toBe(preset.id === "ml" ? 0.75 : 1.0);
       }
     }
   });

@@ -49,6 +49,8 @@ struct State {
     /// spoken-English neural prosody & coarticulation (`public/data/prosody-en.chcf.gz`), loaded
     /// alongside CMUdict when the page prepares English reading
     en_prosody: Option<ConformerModel>,
+    /// spoken-English distilled neural semantic encoder (`public/data/sem-en.chsm.gz`, `CHSM0001`)
+    en_semantic: Option<std::sync::Arc<chimera::phonetics::semantic::SemanticModel>>,
     /// spoken-Mandarin pure-Rust neural prosody (`public/data/prosody-zh.chcz.gz`)
     zh_prosody: Option<ZhProsodyModel>,
     /// spoken-Japanese pure-Rust MeCab-lite kanji/accent lexicon (`public/data/ja-lexicon.bin.gz`)
@@ -189,11 +191,20 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
         // raw CHCF0001/CHCF0002 bytes, base64, already decompressed by the page (prosody-en.chcf.gz)
         "enProsodyLoad" => {
             let raw = decode_b64(&arg::<String>(req, "b64")?)?;
-            st.en_prosody = Some(ConformerModel::from_bytes_without_cavity(&raw)?);
+            let mut model = ConformerModel::from_bytes_without_cavity(&raw)?;
+            model.set_semantic_model(st.en_semantic.clone());
+            st.en_prosody = Some(model);
             Ok(json!(true))
         }
         "enProsodyClear" => {
             st.en_prosody = None;
+            Ok(json!(true))
+        }
+        "enSemanticClear" => {
+            st.en_semantic = None;
+            if let Some(ref mut m) = st.en_prosody {
+                m.set_semantic_model(None);
+            }
             Ok(json!(true))
         }
         "enCavityLen" => {
@@ -599,9 +610,10 @@ pub unsafe extern "C" fn chimera_en_prosody_load_split(
     STATE.with(|s| {
         let mut st = s.borrow_mut();
         let (code, v) = match parsed {
-            Ok(m) => {
+            Ok(mut m) => {
                 let off = m.cavity_offset();
                 let len = m.cavity_len();
+                m.set_semantic_model(st.en_semantic.clone());
                 st.en_prosody = Some(m);
                 (0, json!({ "offset": off, "len": len }))
             }
@@ -610,4 +622,33 @@ pub unsafe extern "C" fn chimera_en_prosody_load_split(
         st.result = serde_json::to_vec(&v).unwrap_or_else(|_| b"{\"error\":\"unserialisable result\"}".to_vec());
         code
     })
+}
+
+/// Load `CHSM0001` neural semantic encoder weights directly from raw WASM memory without base64/JSON
+/// overhead, attaching it to `en_prosody` immediately if already loaded (or whenever it loads later).
+/// Returns 0 on success, 1 on error (detail in result buffer).
+///
+/// # Safety
+/// `ptr..ptr+len` must be readable (a buffer from `chimera_alloc`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chimera_en_semantic_load(ptr: *const u8, len: usize) -> u32 {
+    if ptr.is_null() || len == 0 {
+        return set_result(Err("empty semantic buffer".into()));
+    }
+    let raw = unsafe { core::slice::from_raw_parts(ptr, len) };
+    match chimera::phonetics::semantic::SemanticModel::from_bytes(raw) {
+        Ok(sm) => {
+            let arc = std::sync::Arc::new(sm);
+            STATE.with(|s| {
+                let mut st = s.borrow_mut();
+                if let Some(ref mut m) = st.en_prosody {
+                    m.set_semantic_model(Some(arc.clone()));
+                }
+                st.en_semantic = Some(arc);
+                st.result = b"{\"ok\":true}".to_vec();
+            });
+            0
+        }
+        Err(e) => set_result(Err(e)),
+    }
 }
