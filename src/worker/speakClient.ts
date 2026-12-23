@@ -16,6 +16,7 @@ export class SpeakClient {
   private sentCavityVersion = 0;
   private sentCjkLoraVersion = 0;
   private sentZhCavityVersion = 0;
+  private sentJaCavityVersion = 0;
   private readonly listeners = new Set<(m: FromSpeakWorker) => void>();
   ready = false;
   noncausal = false;
@@ -88,6 +89,17 @@ export class SpeakClient {
     }
     const copy = bytes.slice();
     this.worker.postMessage({ type: "cavityZh", version, bytes: copy } satisfies ToSpeakWorker, [copy.buffer]);
+  }
+
+  setCavityJa(version: number, bytes: Uint8Array | null): void {
+    if (version === this.sentJaCavityVersion) return;
+    this.sentJaCavityVersion = version;
+    if (!bytes || bytes.length === 0) {
+      this.worker.postMessage({ type: "cavityJa", version, bytes: null } satisfies ToSpeakWorker);
+      return;
+    }
+    const copy = bytes.slice();
+    this.worker.postMessage({ type: "cavityJa", version, bytes: copy } satisfies ToSpeakWorker, [copy.buffer]);
   }
 
   speak(req: SpeakRequestPayload): void {

@@ -2851,8 +2851,8 @@ fn ja_kana_fallback_moras(text: &str, is_q: bool) -> Vec<JaMora> {
 }
 
 fn tokyo_hl_st(m: &JaMora, is_phrase_final: bool, is_q_phrase: bool, prev_m: Option<&JaMora>) -> [f64; 3] {
-    let ds_step = 0.68;
-    let hl_scale = 0.92;
+    let ds_step = 0.84;
+    let hl_scale = 1.18;
     let ds_off = -ds_step * (m.downstep as f64);
     let base = match m.hl {
         0 => [-1.7, -1.1, 0.2],
@@ -2992,9 +2992,13 @@ impl JaProsodyModel {
 
         let l_len = moras.len();
         let female = options.body.female >= 0.5 || options.f0.is_some_and(|f| f > 145.0);
-        let default_f0 = if female { 168.0 } else { 84.5 };
+        let default_f0 = if female { 195.0 } else { 115.0 };
         let f0_req = options.f0.unwrap_or(default_f0);
         let f0_base = if f0_req > 40.0 { f0_req } else { default_f0 };
+        let req_rate = options.rate.unwrap_or(1.0).clamp(0.5, 2.0);
+        // Irodori-calibrated natural Japanese tempo (~175–180 ms/char at rate=1.0).
+        let eff_ja_rate = 1.16 * req_rate;
+        let dur_scale = 1.0 / eff_ja_rate;
 
         // Phrase spans
         let mut ph_starts = vec![0usize];
@@ -3180,8 +3184,8 @@ impl JaProsodyModel {
         let mean_di: f64 = dur_p.iter().map(|d| d[0] as f64).sum::<f64>() / (l_len as f64);
         let mean_en: f64 = en_p.iter().map(|&e| e as f64).sum::<f64>() / (l_len as f64);
 
-        let a_macro = if female { 0.40 } else { 0.35 };
-        let a_local = 0.35f64;
+        let a_macro = if female { 0.80 } else { 0.76 };
+        let a_local = 0.68f64;
         let a_dur_f = 0.28f64;
         let a_dur_i = 0.22f64;
         let a_en = 0.07f64;
@@ -3193,10 +3197,10 @@ impl JaProsodyModel {
                 let ig = st + k;
                 let prev_m = if k > 0 { Some(&moras[ig - 1]) } else { None };
                 let base_st = tokyo_hl_st(&moras[ig], k + 1 == en - st, ph_is_q, prev_m);
-                let m_off = (a_macro * (f0_p[ig][0] as f64 - mean_m0)).clamp(-2.4, 2.8);
+                let m_off = (a_macro * (f0_p[ig][0] as f64 - mean_m0)).clamp(-3.8, 4.2);
                 let mut row = [0.0f64; 3];
                 for r in 0..3 {
-                    let loc = (a_local * (f0_p[ig][1 + r] as f64)).clamp(-1.2, 1.2);
+                    let loc = (a_local * (f0_p[ig][1 + r] as f64)).clamp(-2.2, 2.2);
                     row[r] = base_st[r] + m_off + loc;
                 }
                 all_raw_st.push(row);
@@ -3214,9 +3218,9 @@ impl JaProsodyModel {
         let get_st = |idx: usize| -> [f64; 3] {
             let r = all_raw_st[idx];
             [
-                (r[0] - mean_st).clamp(-3.4, 5.5),
-                (r[1] - mean_st).clamp(-3.4, 5.5),
-                (r[2] - mean_st).clamp(-3.4, 5.5),
+                (r[0] - mean_st).clamp(-5.8, 6.8),
+                (r[1] - mean_st).clamp(-5.8, 6.8),
+                (r[2] - mean_st).clamp(-5.8, 6.8),
             ]
         };
 
@@ -3433,10 +3437,15 @@ impl JaProsodyModel {
                 m_global += 1 + n_long;
                 k = kk;
             }
+            for seg in &mut segs {
+                if let Some(d) = seg.dur {
+                    seg.dur = Some((d * dur_scale).max(0.018));
+                }
+            }
             phrases.push(Phrase {
                 segments: segs,
                 intonation: if ph_is_q { Intonation::Question } else { Intonation::Statement },
-                pause: pause_s,
+                pause: (pause_s * dur_scale).max(0.03),
                 words,
             });
         }
@@ -3444,6 +3453,7 @@ impl JaProsodyModel {
         let mut ja_opts = options.clone();
         ja_opts.english_speech = false;
         ja_opts.f0 = Some(f0_base);
+        ja_opts.rate = Some(eff_ja_rate);
         let p_in: Vec<PhraseInput> = phrases
             .iter()
             .map(|p| PhraseInput {
@@ -3561,7 +3571,7 @@ impl JaProsodyModel {
             }
         }
 
-        let sm_w = 0.12f64;
+        let sm_w = 0.07f64;
         let mut f0_knots: Vec<[f64; 2]> = Vec::with_capacity(raw_knots.len());
         for (i, &(t_i, st_i, ph_i)) in raw_knots.iter().enumerate() {
             let w_c = 1.0 - 2.0 * sm_w;
@@ -3583,7 +3593,7 @@ impl JaProsodyModel {
 
         let ov = ExternalProsodyOverride {
             f0_knots: if f0_knots.len() >= 2 { Some(f0_knots) } else { None },
-            f0_strength: Some(4.2),
+            f0_strength: Some(5.8),
             seg_splines: if ssplines.is_empty() { None } else { Some(ssplines) },
             end_br: Some(0.78),
             has_q: is_q,
@@ -3597,7 +3607,7 @@ impl JaProsodyModel {
             plan,
             profile_patch: None,
             body_mix: None,
-            model: "prosody-ja.chcj:v1".to_string(),
+            model: "prosody-ja.chcj:v2".to_string(),
         })
     }
 }

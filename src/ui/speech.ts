@@ -394,11 +394,14 @@ export function speakPhrases(
   }
   const cjkLang = o.cavityLang ?? 0;
   const useNativeZhCavity = cjkLang === 1 && useSpokenVoice && g2p.cavityBytes !== null && g2p.zhCavityBytes !== null;
-  const useCjkCavity = useNativeZhCavity || (cjkLang > 0 && useSpokenVoice && g2p.cavityBytes !== null && g2p.cjkLoraBytes !== null);
+  const useNativeJaCavity = cjkLang === 2 && useSpokenVoice && g2p.cavityBytes !== null && g2p.jaCavityBytes !== null;
+  const useNativeCjkCavity = useNativeZhCavity || useNativeJaCavity;
+  const useCjkCavity = useNativeCjkCavity || (cjkLang > 0 && useSpokenVoice && g2p.cavityBytes !== null && g2p.cjkLoraBytes !== null);
   engine.setCavityLang?.(useCjkCavity ? cjkLang : 0);
   if (g2p.cavityBytes) engine.setCavityWeights?.(g2p.cavityBytes);
   if (g2p.cjkLoraBytes) engine.setCavityCjkLora?.(g2p.cjkLoraBytes);
   if (g2p.zhCavityBytes) engine.setCavityZh?.(g2p.zhCavityBytes);
+  if (g2p.jaCavityBytes) engine.setCavityJa?.(g2p.jaCavityBytes);
   engine.setSpokenEnglish(useSpokenVoice);
   const emoInt = o.emotionIntensity ?? st.emotionIntensity;
   const emoActive = applyWordTuning && !!o.emotion && o.emotion !== "neutral" && emoInt > 1e-4;
@@ -463,7 +466,7 @@ export function speakPhrases(
     segments: plan.segments,
     end: plan.end,
     srcSpans: plan.srcSpans,
-    cavitySpans: (useCjkCavity && !useNativeZhCavity) ? [] : plan.cavitySpans,
+    cavitySpans: (useCjkCavity && !useNativeCjkCavity) ? [] : plan.cavitySpans,
     ...(chcv8ApplyUrl ? { chcv8ApplyUrl } : {}),
   };
   const id = engine.scheduleSpeech ? engine.scheduleSpeech(payload) : engine.schedule(payload);
@@ -486,6 +489,7 @@ export async function speakText(text: string, o: { ipa: boolean; lang?: SpeakLan
     if (st.spokenProfile) {
       await Promise.all([
         g2p.loadProsodyFor(st.modelPrecision).catch(() => {}),
+        g2p.loadJaCavity().catch(() => null),
         g2p.loadCjkCavityLora().catch(() => null),
         jaSeg.loadLexicon().catch(() => {}),
         jaSeg.loadProsody().catch(() => {}),

@@ -128,6 +128,36 @@ fn load_zh_cavity_flag(a: &[String]) -> Result<Option<std::sync::Arc<chimera::vo
     Ok(None)
 }
 
+/// Optional dedicated native Japanese `CHCV0008` acoustic cavity (`--cavity-ja <path>`, or
+/// auto-discovered next to `--conformer` / `public/data/cavity-ja.chcv.gz`).
+fn load_ja_cavity_flag(a: &[String]) -> Result<Option<std::sync::Arc<chimera::voice::cavity::CavityWeights>>, String> {
+    if let Some(pos) = a.iter().position(|s| s == "--cavity-ja") {
+        let path = match a.get(pos + 1).map(|s| s.as_str()) {
+            Some(p) if !p.starts_with("--") => p.to_string(),
+            _ => repo_path("public/data/cavity-ja.chcv.gz"),
+        };
+        let bytes = gunzip_bytes(&path)?;
+        return chimera::voice::cavity::CavityWeights::from_bytes(&bytes).map(Some);
+    }
+    if let Some(pos) = a.iter().position(|s| s == "--conformer") {
+        let conf_path = match a.get(pos + 1).map(|s| s.as_str()) {
+            Some(p) if !p.starts_with("--") => p.to_string(),
+            _ => repo_path("public/data/prosody-en.chcf.gz"),
+        };
+        if let Some(dir) = std::path::Path::new(&conf_path).parent() {
+            let cand = dir.join("cavity-ja.chcv.gz");
+            if cand.is_file() {
+                if let Ok(bytes) = gunzip_bytes(&cand.to_string_lossy()) {
+                    if let Ok(w) = chimera::voice::cavity::CavityWeights::from_bytes(&bytes) {
+                        return Ok(Some(w));
+                    }
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Optional `CHCL0003` CJK LoRA acoustic cavity adapter (`--cjk-lora <path>`, or auto-discovered
 /// next to `--conformer` / `public/data/cavity-cjk-lora.chcl.gz`).
 fn load_cjk_lora_flag(a: &[String]) -> Result<Option<std::sync::Arc<chimera::voice::cavity::ChclWeights>>, String> {
@@ -1169,6 +1199,7 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let mut conformer = load_conformer_flag(a)?;
     let cjk_lora = load_cjk_lora_flag(a)?;
     let zh_cavity = load_zh_cavity_flag(a)?;
+    let ja_cavity = load_ja_cavity_flag(a)?;
     let cjk_prosody = load_cjk_prosody_bundle(a);
     let mut plans: HashMap<String, CachedPlan> = HashMap::new();
     let stdout = std::io::stdout();
@@ -1489,7 +1520,7 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                     if jl > 0 { jl } else { req_cavity_lang }
                                 };
                                 let cjk_ready = (job_cavity_lang == 1 && (zh_cavity.is_some() || cjk_lora.is_some()))
-                                    || (job_cavity_lang == 2 && cjk_lora.is_some());
+                                    || (job_cavity_lang == 2 && (ja_cavity.is_some() || cjk_lora.is_some()));
                                 let use_cavity = (cached.english_speech || enable_cavity || cjk_ready)
                                     && spoken_voice
                                     && !disable_cavity
@@ -1501,6 +1532,9 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                     }
                                     if job_cavity_lang == 1 && zh_cavity.is_some() {
                                         voice.set_zh_cavity_weights(zh_cavity.clone());
+                                    }
+                                    if job_cavity_lang == 2 && ja_cavity.is_some() {
+                                        voice.set_ja_cavity_weights(ja_cavity.clone());
                                     }
                                     voice.set_cavity_weights(conformer.as_ref().and_then(|c| c.cavity()));
                                 }

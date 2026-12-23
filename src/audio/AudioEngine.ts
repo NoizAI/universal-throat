@@ -102,6 +102,8 @@ export class AudioEngine {
   private cjkLoraVersion = 0;
   private zhCavityWeightsSent: Uint8Array | null = null;
   private zhCavityVersion = 0;
+  private jaCavityWeightsSent: Uint8Array | null = null;
+  private jaCavityVersion = 0;
   error: string | null = null;
 
   /** The human voice's clock now (s), extrapolated from the latest telemetry; null if none. */
@@ -191,6 +193,9 @@ export class AudioEngine {
         }
         if (this.zhCavityWeightsSent) {
           this.speakClient.setCavityZh(this.zhCavityVersion, this.zhCavityWeightsSent);
+        }
+        if (this.jaCavityWeightsSent) {
+          this.speakClient.setCavityJa(this.jaCavityVersion, this.jaCavityWeightsSent);
         }
       } catch (e) {
         console.warn("speak worker unavailable, falling back to AudioWorklet:", e);
@@ -431,6 +436,9 @@ export class AudioEngine {
     }
     if (this.zhCavityWeightsSent) {
       this.speakClient.setCavityZh(this.zhCavityVersion, this.zhCavityWeightsSent);
+    }
+    if (this.jaCavityWeightsSent) {
+      this.speakClient.setCavityJa(this.jaCavityVersion, this.jaCavityWeightsSent);
     }
     this.speakClient.speak({
       streamId,
@@ -705,6 +713,17 @@ export class AudioEngine {
     this.zhCavityVersion++;
     if (this.speakClient) {
       this.speakClient.setCavityZh(this.zhCavityVersion, bytes);
+    }
+  }
+
+  /** Load or clear optional dedicated native Japanese `CHCV0008` acoustic cavity weights. */
+  setCavityJa(bytes: Uint8Array | null): void {
+    if (inPlugin) return;
+    if (bytes === this.jaCavityWeightsSent) return;
+    this.jaCavityWeightsSent = bytes;
+    this.jaCavityVersion++;
+    if (this.speakClient) {
+      this.speakClient.setCavityJa(this.jaCavityVersion, bytes);
     }
   }
 

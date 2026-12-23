@@ -277,6 +277,8 @@ export class EnglishG2P {
   private cjkLoraLoading: Promise<Uint8Array | null> | null = null;
   private _zhCavityBytes: Uint8Array | null = null;
   private zhCavityLoading: Promise<Uint8Array | null> | null = null;
+  private _jaCavityBytes: Uint8Array | null = null;
+  private jaCavityLoading: Promise<Uint8Array | null> | null = null;
 
   get cjkLoraBytes(): Uint8Array | null {
     return this._cjkLoraBytes;
@@ -284,6 +286,10 @@ export class EnglishG2P {
 
   get zhCavityBytes(): Uint8Array | null {
     return this._zhCavityBytes;
+  }
+
+  get jaCavityBytes(): Uint8Array | null {
+    return this._jaCavityBytes;
   }
 
   /** Lazy-load optional `CHCL0003` CJK LoRA acoustic cavity adapter (`cavity-cjk-lora.chcl.gz`). */
@@ -318,6 +324,23 @@ export class EnglishG2P {
       },
     );
     return this.zhCavityLoading;
+  }
+
+  /** Lazy-load optional dedicated native Japanese `CHCV0008` cavity (`cavity-ja.chcv.gz`). */
+  loadJaCavity(url = `${DATA_BASE}cavity-ja.chcv.gz`): Promise<Uint8Array | null> {
+    if (this._jaCavityBytes) return Promise.resolve(this._jaCavityBytes);
+    if (this.jaCavityLoading) return this.jaCavityLoading;
+    this.jaCavityLoading = fetchGzBytes(url, true).then(
+      (bytes) => {
+        this._jaCavityBytes = bytes;
+        return bytes;
+      },
+      () => {
+        this.jaCavityLoading = null;
+        return null;
+      },
+    );
+    return this.jaCavityLoading;
   }
 
   setDictionaryText(text: string): void {
