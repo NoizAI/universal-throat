@@ -58,6 +58,71 @@ import {
 
 const UNIFORM_STRIDE = 256; // Guaranteed WebGPU minUniformBufferOffsetAlignment
 const UNIFORM_U32S = UNIFORM_STRIDE / 4; // 64 u32s per slot
+
+/** Bit-exact mirror of Rust `cavity_v8.rs::compute_rfm_transient_blend` (`FLAG_RFM_TRANSIENT_PRESERVE`, bit 8). */
+function computeRfmTransientBlend(
+  uPadded: Float32Array,
+  uDim: number,
+  melRaw: Float32Array,
+  f0Vec: Float32Array,
+  tLen: number,
+): Float32Array {
+  if (tLen <= 0) return new Float32Array(0);
+  const MEL_MIN = -12.5;
+  const B_LO = 0.28;
+  const B_HI = 0.60;
+  const nCond = uDim - 300;
+  const rawLo = new Float32Array(tLen);
+  const rawHi = new Float32Array(tLen);
+  const flux = new Float32Array(tLen);
+  for (let t = 1; t < tLen; t++) {
+    let s = 0;
+    const cOff = t * 100;
+    const pOff = (t - 1) * 100;
+    for (let m = 0; m < 100; m++) {
+      const a = Math.max(melRaw[cOff + m], MEL_MIN);
+      const b = Math.max(melRaw[pOff + m], MEL_MIN);
+      s += Math.abs(a - b);
+    }
+    flux[t] = s / 100;
+  }
+  if (tLen > 1) flux[0] = flux[1];
+  for (let t = 0; t < tLen; t++) {
+    const vo = 4 * t + 3 < f0Vec.length ? f0Vec[4 * t + 3] : 0;
+    const uv = Math.max(0, Math.min(1, (0.45 - vo) / 0.30));
+    const uvStrict = Math.max(0, Math.min(1, (0.30 - vo) / 0.25));
+    const fw = Math.max(0, Math.min(1, (flux[t] - 0.55) / 0.45));
+    let consSp = 0;
+    let vlStopSp = 0;
+    const cBase = (t + 2) * uDim + 300;
+    if (nCond >= 19 && cBase + 19 <= uPadded.length) {
+      for (let ch = 12; ch < 19; ch++) {
+        if (uPadded[cBase + ch] > 0.5) {
+          consSp = 1;
+          break;
+        }
+      }
+      for (let ch = 13; ch < 16; ch++) {
+        if (uPadded[cBase + ch] > 0.5) {
+          vlStopSp = 1;
+          break;
+        }
+      }
+    }
+    rawHi[t] = Math.max(0.85 * consSp, uv, 0.85 * fw);
+    rawLo[t] = Math.max(uvStrict, vlStopSp);
+  }
+  const out = new Float32Array(tLen * 2);
+  for (let t = 0; t < tLen; t++) {
+    const tm = t > 0 ? t - 1 : 0;
+    const tp = t + 1 < tLen ? t + 1 : tLen - 1;
+    const smLo = (rawLo[tm] + rawLo[t] + rawLo[tp]) / 3;
+    const smHi = (rawHi[tm] + rawHi[t] + rawHi[tp]) / 3;
+    out[2 * t] = Math.max(0, Math.min(1, B_LO * smLo));
+    out[2 * t + 1] = Math.max(0, Math.min(1, B_HI * smHi));
+  }
+  return out;
+}
 const UNIFORM_SLOTS = 2048; // 512 KB — comfortably holds an entire S1 + 12-step RFM + Vocos phrase
 const FOLD_UNIFORM_BASE = UNIFORM_SLOTS; // Dedicated non-overlapping slots [2048..2303] for GPU LoRA folding
 const FOLD_UNIFORM_SLOTS = 256;
@@ -1424,7 +1489,10 @@ export class Chcv8WebGpuEngine {
       this.device.queue.submit([enc.finish()]);
     }
 
-    return this.executeRfmAndFinalVocos(rfm, s, tLen, true, 0, 0);
+    const tpWeights = (this.parsed.flags & 256) !== 0
+      ? computeRfmTransientBlend(uPadded, s1.uDim, melRaw, f0Vec, tLen)
+      : undefined;
+    return this.executeRfmAndFinalVocos(rfm, s, tLen, true, 0, 0, undefined, undefined, true, undefined, tpWeights);
   }
 
   private executeRfmAndFinalVocos(
@@ -1438,6 +1506,7 @@ export class Chcv8WebGpuEngine {
     dtSharpOverride?: number,
     applyDefog = true,
     nStepsOverride?: number,
+    tpWeights?: Float32Array,
   ): Promise<Float32Array> {
     const nLo = rfm.nLo;
     const nEl = tLen * nLo;
@@ -1518,11 +1587,15 @@ export class Chcv8WebGpuEngine {
 
     // 3. Merge final Mel (with 4-bin crossfade seam) + final SymVocosW decode + readback
     {
+      const useTp = tpWeights !== undefined && tpWeights.length >= tLen * 2;
+      if (useTp) {
+        this.device.queue.writeBuffer(s.bufD, 0, tpWeights, 0, tLen * 2);
+      }
       const startSlot = this.uniformSlot;
       const enc = this.device.createCommandEncoder({ label: "chcv8.finalVocos" });
       const pass = enc.beginComputePass({ label: "pass.finalVocos" });
       const dtSharpEff = dtSharpOverride ?? emoDtSharp(this.parsed.dtSharp, emoId, emoIntensity);
-      const uMerge = this.pushU([tLen, nLo, f32Bits(dtSharpEff), 0]);
+      const uMerge = this.pushU([tLen, nLo, f32Bits(dtSharpEff), useTp ? 1 : 0]);
       pass.setPipeline(this.pipeMergeMel);
       pass.setBindGroup(0, this.bgAux(s.rBuf, s.envMel, s.mS1Sh, s.bufE, s.bufD), [uMerge]);
       pass.dispatchWorkgroups(ceilDiv(tLen * N_MELS, 256), 1, 1);

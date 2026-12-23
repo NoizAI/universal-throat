@@ -955,6 +955,13 @@ fn merge_final_mel(@builtin(global_invocation_id) gid: vec3<u32>) {
     let prevLo = clamp(max(B[(t - 1u) * nMels + f], -12.5) + A[(t - 1u) * nLo + f], -12.5, 5.0);
     loVal = clamp(curLo + dtSharp * (curLo - prevLo), -12.5, 5.0);
   }
+  if (u.p0.w != 0u) {
+    let wLo = OUT1[2u * t];
+    let wHi = OUT1[2u * t + 1u];
+    let rf = clamp((f32(f) - 16.0) / 12.0, 0.0, 1.0);
+    let a = clamp((1.0 - rf) * wLo + rf * wHi, 0.0, 1.0);
+    loVal = loVal + a * (hiVal - loVal);
+  }
   if (f + 4u >= nLo) {
     let k = f - (nLo - 4u);
     let alpha = 0.75 - 0.5 * f32(k) / 3.0;

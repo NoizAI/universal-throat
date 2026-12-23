@@ -223,7 +223,78 @@ const FLAG_SKIP_NC_S1: u16 = 1 << 3;
 const FLAG_HAS_EMO_FILM: u16 = 1 << 4;
 const FLAG_USE_X24_F0: u16 = 1 << 5;
 const FLAG_SMOOTH_F0: u16 = 1 << 6;
+const FLAG_RFM_TRANSIENT_PRESERVE: u16 = 1 << 8;
 const EMOF_MAGIC: &[u8; 8] = b"EMOF0001";
+
+/// Frequency-selective per-frame transient preservation weights `[w_lo, w_hi]` for `CHCV0008`
+/// models that set `FLAG_RFM_TRANSIENT_PRESERVE` (bit 8). Blends RFM low-band `lo` back toward
+/// Stage-1 `m_s1_sh` on voiceless/stop closures (low bins `0..16`, weight `0.28`) and consonant
+/// transitions/bursts (mid-high bins `16..n_lo`, ramp `16..28`, weight `0.60`), preserving voiced
+/// vowel warmth while recovering stop/affricate/geminate articulation. Strictly skipped when the
+/// flag is unset (100% bit-identical EN Neutral / EMOF0001 / ZH).
+fn compute_rfm_transient_blend(
+    cond_tc: &[f32],
+    n_cond: usize,
+    mel_raw: &[f32],
+    vo_vy: &[f32],
+    t_len: usize,
+) -> Vec<f32> {
+    if t_len == 0 {
+        return Vec::new();
+    }
+    const B_LO: f32 = 0.28;
+    const B_HI: f32 = 0.60;
+    let mut raw_lo = vec![0.0f32; t_len];
+    let mut raw_hi = vec![0.0f32; t_len];
+    let mut flux = vec![0.0f32; t_len];
+    for t in 1..t_len {
+        let cur = &mel_raw[t * N_MELS..(t + 1) * N_MELS];
+        let prev = &mel_raw[(t - 1) * N_MELS..t * N_MELS];
+        let mut s = 0.0f32;
+        for m in 0..N_MELS {
+            s += (cur[m].max(MEL_MIN) - prev[m].max(MEL_MIN)).abs();
+        }
+        flux[t] = s / (N_MELS as f32);
+    }
+    if t_len > 1 {
+        flux[0] = flux[1];
+    }
+    for t in 0..t_len {
+        let vo = vo_vy.get(t).copied().unwrap_or(0.0);
+        let uv = ((0.45 - vo) / 0.30).clamp(0.0, 1.0);
+        let uv_strict = ((0.30 - vo) / 0.25).clamp(0.0, 1.0);
+        let fw = ((flux[t] - 0.55) / 0.45).clamp(0.0, 1.0);
+        let mut cons_sp = 0.0f32;
+        let mut vl_stop_sp = 0.0f32;
+        if n_cond >= 19 && (t + 1) * n_cond <= cond_tc.len() {
+            let c = &cond_tc[t * n_cond..(t + 1) * n_cond];
+            for ch in 12..19 {
+                if c[ch] > 0.5 {
+                    cons_sp = 1.0;
+                    break;
+                }
+            }
+            for ch in 13..16 {
+                if c[ch] > 0.5 {
+                    vl_stop_sp = 1.0;
+                    break;
+                }
+            }
+        }
+        raw_hi[t] = (0.85 * cons_sp).max(uv).max(0.85 * fw);
+        raw_lo[t] = uv_strict.max(vl_stop_sp);
+    }
+    let mut out = vec![0.0f32; t_len * 2];
+    for t in 0..t_len {
+        let tm = t.saturating_sub(1);
+        let tp = (t + 1).min(t_len - 1);
+        let sm_lo = (raw_lo[tm] + raw_lo[t] + raw_lo[tp]) * (1.0 / 3.0);
+        let sm_hi = (raw_hi[tm] + raw_hi[t] + raw_hi[tp]) * (1.0 / 3.0);
+        out[2 * t] = (B_LO * sm_lo).clamp(0.0, 1.0);
+        out[2 * t + 1] = (B_HI * sm_hi).clamp(0.0, 1.0);
+    }
+    out
+}
 
 /// Pure 3-tap voiced median filter (`med3`, zero Gaussian blur).
 /// Kills single-frame FDTD/YIN octave/boundary glitches while preserving 100% of
@@ -2302,6 +2373,20 @@ impl Chcv8Weights {
                         let cur = row[f];
                         row[f] = (cur + dt_sharp_eff * (cur - prev[f])).clamp(MEL_MIN, 5.0);
                         prev[f] = cur;
+                    }
+                }
+            }
+            if (self.flags & FLAG_RFM_TRANSIENT_PRESERVE) != 0 {
+                let tp = compute_rfm_transient_blend(&cond_tc, self.fstem.n_cond, &mel_raw, &vo_vy, t_len);
+                for t in 0..t_len {
+                    let w_lo = tp[2 * t];
+                    let w_hi = tp[2 * t + 1];
+                    let lo_row = &mut lo[t * self.n_lo..(t + 1) * self.n_lo];
+                    let s1_row = &m_s1_sh[t * N_MELS..(t + 1) * N_MELS];
+                    for f in 0..self.n_lo {
+                        let rf = (((f as f32) - 16.0) / 12.0).clamp(0.0, 1.0);
+                        let a = ((1.0 - rf) * w_lo + rf * w_hi).clamp(0.0, 1.0);
+                        lo_row[f] += a * (s1_row[f] - lo_row[f]);
                     }
                 }
             }
