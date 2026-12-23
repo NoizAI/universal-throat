@@ -225,93 +225,45 @@ const FLAG_USE_X24_F0: u16 = 1 << 5;
 const FLAG_SMOOTH_F0: u16 = 1 << 6;
 const EMOF_MAGIC: &[u8; 8] = b"EMOF0001";
 
-/// Clean edge-eroded 5-tap median + normalized `sigma = 2.0` (`rad = 6`) log2 Gaussian smoothing
-/// strictly over voiced frames. Eliminates FDTD/YIN micro-jitter and voicing-edge pitch spikes in
-/// `RFM` harmonic guide when `FLAG_SMOOTH_F0` is set (never runs on EN/JA `flags & FLAG_SMOOTH_F0 == 0`).
+/// Pure 3-tap voiced median filter (`med3`, zero Gaussian blur).
+/// Kills single-frame FDTD/YIN octave/boundary glitches while preserving 100% of
+/// Mandarin Tone 2/3/4 pitch agility when `FLAG_SMOOTH_F0` is set
+/// (never runs on EN/JA where `flags & FLAG_SMOOTH_F0 == 0`).
 fn smooth_f0_voiced_in_place(f0: &mut [f32], vo: &[f32]) {
     let n = f0.len().min(vo.len());
-    if n < 5 {
+    if n < 3 {
         return;
     }
     let mut vm = vec![false; n];
     let mut n_voiced = 0usize;
     for i in 0..n {
-        if vo[i] > 0.45 && f0[i] > 45.0 {
+        if vo[i] > 0.35 && f0[i] > 40.0 {
             vm[i] = true;
             n_voiced += 1;
         }
     }
-    if n_voiced < 5 {
+    if n_voiced < 3 {
         return;
     }
-    // 1-frame edge erosion to reject consonant-boundary voicing onset/offset pitch spikes
-    let mut core = vm.clone();
-    let mut n_core = 0usize;
+    let mut out = f0[..n].to_vec();
+    let mut buf = [0.0f32; 3];
     for i in 0..n {
         if !vm[i] {
             continue;
         }
-        let prev_off = i > 0 && !vm[i - 1];
-        let next_off = i + 1 < n && !vm[i + 1];
-        if prev_off || next_off {
-            core[i] = false;
-        } else {
-            n_core += 1;
-        }
-    }
-    if n_core < 5 {
-        core.copy_from_slice(&vm);
-    }
-    // 5-tap median strictly over core voiced frames
-    let mut med = f0[..n].to_vec();
-    let mut buf = [0.0f32; 5];
-    for i in 0..n {
-        if !core[i] {
-            continue;
-        }
-        let lo = i.saturating_sub(2);
-        let hi = (i + 3).min(n);
+        let lo = i.saturating_sub(1);
+        let hi = (i + 2).min(n);
         let mut cnt = 0usize;
         for j in lo..hi {
-            if core[j] {
+            if vm[j] {
                 buf[cnt] = f0[j];
                 cnt += 1;
             }
         }
         buf[..cnt].sort_by(|a, b| a.total_cmp(b));
-        med[i] = buf[cnt / 2];
+        out[i] = buf[cnt / 2];
     }
-    // Normalized 13-tap Gaussian (rad=6, sigma=2.0 frames = 21.3 ms @ 93.75 Hz) in log2,
-    // evaluated over all `vm` frames so eroded edges smoothly extrapolate from interior pitch.
-    const K: [f32; 13] = [
-        0.011109, 0.043937, 0.135335, 0.324652, 0.606531, 0.882497,
-        1.000000,
-        0.882497, 0.606531, 0.324652, 0.135335, 0.043937, 0.011109,
-    ];
-    let mut log_med = vec![0.0f64; n];
-    for i in 0..n {
-        if core[i] && med[i] > 1.0 {
-            log_med[i] = log2(med[i] as f64);
-        }
-    }
-    for i in 0..n {
-        if !vm[i] {
-            continue;
-        }
-        let mut sn = 0.0f64;
-        let mut sd = 0.0f64;
-        for (k_idx, &w) in K.iter().enumerate() {
-            let j = i as isize + k_idx as isize - 6;
-            if j >= 0 && (j as usize) < n && core[j as usize] {
-                let wf = w as f64;
-                sn += wf * log_med[j as usize];
-                sd += wf;
-            }
-        }
-        if sd > 1e-6 {
-            f0[i] = pow(2.0, sn / sd) as f32;
-        }
-    }
+    f0[..n].copy_from_slice(&out);
 }
 
 /// Compact FP16 Zero-Init Emotion FiLM Adapter (`EMOF0001`, 8 banks = 4 emotions x 2 genders,
