@@ -39,6 +39,41 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Check CDN sync credentials
+        id: cdn_auth
+        env:
+          GCP_CDN_SA_KEY: ${{ secrets.GCP_CDN_SA_KEY }}
+        run: |
+          if [ -n "$GCP_CDN_SA_KEY" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::GCP_CDN_SA_KEY secret not set; skipping automatic sync of public/data/*.gz to gs://noiz_voices/universal-throat/v2/."
+          fi
+
+      - name: Authenticate to Google Cloud (CDN sync)
+        if: steps.cdn_auth.outputs.enabled == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_CDN_SA_KEY }}
+
+      - name: Setup gcloud CLI (CDN sync)
+        if: steps.cdn_auth.outputs.enabled == 'true'
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Sync public/data/*.gz to noiz.ai Cloud CDN
+        if: steps.cdn_auth.outputs.enabled == 'true'
+        run: |
+          gcloud storage rsync public/data gs://noiz_voices/universal-throat/v2/ \
+            --exclude='^(?!.*\.gz$).*$' \
+            --checksums-only \
+            --cache-control="public,max-age=604800" \
+            --content-type="application/octet-stream"
+          # Best-effort Cloud CDN invalidation for updated paths (non-fatal if SA only has Storage permissions)
+          gcloud compute url-maps invalidate-cdn-cache noiz-lb-demo \
+            --path="/public/universal-throat/v2/*" \
+            --async || true
+
       - name: Build WASM + Vite bundle
         env:
           VITE_BASE: ${{ steps.pages.outputs.base_path }}/
