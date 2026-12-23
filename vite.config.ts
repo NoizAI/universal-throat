@@ -1,7 +1,25 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+
+/** Compute short content hashes for all files in public/data so updated models bust browser Cache API & CDN automatically. */
+function computeDataVersions(): Record<string, string> {
+  const dataDir = path.resolve(process.cwd(), "public", "data");
+  const versions: Record<string, string> = {};
+  try {
+    for (const entry of fs.readdirSync(dataDir, { withFileTypes: true })) {
+      if (!entry.isFile() || entry.name.startsWith(".")) continue;
+      const full = path.join(dataDir, entry.name);
+      const hash = crypto.createHash("sha256").update(fs.readFileSync(full)).digest("hex").slice(0, 10);
+      versions[entry.name] = hash;
+    }
+  } catch {
+    // public/data absent in minimal environments
+  }
+  return versions;
+}
 
 function htmlRoutingPlugin(): Plugin {
   const rootDir = process.cwd();
@@ -114,6 +132,9 @@ function htmlRoutingPlugin(): Plugin {
 
 export default defineConfig({
   base: process.env.VITE_BASE || "/",
+  define: {
+    __UT_DATA_VERSIONS__: JSON.stringify(computeDataVersions()),
+  },
   plugins: [react(), htmlRoutingPlugin()],
   worker: { format: "es" },
   build: {

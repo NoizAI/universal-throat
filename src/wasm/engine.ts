@@ -79,6 +79,44 @@ const _cdnBase = (_env?.VITE_DATA_BASE ?? "").trim();
 const DATA_BASE = _cdnBase ? (_cdnBase.endsWith("/") ? _cdnBase : `${_cdnBase}/`) : LOCAL_DATA_BASE;
 const DATA_CACHE_NAME = "ut-data-v1";
 const FULL_PROSODY_CDN_URL = "https://noiz.ai/public/universal-throat/v2/prosody-en-f16.chcf.gz";
+const DATA_VERSIONS: Readonly<Record<string, string>> =
+  typeof __UT_DATA_VERSIONS__ !== "undefined" && __UT_DATA_VERSIONS__ ? __UT_DATA_VERSIONS__ : {};
+
+/** Extract the bare filename from a relative or absolute data URL (ignoring query/hash). */
+function dataFilenameFromUrl(url: string): string {
+  const clean = url.split(/[?#]/, 1)[0] ?? "";
+  const slash = clean.lastIndexOf("/");
+  return slash >= 0 ? clean.slice(slash + 1) : clean;
+}
+
+/** Append a content-hash `?v=<hash>` query param for known `public/data/*` files so updates bust Cache Storage & CDN. */
+export function versionedDataUrl(url: string, versions: Readonly<Record<string, string>> = DATA_VERSIONS): string {
+  if (/[?&]v=/.test(url)) return url;
+  const name = dataFilenameFromUrl(url);
+  const ver = name ? versions[name] : undefined;
+  if (!ver) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}v=${ver}`;
+}
+
+/** Remove older cached versions of the same data file so browser Cache Storage doesn't accumulate stale models. */
+async function evictStaleCachedVersions(cache: Cache, currentUrl: string): Promise<void> {
+  const currentBase = currentUrl.split(/[?#]/, 1)[0];
+  const currentFile = dataFilenameFromUrl(currentUrl);
+  if (!currentFile) return;
+  try {
+    const keys = await cache.keys();
+    for (const req of keys) {
+      const reqUrl = req.url;
+      if (reqUrl === currentUrl || reqUrl.endsWith(currentUrl)) continue;
+      const reqBase = reqUrl.split(/[?#]/, 1)[0];
+      if (reqBase === currentBase || dataFilenameFromUrl(reqUrl) === currentFile) {
+        await cache.delete(req);
+      }
+    }
+  } catch {
+    // Ignore cache enumeration errors.
+  }
+}
 
 /** Spoken acoustic-cavity weight precision: `"q8"` (default 44.5 MB INT8) or `"f16"` (80 MB Full FP16). */
 export type ModelPrecision = "q8" | "f16";
@@ -416,6 +454,7 @@ async function fetchCachedArrayBuffer(url: string, trackProgress = false): Promi
           const cache = await caches.open(DATA_CACHE_NAME);
           cache
             .put(url, new Response(merged, { status: 200, headers: { "Content-Type": "application/octet-stream" } }))
+            .then(() => evictStaleCachedVersions(cache, url))
             .catch(() => {});
         } catch {
           // Ignore cache write errors (quota, private browsing, opaque response).
@@ -441,7 +480,10 @@ async function fetchCachedArrayBuffer(url: string, trackProgress = false): Promi
   if (typeof caches !== "undefined") {
     try {
       const cache = await caches.open(DATA_CACHE_NAME);
-      cache.put(url, res.clone()).catch(() => {});
+      cache
+        .put(url, res.clone())
+        .then(() => evictStaleCachedVersions(cache, url))
+        .catch(() => {});
     } catch {
       // Ignore cache write errors (quota, private browsing, opaque response).
     }
@@ -463,14 +505,14 @@ async function fetchCachedArrayBuffer(url: string, trackProgress = false): Promi
 }
 
 /** Gzipped bytes, inflated when the file still carries a gzip header. */
-async function fetchGzBytes(url: string, trackProgress = false): Promise<Uint8Array> {
-  let usedUrl = url;
+async function fetchGzBytes(rawUrl: string, trackProgress = false): Promise<Uint8Array> {
+  let usedUrl = versionedDataUrl(rawUrl);
   let buf: ArrayBuffer;
   try {
-    buf = await fetchCachedArrayBuffer(url, trackProgress);
+    buf = await fetchCachedArrayBuffer(usedUrl, trackProgress);
   } catch (err) {
-    if (DATA_BASE !== LOCAL_DATA_BASE && url.startsWith(DATA_BASE)) {
-      usedUrl = `${LOCAL_DATA_BASE}${url.slice(DATA_BASE.length)}`;
+    if (DATA_BASE !== LOCAL_DATA_BASE && rawUrl.startsWith(DATA_BASE)) {
+      usedUrl = versionedDataUrl(`${LOCAL_DATA_BASE}${rawUrl.slice(DATA_BASE.length)}`);
       buf = await fetchCachedArrayBuffer(usedUrl, trackProgress);
     } else {
       throw err;
