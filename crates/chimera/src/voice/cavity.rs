@@ -275,6 +275,12 @@ impl<'a> Reader<'a> {
 }
 
 impl CavityWeights {
+    /// True if this `CHCV0008` Japanese cavity expects the 15-ch JA phoneme `plan.cavity_spans`
+    /// (`FLAG_JA_PHON_SPANS`, bit 7) instead of legacy coarse English text spans.
+    pub fn has_ja_phon_spans(&self) -> bool {
+        self.v8.as_ref().is_some_and(|v| v.has_ja_phon_spans())
+    }
+
     /// Parse a `CHCV0002`..`CHCV0006` binary blob (standalone or embedded in `CHCF0002` `flags & 8`).
     pub fn from_bytes(bytes: &[u8]) -> Result<Arc<Self>, String> {
         let mut r = Reader { buf: bytes, pos: 0 };

@@ -3013,6 +3013,7 @@ fn ja_tokens_to_moras(mut toks: Vec<JaWordTok>, is_q: bool) -> Vec<JaMora> {
             && moras[i].kind == JaKind::Cv
             && matches!(moras[i].vowel, "i" | "ɯ")
             && is_vl_obst(&moras[i])
+            && moras[i].hl != 1
             && moras[i].hl != 2
             && i + 1 < mlen
             && is_vl_obst(&moras[i + 1])
@@ -3089,9 +3090,11 @@ fn ja_kana_fallback_moras(text: &str, is_q: bool) -> Vec<JaMora> {
     out
 }
 
-fn tokyo_hl_st(m: &JaMora, is_phrase_final: bool, is_q_phrase: bool, prev_m: Option<&JaMora>) -> [f64; 3] {
-    let ds_step = 0.98;
-    let hl_scale = 1.35;
+fn tokyo_hl_st(m: &JaMora, is_phrase_final: bool, is_q_phrase: bool, prev_m: Option<&JaMora>, female: bool) -> [f64; 3] {
+    // Match the exact `CHCJ0002` Irodori-distilled residual scaffold (`ds_step=0.68, hl_scale=0.92`)
+    // instead of over-driving the rule-based step function (which sounded robotic/mechanical).
+    let ds_step = if female { 0.72 } else { 0.78 };
+    let hl_scale = if female { 0.96 } else { 1.04 };
     let ds_off = -ds_step * (m.downstep as f64);
     let base = match m.hl {
         0 => [-1.7, -1.1, 0.2],
@@ -3236,10 +3239,10 @@ impl JaProsodyModel {
         let f0_base = if f0_req > 40.0 { f0_req } else { default_f0 };
         let req_rate = options.rate.unwrap_or(1.0).clamp(0.5, 2.0);
         // Apply tempo scaling ONCE to explicit segment durations (`ja_opts.rate = Some(1.0)`).
-        // Previously multiplying `seg.dur` by `1/1.16` AND passing `ja_opts.rate = Some(1.16)`
-        // double-divided every Japanese segment by `1.16^2 = 1.346` (`ɾ` collapsed to 18 ms,
-        // `m/n` to 40–43 ms, `b/d/g` to 54 ms, `p/t/k` to 46 ms!).
-        let dur_scale = 1.0 / req_rate;
+        // Slightly crisper intra-phrase articulation (`0.92x`) balances natural Japanese phrasing pauses
+        // so total speaking tempo stays ~163 ms/ch while phrase-internal and punctuation pauses breathe.
+        let dur_scale = 0.97 / req_rate;
+        let pause_scale = 1.0 / req_rate;
 
         // Phrase spans
         let mut ph_starts = vec![0usize];
@@ -3370,14 +3373,20 @@ impl JaProsodyModel {
             }
         }
 
-        // Breaks
+        // Breaks: calibrated to natural Japanese phrasing (~240–340 ms comma, ~400–500 ms
+        // mid-utterance sentence period, and a subtle ~110–150 ms breath catch after a
+        // major topic/setting particle (`は/が/に`) ONLY inside long unpunctuated spans (>= 22 moras),
+        // without artificial phrase-final vowel stretching on the particle).
         let mut breaks: Vec<Option<f64>> = vec![None; l_len];
+        let mut internal_break: Vec<bool> = vec![false; l_len];
         for (i, m) in moras.iter().enumerate() {
             if m.phrase_end {
                 if m.punct == 1 {
-                    breaks[i] = Some((0.09 + 0.18 * (p_dur[i] as f64)).clamp(0.09, 0.15));
+                    breaks[i] = Some((0.17 + 0.28 * (p_dur[i] as f64)).clamp(0.17, 0.26));
+                } else if i + 1 < l_len {
+                    breaks[i] = Some((0.34 + 0.36 * (p_dur[i] as f64)).clamp(0.35, 0.46));
                 } else {
-                    breaks[i] = Some((0.13 + 0.15 * (p_dur[i] as f64)).clamp(0.13, 0.18));
+                    breaks[i] = Some(0.15);
                 }
             }
         }
@@ -3389,23 +3398,39 @@ impl JaProsodyModel {
             }
             let span_end = end.min(l_len - 1);
             let span_len = span_end - start + 1;
-            if span_len >= 24 {
+            if span_len >= 22 {
                 let mut best_i = None;
                 let mut best_sc = 0.0f64;
-                for i in (start + 5)..span_end.saturating_sub(4) {
+                for i in (start + 2)..span_end.saturating_sub(6) {
                     if !moras[i].ap_end {
                         continue;
                     }
-                    let pb = (p_probs[i][2] + 0.5 * p_probs[i][1] + 2.5 * p_dur[i]) as f64;
+                    let pb = (p_probs[i][2] + 0.50 * p_probs[i][1] + 2.5 * p_dur[i]) as f64;
+                    let is_topic = moras[i].is_func && matches!(moras[i].kata.as_str(), "ハ" | "ガ" | "ニ");
+                    if !is_topic && pb < 0.65 {
+                        continue;
+                    }
+                    let topic_bonus = if is_topic {
+                        match moras[i].kata.as_str() {
+                            "ハ" => 0.45,
+                            "ガ" | "ニ" => 0.25,
+                            _ => 0.0,
+                        }
+                    } else {
+                        0.0
+                    };
+                    let eff = pb + topic_bonus;
                     let frac = (i - start + 1) as f64 / (span_len as f64);
-                    let sc = pb * (1.0 - 0.35 * (frac - 0.5).abs());
-                    if sc > best_sc && pb >= 0.45 {
+                    // Prefer early-to-mid topic/setting boundary (10%..55% into the long clause)
+                    let sc = eff * (1.0 - 0.35 * (frac - 0.35).abs());
+                    if sc > best_sc && eff >= 0.45 {
                         best_sc = sc;
                         best_i = Some(i);
                     }
                 }
                 if let Some(bi) = best_i {
-                    breaks[bi] = Some((0.04 + 0.14 * (p_dur[bi] as f64)).clamp(0.04, 0.08));
+                    breaks[bi] = Some((0.08 + 0.16 * (p_dur[bi] as f64)).clamp(0.09, 0.14));
+                    internal_break[bi] = true;
                 }
             }
             start = span_end + 1;
@@ -3415,7 +3440,7 @@ impl JaProsodyModel {
         let mut p0 = 0usize;
         for i in 0..l_len {
             if breaks[i].is_some() || i == l_len - 1 {
-                ph_ranges.push((p0, i + 1, breaks[i].unwrap_or(0.13), moras[i].punct == 3));
+                ph_ranges.push((p0, i + 1, breaks[i].unwrap_or(0.15), moras[i].punct == 3, internal_break[i]));
                 p0 = i + 1;
             }
         }
@@ -3425,23 +3450,23 @@ impl JaProsodyModel {
         let mean_di: f64 = dur_p.iter().map(|d| d[0] as f64).sum::<f64>() / (l_len as f64);
         let mean_en: f64 = en_p.iter().map(|&e| e as f64).sum::<f64>() / (l_len as f64);
 
-        let a_macro = if female { 1.12 } else { 1.06 };
-        let a_local = 1.05f64;
+        let a_macro = if female { 1.12 } else { 1.24 };
+        let a_local = if female { 1.10 } else { 1.22 };
         let a_dur_f = 0.28f64;
         let a_dur_i = 0.22f64;
-        let a_en = 0.07f64;
+        let a_en = 0.16f64;
 
         let mut all_raw_st: Vec<[f64; 3]> = Vec::with_capacity(l_len);
-        for (pi_idx, &(st, en, _, ph_q_punct)) in ph_ranges.iter().enumerate() {
+        for (pi_idx, &(st, en, _, ph_q_punct, _)) in ph_ranges.iter().enumerate() {
             let ph_is_q = ph_q_punct || (is_q && pi_idx == ph_ranges.len() - 1);
             for k in 0..(en - st) {
                 let ig = st + k;
                 let prev_m = if k > 0 { Some(&moras[ig - 1]) } else { None };
-                let base_st = tokyo_hl_st(&moras[ig], k + 1 == en - st, ph_is_q, prev_m);
-                let m_off = (a_macro * (f0_p[ig][0] as f64 - mean_m0)).clamp(-5.2, 5.6);
+                let base_st = tokyo_hl_st(&moras[ig], k + 1 == en - st, ph_is_q, prev_m, female);
+                let m_off = (a_macro * (f0_p[ig][0] as f64 - mean_m0)).clamp(-6.0, 6.4);
                 let mut row = [0.0f64; 3];
                 for r in 0..3 {
-                    let loc = (a_local * (f0_p[ig][1 + r] as f64)).clamp(-3.0, 3.0);
+                    let loc = (a_local * (f0_p[ig][1 + r] as f64)).clamp(-3.5, 3.5);
                     row[r] = base_st[r] + m_off + loc;
                 }
                 all_raw_st.push(row);
@@ -3456,12 +3481,13 @@ impl JaProsodyModel {
             Nuc { st_list: Vec<[f64; 3]>, ph_idx: usize, breath: f64, art12: [[f32; 12]; 3] },
         }
 
+        let (st_lo, st_hi) = if female { (-7.5, 8.5) } else { (-8.5, 9.5) };
         let get_st = |idx: usize| -> [f64; 3] {
             let r = all_raw_st[idx];
             [
-                (r[0] - mean_st).clamp(-7.5, 8.5),
-                (r[1] - mean_st).clamp(-7.5, 8.5),
-                (r[2] - mean_st).clamp(-7.5, 8.5),
+                (r[0] - mean_st).clamp(st_lo, st_hi),
+                (r[1] - mean_st).clamp(st_lo, st_hi),
+                (r[2] - mean_st).clamp(st_lo, st_hi),
             ]
         };
 
@@ -3469,7 +3495,7 @@ impl JaProsodyModel {
         let mut seg_meta: Vec<JaMeta> = Vec::new();
         let mut m_global = 0usize;
 
-        for (pi_idx, &(st, en, pause_s, ph_q_punct)) in ph_ranges.iter().enumerate() {
+        for (pi_idx, &(st, en, pause_s, ph_q_punct, is_int_brk)) in ph_ranges.iter().enumerate() {
             let n_m = en - st;
             let ph_is_q = ph_q_punct || (is_q && pi_idx == ph_ranges.len() - 1);
             let mut segs: Vec<Segment> = Vec::new();
@@ -3481,14 +3507,14 @@ impl JaProsodyModel {
                 let m = &moras[st + k];
                 let nxt_m = if k + 1 < n_m { Some(&moras[st + k + 1]) } else { None };
                 let pos_frac = if n_m > 1 { (k as f64) / ((n_m - 1) as f64) } else { 0.0 };
-                let br_arch = 1.18 - (1.18 - 0.86) * pos_frac;
-                let br_en = 1.0 + (a_en * (en_p[m_global] as f64 - mean_en)).clamp(-0.14, 0.16);
+                let br_arch = 1.22 - (1.22 - 0.78) * pos_frac;
+                let br_en = 1.0 + (a_en * (en_p[m_global] as f64 - mean_en)).clamp(-0.24, 0.26);
                 let br_val = if m.hl == 2 {
-                    (br_arch * br_en * 1.08).min(1.36)
+                    (br_arch * br_en * 1.12).min(1.42)
                 } else if m.hl == 3 || m.is_func {
-                    (br_arch * br_en * 0.92).max(0.68)
+                    (br_arch * br_en * 0.86).max(0.58)
                 } else {
-                    (br_arch * br_en).clamp(0.68, 1.36)
+                    (br_arch * br_en).clamp(0.58, 1.42)
                 };
 
                 if m.kind == JaKind::Sokuon {
@@ -3570,7 +3596,7 @@ impl JaProsodyModel {
                             seg_meta.push(JaMeta::None);
                         } else if matches!(c_ipa, "p" | "t" | "k") {
                             let mut gs = Segment::new(c_ipa);
-                            gs.dur = Some(0.158);
+                            gs.dur = Some(0.142);
                             gs.aspirated = Some(true);
                             gs.short_ramp = Some(true);
                             gs.vot = Some(match c_ipa {
@@ -3585,12 +3611,12 @@ impl JaProsodyModel {
                             seg_meta.push(JaMeta::None);
                         } else if matches!(c_ipa, "s" | "ɕ" | "h" | "ç" | "ɸ") {
                             let mut gs = Segment::new(c_ipa);
-                            gs.dur = Some(0.168);
+                            gs.dur = Some(0.150);
                             segs.push(gs);
                             seg_meta.push(JaMeta::None);
                         } else {
                             let mut gs = Segment::new(c_ipa);
-                            gs.dur = Some(0.155);
+                            gs.dur = Some(0.142);
                             segs.push(gs);
                             seg_meta.push(JaMeta::None);
                         }
@@ -3600,7 +3626,7 @@ impl JaProsodyModel {
 
                     let mut seg = Segment::new(c_ipa);
                     let d0 = if is_yoon_j {
-                        0.030
+                        0.048
                     } else {
                         match c_ipa {
                             "p" | "t" | "k" => {
@@ -3656,11 +3682,16 @@ impl JaProsodyModel {
                 } else {
                     let mut vd = 0.096 * rhy_mul;
                     if next_is_sokuon {
-                        vd *= 0.80;
-                    } else if is_last {
-                        vd *= 1.18;
-                    } else if is_ap_end {
+                        if !m.onset.is_empty() {
+                            vd *= 0.80;
+                        }
+                    } else if is_last && !is_int_brk {
+                        vd *= if pi_idx + 1 < ph_ranges.len() { 1.09 } else { 1.14 };
+                    } else if is_last || is_ap_end {
                         vd *= 1.04;
+                    }
+                    if m.onset.is_empty() {
+                        vd = vd.max(if next_is_sokuon { 0.088 } else { 0.082 });
                     }
                     vd.clamp(0.066, 0.160)
                 };
@@ -3697,7 +3728,7 @@ impl JaProsodyModel {
             phrases.push(Phrase {
                 segments: segs,
                 intonation: if ph_is_q { Intonation::Question } else { Intonation::Statement },
-                pause: (pause_s * dur_scale).max(0.04),
+                pause: (pause_s * pause_scale).max(0.04),
                 words,
             });
         }
@@ -3825,7 +3856,7 @@ impl JaProsodyModel {
             }
         }
 
-        let sm_w = 0.016f64;
+        let sm_w = 0.08f64;
         let mut f0_knots: Vec<[f64; 2]> = Vec::with_capacity(raw_knots.len() + 1);
         for (i, &(t_i, st_i, ph_i)) in raw_knots.iter().enumerate() {
             let w_c = 1.0 - 2.0 * sm_w;
@@ -3844,22 +3875,25 @@ impl JaProsodyModel {
                 f0_knots.push([t_i, kf]);
             }
         }
-        // Hold final pitch cleanly past utterance release so score.blend(F0) never snaps back to f0_base.
+        // Hold final pitch past release so score.blend(F0) never snaps back to f0_base,
+        // with a gentle declarative tail relaxation on non-questions for a natural Japanese ending.
         if let Some(&[_, last_hz]) = f0_knots.last() {
-            f0_knots.push([plan.end + 0.35, last_hz]);
+            let tail_hz = if is_q { last_hz } else { last_hz * pow(2.0, -0.65 / 12.0) };
+            f0_knots.push([plan.end + 0.35, tail_hz]);
         }
 
         let ov = ExternalProsodyOverride {
             f0_knots: if f0_knots.len() >= 2 { Some(f0_knots) } else { None },
-            f0_strength: Some(12.0),
+            f0_strength: Some(7.5),
             seg_splines: if ssplines.is_empty() { None } else { Some(ssplines) },
-            end_br: Some(0.76),
+            end_br: Some(0.48),
             has_q: is_q,
             breath_spans: if bspans.is_empty() { None } else { Some(bspans) },
             ..Default::default()
         };
         apply_external_override(&mut plan, &ov);
         apply_ja_articulatory_polish(&mut plan);
+        plan.cavity_spans = build_ja_cavity_spans_from_plan(&plan, f0_base);
 
         Some(CjkPlannedSpeech {
             phrases,

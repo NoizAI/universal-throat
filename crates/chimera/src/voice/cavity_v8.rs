@@ -223,7 +223,10 @@ const FLAG_SKIP_NC_S1: u16 = 1 << 3;
 const FLAG_HAS_EMO_FILM: u16 = 1 << 4;
 const FLAG_USE_X24_F0: u16 = 1 << 5;
 const FLAG_SMOOTH_F0: u16 = 1 << 6;
+const FLAG_JA_PHON_SPANS: u16 = 1 << 7;
 const FLAG_RFM_TRANSIENT_PRESERVE: u16 = 1 << 8;
+const FLAG_SOFT_AIR: u16 = 1 << 9;
+const FLAG_NO_DEFOG: u16 = 1 << 11;
 const EMOF_MAGIC: &[u8; 8] = b"EMOF0001";
 
 /// Frequency-selective per-frame transient preservation weights `[w_lo, w_hi]` for `CHCV0008`
@@ -238,6 +241,7 @@ fn compute_rfm_transient_blend(
     mel_raw: &[f32],
     vo_vy: &[f32],
     t_len: usize,
+    ja_phon_spans: bool,
 ) -> Vec<f32> {
     if t_len == 0 {
         return Vec::new();
@@ -268,16 +272,27 @@ fn compute_rfm_transient_blend(
         let mut vl_stop_sp = 0.0f32;
         if n_cond >= 19 && (t + 1) * n_cond <= cond_tc.len() {
             let c = &cond_tc[t * n_cond..(t + 1) * n_cond];
-            for ch in 12..19 {
-                if c[ch] > 0.5 {
+            if ja_phon_spans {
+                // `JA_CAV_PHONES` layout: c[17] = role (+1 onset, 0 vowel, -1 coda/nasal),
+                // c[18] = voicing (+1 voiced, -0.5 devoiced, -1 voiceless obstruent).
+                if c[17].abs() > 0.5 {
                     cons_sp = 1.0;
-                    break;
                 }
-            }
-            for ch in 13..16 {
-                if c[ch] > 0.5 {
+                if c[18] < -0.5 {
                     vl_stop_sp = 1.0;
-                    break;
+                }
+            } else {
+                for ch in 12..19 {
+                    if c[ch] > 0.5 {
+                        cons_sp = 1.0;
+                        break;
+                    }
+                }
+                for ch in 13..16 {
+                    if c[ch] > 0.5 {
+                        vl_stop_sp = 1.0;
+                        break;
+                    }
                 }
             }
         }
@@ -2237,6 +2252,7 @@ impl Chcv8Weights {
     pub fn has_rfm(&self) -> bool { self.has_rfm }
     #[allow(dead_code)]
     pub fn has_nsf(&self) -> bool { self.has_nsf }
+    pub fn has_ja_phon_spans(&self) -> bool { (self.flags & FLAG_JA_PHON_SPANS) != 0 }
 
     /// Full non-causal 48 kHz phrase synthesis (`sample-0` aligned, zero 384 ms lead-in!).
     pub fn process_phrase_48k(
@@ -2283,10 +2299,11 @@ impl Chcv8Weights {
         } else {
             None
         };
+        let soft_air = (self.flags & FLAG_SOFT_AIR) != 0;
         let (in_gain, air_gain) = if fem {
             (V6_IN_GAIN_FEMALE, V6_AIR_GAIN_FEMALE)
         } else {
-            (V6_IN_GAIN_MALE, V6_AIR_GAIN_MALE)
+            (V6_IN_GAIN_MALE, if soft_air { 0.08 } else { V6_AIR_GAIN_MALE })
         };
         let emo_on = cjk_ctx.is_none() && emo_active(emo_id, emo_intensity);
         // Keep x_hi on nominal `in_gain` so Sad low RMS never amplifies 12-24 kHz noise floor.
@@ -2377,7 +2394,14 @@ impl Chcv8Weights {
                 }
             }
             if (self.flags & FLAG_RFM_TRANSIENT_PRESERVE) != 0 {
-                let tp = compute_rfm_transient_blend(&cond_tc, self.fstem.n_cond, &mel_raw, &vo_vy, t_len);
+                let tp = compute_rfm_transient_blend(
+                    &cond_tc,
+                    self.fstem.n_cond,
+                    &mel_raw,
+                    &vo_vy,
+                    t_len,
+                    (self.flags & FLAG_JA_PHON_SPANS) != 0,
+                );
                 for t in 0..t_len {
                     let w_lo = tp[2 * t];
                     let w_hi = tp[2 * t + 1];
@@ -2402,7 +2426,7 @@ impl Chcv8Weights {
                     merged[t * N_MELS + f] = alpha * lo[t * self.n_lo + f] + (1.0 - alpha) * m_s1_sh[t * N_MELS + f];
                 }
             }
-            if cjk_ctx.map_or(true, |(c, _, _)| c.apply_defog()) {
+            if (self.flags & FLAG_NO_DEFOG) == 0 && cjk_ctx.map_or(true, |(c, _, _)| c.apply_defog()) {
                 apply_mel_defog(&mut merged, t_len);
             }
             (merged, Some((f0_vy, vo_vy)), emo_post)
@@ -2492,10 +2516,11 @@ impl Chcv8Weights {
             None
         };
         let is_cjk = cavity_lang > 0;
+        let soft_air = (self.flags & FLAG_SOFT_AIR) != 0;
         let (in_gain, air_gain) = if fem {
             (V6_IN_GAIN_FEMALE, V6_AIR_GAIN_FEMALE)
         } else {
-            (V6_IN_GAIN_MALE, V6_AIR_GAIN_MALE)
+            (V6_IN_GAIN_MALE, if soft_air { 0.08 } else { V6_AIR_GAIN_MALE })
         };
         let emo_on = !is_cjk && emo_active(emo_id, emo_intensity);
         let (x24, x_hi) = kaiser_split_48(x48, in_gain as f32, &self.kaiser_lp);

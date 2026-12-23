@@ -1716,8 +1716,15 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                     None
                                 };
                                 let plan_ref = dyn_plan.as_ref().unwrap_or(&cached.plan);
+                                let ja_phon_spans_on = job_cavity_lang == 2
+                                    && (ja_cavity.as_ref().is_some_and(|w| w.has_ja_phon_spans())
+                                        || (save_meta && std::env::var("CHIMERA_JA_CAV_SPANS").ok().as_deref() == Some("1")));
                                 let cavity_spans = if (use_cavity && !no_cavity_spans) || save_meta {
-                                    if !plan_ref.cavity_spans.is_empty() {
+                                    if ja_phon_spans_on {
+                                        chimera::phonetics::cjk_prosody::build_ja_cavity_spans_from_plan(plan_ref, base_f0)
+                                    } else if job_cavity_lang == 2 {
+                                        build_cavity_text_spans(&cached.phrases, plan_ref)
+                                    } else if !plan_ref.cavity_spans.is_empty() {
                                         plan_ref.cavity_spans.clone()
                                     } else {
                                         build_cavity_text_spans(&cached.phrases, plan_ref)

@@ -66,6 +66,7 @@ function computeRfmTransientBlend(
   melRaw: Float32Array,
   f0Vec: Float32Array,
   tLen: number,
+  jaPhonSpans = false,
 ): Float32Array {
   if (tLen <= 0) return new Float32Array(0);
   const MEL_MIN = -12.5;
@@ -96,16 +97,21 @@ function computeRfmTransientBlend(
     let vlStopSp = 0;
     const cBase = (t + 2) * uDim + 300;
     if (nCond >= 19 && cBase + 19 <= uPadded.length) {
-      for (let ch = 12; ch < 19; ch++) {
-        if (uPadded[cBase + ch] > 0.5) {
-          consSp = 1;
-          break;
+      if (jaPhonSpans) {
+        if (Math.abs(uPadded[cBase + 17]) > 0.5) consSp = 1;
+        if (uPadded[cBase + 18] < -0.5) vlStopSp = 1;
+      } else {
+        for (let ch = 12; ch < 19; ch++) {
+          if (uPadded[cBase + ch] > 0.5) {
+            consSp = 1;
+            break;
+          }
         }
-      }
-      for (let ch = 13; ch < 16; ch++) {
-        if (uPadded[cBase + ch] > 0.5) {
-          vlStopSp = 1;
-          break;
+        for (let ch = 13; ch < 16; ch++) {
+          if (uPadded[cBase + ch] > 0.5) {
+            vlStopSp = 1;
+            break;
+          }
         }
       }
     }
@@ -1490,9 +1496,10 @@ export class Chcv8WebGpuEngine {
     }
 
     const tpWeights = (this.parsed.flags & 256) !== 0
-      ? computeRfmTransientBlend(uPadded, s1.uDim, melRaw, f0Vec, tLen)
+      ? computeRfmTransientBlend(uPadded, s1.uDim, melRaw, f0Vec, tLen, (this.parsed.flags & 128) !== 0)
       : undefined;
-    return this.executeRfmAndFinalVocos(rfm, s, tLen, true, 0, 0, undefined, undefined, true, undefined, tpWeights);
+    const applyDefog = (this.parsed.flags & 2048) === 0;
+    return this.executeRfmAndFinalVocos(rfm, s, tLen, true, 0, 0, undefined, undefined, applyDefog, undefined, tpWeights);
   }
 
   private executeRfmAndFinalVocos(
