@@ -48,6 +48,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Archive v1-legacy (if missing) and sync main
         if: steps.auth.outputs.enabled == 'true'
@@ -55,6 +56,8 @@ jobs:
           MOCKINGBIRD_SYNC_TOKEN: ${{ secrets.MOCKINGBIRD_SYNC_TOKEN }}
         run: |
           set -euo pipefail
+          # Ensure no inherited GITHUB_TOKEN extraheader overrides MOCKINGBIRD_SYNC_TOKEN.
+          git config --local --unset-all http.https://github.com/.extraheader || true
           TARGET_URL="https://x-access-token:${MOCKINGBIRD_SYNC_TOKEN}@github.com/babysor/MockingBird.git"
           git remote add mockingbird "$TARGET_URL"
 
