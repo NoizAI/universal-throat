@@ -2,6 +2,10 @@
 
 **English** · [简体中文](docs/README_ZH.md)
 
+<br />
+
+<img src="docs/banner.jpg" alt="Universal Throat — Where other models have tokens, it has a tongue." width="100%" />
+
 # Universal Throat
 
 ### *Where other models have tokens, it has a tongue.*

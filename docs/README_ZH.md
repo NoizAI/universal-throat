@@ -2,6 +2,10 @@
 
 [English](../README.md) · **简体中文**
 
+<br />
+
+<img src="banner.jpg" alt="Universal Throat — 别人在预测 Token，我们直接模拟舌头与声道。" width="100%" />
+
 # Universal Throat
 
 ### *别人在预测 Token，我们直接模拟舌头与声道。*
