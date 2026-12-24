@@ -415,7 +415,7 @@ class VoiceCloneServerEngine:
             anchors,
             diff_ec2,
             w2v_ctc,
-            steps=24,
+            steps=20,
             step_lock=(self._gpu_lock if yield_live else None),
         )
         self._save_chcv8_pack(cid, adapted)
@@ -488,7 +488,7 @@ class VoiceCloneServerEngine:
             cid = f"custom_{slug}_{int(time.time()) % 100000}"
 
             if self.chcv8 is not None:
-                # Direct fast CHCV8 enrollment (~1s ZS; optional sync/async 24-step Dual-SV TTA) —
+                # Direct fast CHCV8 enrollment (~1s ZS; optional sync/async 20-step Dual-SV Latent + Micro-Adapter TTA) —
                 # bypasses legacy v9 200-step physical surrogate optimization completely.
                 ref_wavs = [sf.read(str(wp), dtype="float32") for wp in wav_paths]
                 do_async_tta = bool(mode_norm == "refine" and async_refine)

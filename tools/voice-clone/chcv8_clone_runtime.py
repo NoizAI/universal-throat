@@ -12,10 +12,13 @@ Design guarantees:
      - Zero 16 kHz resampling, zero double-STFT, zero 7.4 kHz crossover, zero `comb_mask` buzz.
      - Built-in Zero-Boost Sub-260 Hz Guard (`bass_cap=0.0`) prevents male low-end boom while
        preserving 12–24 kHz Phase 4 Kaiser studio air 100% untouched.
-  3. Strictly 0.00 UTMOST/UTMOS in Enrollment & Clean Dual-SV Latent-Only TTA:
-     Optional few-shot adaptation (`adapt_speaker_latent_tta`) optimizes ONLY `dz` (`[1, 192]`)
-     and `dR32` (`[1, 32, 256]`) inside a strict L2 trust region with the entire acoustic filter
-     frozen, anchored by `wav2vec2-lv-60-espeak-cv-ft` CTC KL and waveform L1.
+  3. Strictly 0.00 UTMOST/UTMOS in Enrollment & Clean Dual-SV Latent + Micro-Adapter TTA:
+     Optional few-shot adaptation (`adapt_speaker_latent_tta`) keeps the entire acoustic backbone
+     frozen and optimizes ONLY per-speaker `dz` (`[1, 192]`), `dR32` (`[1, 32, 256]`), smooth
+     static spectral/harmonic/phase deltas (`d_lti[216] + d_hg32[32] + d_hp16[16]`), and a
+     bounded, time-smoothed rank-4 `head_smooth` micro-adapter (`cap=0.18`, ~5.7 KB total/speaker),
+     anchored by `wav2vec2-lv-60-espeak-cv-ft` CTC KL, log-STFT magnitude + waveform L1, ERB
+     smoothness, and 64-band active spectral shape consistency.
 """
 from __future__ import annotations
 
@@ -426,6 +429,11 @@ class VocosSTFTClone24k(nn.Module):
         c_spk: torch.Tensor,
         R_tot: torch.Tensor | None = None,
         bass_cap: float | None = 0.0,
+        d_lti: torch.Tensor | None = None,
+        d_hg32: torch.Tensor | None = None,
+        d_hp16: torch.Tensor | None = None,
+        lora_hs: tuple[torch.Tensor, torch.Tensor] | None = None,
+        lora_cap: float | None = 0.18,
     ) -> torch.Tensor:
         B, _, T = feat_bct.shape
         S_btf = S_base_bft.transpose(1, 2)
@@ -445,6 +453,13 @@ class VocosSTFTClone24k(nn.Module):
         if R_tot is not None:
             hc = hc + self.hc_xattn(torch.cat([h, hc], dim=-1), R_tot)
         raw = self.head_smooth(hc) + self.spk_lti(c_spk).unsqueeze(1)
+        if lora_hs is not None:
+            d_raw = (hc @ lora_hs[0]) @ lora_hs[1]
+            if lora_cap is not None and lora_cap > 0.0:
+                d_raw = self._smooth_t(float(lora_cap) * torch.tanh(d_raw / float(lora_cap)))
+            raw = raw + d_raw
+        if d_lti is not None:
+            raw = raw + d_lti.unsqueeze(1)
 
         voic_f0 = (f0_hz > 55.0).float()
         voic_ac = torch.sigmoid((feat_bct[:, 131, :] + 0.10) * 3.2)
@@ -459,7 +474,10 @@ class VocosSTFTClone24k(nn.Module):
         lg_u = self._smooth_t(0.20 * torch.tanh(raw[:, :, 128:192] / 0.20))
         wp_24 = self._smooth_t(wp_cap * torch.tanh(raw[:, :, 192:216] / wp_cap))
 
-        hg32 = self._smooth_t(hg_cap * torch.tanh((self.hg32_head(hc) + self.hg32_lti(c_spk).unsqueeze(1)) / hg_cap))
+        hg_in = self.hg32_head(hc) + self.hg32_lti(c_spk).unsqueeze(1)
+        if d_hg32 is not None:
+            hg_in = hg_in + d_hg32.unsqueeze(1)
+        hg32 = self._smooth_t(hg_cap * torch.tanh(hg_in / hg_cap))
         f0_safe = f0_hz.clamp(55.0, 460.0).unsqueeze(-1)
         h_pos = self.freqs_24.view(1, 1, -1) / f0_safe - 1.0
         h_taper = ((32.5 - (h_pos + 1.0)) / 4.0).clamp(0.0, 1.0) * (h_pos >= -0.5).float()
@@ -479,7 +497,10 @@ class VocosSTFTClone24k(nn.Module):
             lm_tot = lm_tot * (1.0 - b_w) + torch.minimum(lm_tot, lm_tot.new_tensor(float(bass_cap))) * b_w
 
         if self.is_crown_gen13:
-            hp16_raw = self._smooth_t(0.35 * torch.tanh((self.hp16_head(hc) + self.hp16_lti(c_spk).unsqueeze(1)) / 0.35))
+            hp_in = self.hp16_head(hc) + self.hp16_lti(c_spk).unsqueeze(1)
+            if d_hp16 is not None:
+                hp_in = hp_in + d_hp16.unsqueeze(1)
+            hp16_raw = self._smooth_t(0.35 * torch.tanh(hp_in / 0.35))
             hp16 = torch.cat([torch.zeros_like(hp16_raw[:, :, :1]), hp16_raw[:, :, 1:]], dim=-1)
             p_taper = ((16.5 - (h_pos + 1.0)) / 3.0).clamp(0.0, 1.0) * (h_pos >= 0.0).float()
             p_idx = h_pos.clamp(0.0, 14.999)
@@ -564,23 +585,40 @@ class CHCV8SpeakerPack:
     rate: float = 1.0
     tta_adapted: bool = False
     sim_anchor: float = 0.0
+    ref_spec64: torch.Tensor | None = None   # [64] mean-centered 64-band active log-spectrum
+    d_lti: torch.Tensor | None = None        # [1, 216] static spectral/warp residual
+    d_hg32: torch.Tensor | None = None       # [1, 32] static harmonic slope residual
+    d_hp16: torch.Tensor | None = None       # [1, 16] static harmonic phase residual
+    lora_hs_a: torch.Tensor | None = None    # [416, 4] bounded/smoothed rank-4 adapter A
+    lora_hs_b: torch.Tensor | None = None    # [4, 216] bounded/smoothed rank-4 adapter B
+    lora_cap: float = 0.18
 
     def to_state_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "name": self.name,
             "f0_prior_hz": float(self.f0_prior_hz),
             "sex": self.sex,
             "rate": float(self.rate),
             "tta_adapted": bool(self.tta_adapted),
             "sim_anchor": float(self.sim_anchor),
+            "lora_cap": float(self.lora_cap),
             "sv": self.sv.detach().cpu().half(),
             "ec": self.ec.detach().cpu().half(),
             "c_spk": self.c_spk.detach().cpu().half(),
             "R_tot": self.R_tot.detach().cpu().half(),
         }
+        for k in ("ref_spec64", "d_lti", "d_hg32", "d_hp16", "lora_hs_a", "lora_hs_b"):
+            t = getattr(self, k)
+            if t is not None:
+                out[k] = t.detach().cpu().half()
+        return out
 
     @classmethod
     def from_state_dict(cls, d: dict[str, Any], device: torch.device) -> "CHCV8SpeakerPack":
+        def _opt(k: str) -> torch.Tensor | None:
+            v = d.get(k)
+            return v.to(device=device, dtype=torch.float32) if v is not None else None
+
         return cls(
             name=str(d["name"]),
             f0_prior_hz=float(d["f0_prior_hz"]),
@@ -588,10 +626,17 @@ class CHCV8SpeakerPack:
             rate=float(d.get("rate", 1.0)),
             tta_adapted=bool(d.get("tta_adapted", False)),
             sim_anchor=float(d.get("sim_anchor", 0.0)),
+            lora_cap=float(d.get("lora_cap", 0.18)),
             sv=d["sv"].to(device=device, dtype=torch.float32),
             ec=d["ec"].to(device=device, dtype=torch.float32),
             c_spk=d["c_spk"].to(device=device, dtype=torch.float32),
             R_tot=d["R_tot"].to(device=device, dtype=torch.float32),
+            ref_spec64=_opt("ref_spec64"),
+            d_lti=_opt("d_lti"),
+            d_hg32=_opt("d_hg32"),
+            d_hp16=_opt("d_hp16"),
+            lora_hs_a=_opt("lora_hs_a"),
+            lora_hs_b=_opt("lora_hs_b"),
         )
 
 
@@ -655,15 +700,15 @@ class CHCV8CloneRuntime:
         """Enroll a speaker from 1–6 reference clips (any SR, mono or stereo)."""
         if self.sv_model is None or self.ecapa2_model is None:
             raise RuntimeError("sv_model and ecapa2_model are required for enrollment.")
-        svs, ecs, refs, f0_ests = [], [], [], []
-        for wav, sr in ref_wavs[:6]:
+        svs, ecs, refs, f0_ests, ref_le_means = [], [], [], [], []
+        for idx_r, (wav, sr) in enumerate(ref_wavs[:6]):
             x = np.asarray(wav, dtype=np.float32)
             if x.ndim > 1:
                 x = x.mean(axis=1)
-            x16 = active_rms_normalize(resample_poly(x, 16000, int(sr)).astype(np.float32), SR16)
+            x16 = np.asarray(active_rms_normalize(resample_poly(x, 16000, int(sr)).astype(np.float32), SR16), dtype=np.float32)
             if f0_prior_hz is None:
                 f0_ests.append(estimate_median_f0_hz(x16))
-            t16 = torch.from_numpy(x16.astype(np.float32)).to(self.device).unsqueeze(0)
+            t16 = torch.from_numpy(x16).to(self.device).unsqueeze(0)
             with torch.amp.autocast(self.device.type, dtype=torch.bfloat16, enabled=(self.device.type == "cuda")):
                 out_sv = self.sv_model.forward_with_stats(t16, lengths=[len(x16)], return_xraw=True)
                 svv, xr = out_sv[0], out_sv[3]
@@ -674,10 +719,21 @@ class CHCV8CloneRuntime:
             ecs.append(ecv[0])
             xr_act, sp64 = extract_ref_frames_np(x16, xr[0].float().cpu().numpy(), self.W_ana64_16, self.win16_np)
             refs.append((torch.from_numpy(xr_act), torch.from_numpy(sp64)))
+            if idx_r < 3:
+                x24 = np.asarray(active_rms_normalize(resample_poly(x, SR24, int(sr)).astype(np.float32), SR24), dtype=np.float32)
+                t24 = torch.from_numpy(x24).to(self.device).unsqueeze(0)
+                S_r = torch.stft(t24, N_FFT24, HOP24_VOC, WIN24_VOC, self.mod.hann, center=True, return_complex=True).transpose(1, 2)
+                bp_r = torch.matmul(S_r.real.pow(2) + S_r.imag.pow(2), self.W_ana64_24_t.T).clamp_min(1e-8)
+                le_r = 10.0 * torch.log10(bp_r)
+                act_r = le_r.mean(-1) > (le_r.mean(-1).max() - 25.0)
+                if act_r.any():
+                    m_r = le_r[act_r].mean(0)
+                    ref_le_means.append((m_r - m_r.mean()).detach())
 
         f0_med = float(f0_prior_hz) if f0_prior_hz is not None else float(np.median(f0_ests))
         sv_p = F.normalize(torch.stack(svs).mean(0), dim=-1)
         ec_p = F.normalize(torch.stack(ecs).mean(0), dim=-1)
+        ref_spec64 = torch.stack(ref_le_means).mean(0).detach() if ref_le_means else None
         xraw_b, spec64_b, mask_b = pack_ref_frames_batch([refs], device=self.device)
         pvec = torch.tensor([[math.log2(max(f0_med, 50.0) / 150.0), 0.16, 0.0]], device=self.device)
         spk_raw = torch.cat(
@@ -694,6 +750,7 @@ class CHCV8CloneRuntime:
             c_spk=c_spk,
             R_tot=R_tot,
             sex=("male" if f0_med < 155.0 else "female"),
+            ref_spec64=ref_spec64,
         )
 
     def adapt_speaker_latent_tta(
@@ -702,11 +759,11 @@ class CHCV8CloneRuntime:
         anchor_wavs_48k: list[np.ndarray],
         diff_ecapa2: nn.Module,
         w2v_ctc: nn.Module,
-        steps: int = 24,
+        steps: int = 20,
         dz_rel_cap: float = 0.42,
         step_lock: Any | None = None,
     ) -> CHCV8SpeakerPack:
-        """Strictly 0.00-UTMOST Clean Dual-SV Trust-Region Latent-Only TTA (`dz + dR32` ONLY, frozen filter)."""
+        """Strictly 0.00-UTMOST Clean Dual-SV Latent + Bounded-Smooth Micro-Adapter TTA (backbone frozen)."""
         import contextlib
 
         if self.sv_model is None:
@@ -715,6 +772,8 @@ class CHCV8CloneRuntime:
         R_base = pack.R_tot.detach().clone()
         c_norm = float(c_base.norm().item()) + 1e-6
         hann = self.mod.hann
+        ref_spec_tgt = pack.ref_spec64.to(self.device) if pack.ref_spec64 is not None else None
+        lora_cap = 0.18
 
         def _guard():
             return step_lock if step_lock is not None else contextlib.nullcontext()
@@ -723,7 +782,7 @@ class CHCV8CloneRuntime:
         with torch.no_grad():
             for w48 in anchor_wavs_48k[:3]:
                 y24 = resample_poly(np.asarray(w48, dtype=np.float32), 1, 2).astype(np.float32)
-                L24_c = min(len(y24), SR24 * 22 // 10)
+                L24_c = min(len(y24), SR24 * 25 // 10)
                 y24 = y24[:L24_c]
                 f0_np = estimate_f0_autocorr_24k(y24, L24_c // HOP24_VOC + 1, pack.f0_prior_hz)
                 with _guard():
@@ -734,23 +793,53 @@ class CHCV8CloneRuntime:
                     le_c = compute_smooth_cepstral_env_24k(S_btf)
                     f0_c = torch.from_numpy(f0_np[: S_btf.shape[1]]).to(self.device).unsqueeze(0)
                     y_zs = self.mod(S_c, L24_c, ft_c, le_c, f0_c, c_base, R_base, bass_cap=self.bass_cap)
+                    S_zs = torch.stft(y_zs.float(), N_FFT24, HOP24_VOC, WIN24_VOC, hann, center=True, return_complex=True)
+                    lmag_zs = torch.log(torch.sqrt(S_zs.real.pow(2) + S_zs.imag.pow(2) + 1e-7)).detach()
                     x16_b = TAF.resample(y_zs, SR24, SR16)
                     xb_w = (x16_b - x16_b.mean(dim=-1, keepdim=True)) / (x16_b.std(dim=-1, keepdim=True) + 1e-6)
                     with torch.amp.autocast(self.device.type, dtype=torch.bfloat16, enabled=(self.device.type == "cuda")):
                         lp_b = F.log_softmax(w2v_ctc(xb_w.to(torch.bfloat16)).logits.float(), dim=-1)
-                    anc.append((S_c, L24_c, ft_c, le_c, f0_c, y_zs.detach(), lp_b, lp_b.exp()))
+                    anc.append((S_c, L24_c, ft_c, le_c, f0_c, y_zs.detach(), lmag_zs, lp_b, lp_b.exp()))
 
         dz = torch.zeros_like(c_base, requires_grad=True)
         dR = torch.zeros((1, 32, R_base.shape[-1]), device=self.device, requires_grad=True)
-        opt = torch.optim.Adam([{"params": [dz], "lr": 0.030}, {"params": [dR], "lr": 0.020}])
-        for _ in range(int(steps)):
+        d_lti = torch.zeros((1, 216), device=self.device, requires_grad=True)
+        d_hg32 = torch.zeros((1, 32), device=self.device, requires_grad=True)
+        d_hp16 = torch.zeros((1, 16), device=self.device, requires_grad=True) if self.is_crown_gen13 else None
+
+        h_dim = self.mod.head_smooth.in_features
+        gen = torch.Generator(device=self.device).manual_seed(20261223)
+        lora_a = (torch.randn((h_dim, 4), device=self.device, generator=gen) * (1.0 / math.sqrt(h_dim))).detach().requires_grad_(True)
+        lora_b = torch.zeros((4, 216), device=self.device, requires_grad=True)
+
+        lti_params = [d_lti, d_hg32, d_hp16] if d_hp16 is not None else [d_lti, d_hg32]
+        opt = torch.optim.Adam([
+            {"params": [dz], "lr": 0.030},
+            {"params": [dR], "lr": 0.020},
+            {"params": lti_params, "lr": 0.014},
+            {"params": [lora_a, lora_b], "lr": 0.005},
+        ])
+        n_steps = max(1, int(steps))
+        sch = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=n_steps, eta_min=0.004)
+        last_sim = float(pack.sim_anchor)
+
+        for _ in range(n_steps):
             with _guard():
                 opt.zero_grad(set_to_none=True)
                 c_cur = c_base + dz
                 R_cur = torch.cat([R_base[:, :32, :] + dR, R_base[:, 32:, :]], dim=1)
                 tot_l = torch.tensor(0.0, device=self.device)
-                for S_c, L24_c, ft_c, le_c, f0_c, y_zs, lp_b, p_b in anc:
-                    y24 = self.mod(S_c, L24_c, ft_c, le_c, f0_c, c_cur, R_cur, bass_cap=self.bass_cap)
+                sim_sum = 0.0
+                for S_c, L24_c, ft_c, le_c, f0_c, y_zs, lmag_zs, lp_b, p_b in anc:
+                    y24 = self.mod(
+                        S_c, L24_c, ft_c, le_c, f0_c, c_cur, R_cur,
+                        bass_cap=self.bass_cap,
+                        d_lti=d_lti,
+                        d_hg32=d_hg32,
+                        d_hp16=d_hp16,
+                        lora_hs=(lora_a, lora_b),
+                        lora_cap=lora_cap,
+                    )
                     y16 = TAF.resample(y24, SR24, SR16)
                     y16_n = y16 * (0.0708 / torch.sqrt(y16.pow(2).mean(dim=-1, keepdim=True).clamp_min(1e-8)))
                     with torch.amp.autocast(self.device.type, dtype=torch.bfloat16, enabled=(self.device.type == "cuda")):
@@ -758,21 +847,56 @@ class CHCV8CloneRuntime:
                         yw = (y16_n - y16_n.mean(dim=-1, keepdim=True)) / (y16_n.std(dim=-1, keepdim=True) + 1e-6)
                         lp_c = F.log_softmax(w2v_ctc(yw.to(torch.bfloat16)).logits.float(), dim=-1)
                     ecv = F.normalize(diff_ecapa2(y16_n).float(), dim=-1)[0]
+                    sv_cos = svv.float()[0] @ pack.sv
+                    sim_sum += float(sv_cos.item())
                     kl = (p_b * (lp_b - lp_c)).sum(dim=-1).mean()
+                    So_raw = torch.stft(y24.float(), N_FFT24, HOP24_VOC, WIN24_VOC, hann, center=True, return_complex=True)
+                    lmag_o = torch.log(torch.sqrt(So_raw.real.pow(2) + So_raw.imag.pow(2) + 1e-7))
+                    l_mag = 0.22 * F.l1_loss(lmag_o, lmag_zs)
+                    l_spec = 0.0
+                    if ref_spec_tgt is not None:
+                        So = So_raw.transpose(1, 2)
+                        bpo = torch.matmul(So.real.pow(2) + So.imag.pow(2), self.W_ana64_24_t.T).clamp_min(1e-8)
+                        leo = 10.0 * torch.log10(bpo)
+                        acto = leo.mean(-1) > (leo.mean(-1).max() - 25.0)
+                        if acto.any():
+                            mo = leo[acto].mean(0)
+                            l_spec = 0.025 * F.l1_loss(mo - mo.mean(), ref_spec_tgt)
                     tot_l = tot_l + (
-                        1.0 * (1.0 - (svv.float()[0] @ pack.sv))
+                        1.0 * (1.0 - sv_cos)
                         + 0.75 * (1.0 - (ecv @ pack.ec))
-                        + 90.0 * F.relu(kl - 0.030).pow(2)
+                        + 90.0 * F.relu(kl - 0.025).pow(2)
                         + 0.5 * kl
                         + 0.25 * F.l1_loss(y24, y_zs)
+                        + l_mag
+                        + l_spec
                     ) / len(anc)
-                l_tr = 0.18 * (dz.pow(2).sum() / (c_norm * c_norm)) + 0.04 * dR.pow(2).mean()
+                l_tr = (
+                    0.18 * (dz.pow(2).sum() / (c_norm * c_norm))
+                    + 0.04 * dR.pow(2).mean()
+                    + 0.18 * d_lti.pow(2).mean()
+                    + 0.20 * d_hg32.pow(2).mean()
+                    + 0.60 * (
+                        (d_lti[:, 1:128] - d_lti[:, :127]).pow(2).mean()
+                        + (d_lti[:, 129:192] - d_lti[:, 128:191]).pow(2).mean()
+                        + (d_hg32[:, 1:] - d_hg32[:, :-1]).pow(2).mean()
+                    )
+                    + 0.35 * (lora_a.pow(2).mean() + lora_b.pow(2).mean())
+                )
+                if d_hp16 is not None:
+                    l_tr = l_tr + 0.30 * d_hp16.pow(2).mean()
                 (tot_l + l_tr).backward()
                 opt.step()
+                sch.step()
+                last_sim = sim_sum / max(len(anc), 1)
                 with torch.no_grad():
                     dn = dz.norm().item()
                     if dn > dz_rel_cap * c_norm:
                         dz.mul_(dz_rel_cap * c_norm / dn)
+                    d_lti.clamp_(-0.35, 0.35)
+                    d_hg32.clamp_(-0.25, 0.25)
+                    if d_hp16 is not None:
+                        d_hp16.clamp_(-0.15, 0.15)
             if step_lock is not None:
                 time.sleep(0.01)
 
@@ -786,7 +910,14 @@ class CHCV8CloneRuntime:
             sex=pack.sex,
             rate=pack.rate,
             tta_adapted=True,
-            sim_anchor=pack.sim_anchor,
+            sim_anchor=last_sim,
+            ref_spec64=pack.ref_spec64,
+            d_lti=d_lti.detach(),
+            d_hg32=d_hg32.detach(),
+            d_hp16=(d_hp16.detach() if d_hp16 is not None else None),
+            lora_hs_a=lora_a.detach(),
+            lora_hs_b=lora_b.detach(),
+            lora_cap=lora_cap,
         )
 
     @torch.no_grad()
@@ -817,9 +948,19 @@ class CHCV8CloneRuntime:
         log_env = compute_smooth_cepstral_env_24k(S_btf)
         f0_t = estimate_f0_autocorr_24k_gpu(t24[0], S_btf.shape[1], speaker_pack.f0_prior_hz)
 
+        lora_hs = (
+            (speaker_pack.lora_hs_a, speaker_pack.lora_hs_b)
+            if (speaker_pack.lora_hs_a is not None and speaker_pack.lora_hs_b is not None)
+            else None
+        )
         y24_t = self.mod(
             S_base, L24, feat_b, log_env, f0_t,
             speaker_pack.c_spk, speaker_pack.R_tot, bass_cap=self.bass_cap,
+            d_lti=speaker_pack.d_lti,
+            d_hg32=speaker_pack.d_hg32,
+            d_hp16=speaker_pack.d_hp16,
+            lora_hs=lora_hs,
+            lora_cap=speaker_pack.lora_cap,
         )
         if self.polisher is not None:
             y24_t = self.polisher(y24_t)
@@ -852,13 +993,38 @@ def _self_test(ckpt_path: str) -> None:
     )
     bypass_off = rt.apply_wav48(dummy48, speaker_pack=fake_pack, enabled=False)
     assert np.array_equal(bypass_off, dummy48), "FAIL: hard bypass (enabled=False) modified audio!"
-    # 2. Verify active forward pass + latency
+    # 2. Verify active forward pass + latency + backward-compat & micro-adapter round-trip
     _ = rt.apply_wav48(dummy48, speaker_pack=fake_pack, enabled=True)  # warmup
     t0 = time.time()
     out48 = rt.apply_wav48(dummy48, speaker_pack=fake_pack, enabled=True)
     dt_ms = (time.time() - t0) * 1000.0
     assert out48.shape == dummy48.shape and np.isfinite(out48).all(), "FAIL: active output invalid!"
-    print(f"[PASS] {rt.arch_name} step={rt.step} | hard bypass bit-identical | active 2.0s audio in {dt_ms:.1f} ms ({2000.0/dt_ms:.1f}x RT)", flush=True)
+    legacy_sd = {
+        "name": fake_pack.name, "f0_prior_hz": fake_pack.f0_prior_hz,
+        "sex": fake_pack.sex, "rate": fake_pack.rate,
+        "sv": fake_pack.sv.cpu().half(), "ec": fake_pack.ec.cpu().half(),
+        "c_spk": fake_pack.c_spk.cpu().half(), "R_tot": fake_pack.R_tot.cpu().half(),
+    }
+    reloaded_legacy = CHCV8SpeakerPack.from_state_dict(legacy_sd, rt.device)
+    assert reloaded_legacy.d_lti is None and reloaded_legacy.lora_hs_a is None, "FAIL: legacy pack optional fields!"
+    out48_legacy = rt.apply_wav48(dummy48, speaker_pack=reloaded_legacy, enabled=True)
+    assert out48_legacy.shape == dummy48.shape and np.isfinite(out48_legacy).all(), "FAIL: legacy reload invalid!"
+    adapted_pack = CHCV8SpeakerPack(
+        name="test_adapted", f0_prior_hz=180.0,
+        sv=fake_pack.sv, ec=fake_pack.ec, c_spk=fake_pack.c_spk, R_tot=fake_pack.R_tot,
+        tta_adapted=True,
+        ref_spec64=torch.zeros(64, device=rt.device),
+        d_lti=torch.zeros((1, 216), device=rt.device),
+        d_hg32=torch.zeros((1, 32), device=rt.device),
+        d_hp16=torch.zeros((1, 16), device=rt.device),
+        lora_hs_a=torch.randn((rt.mod.head_smooth.in_features, 4), device=rt.device) * 0.01,
+        lora_hs_b=torch.zeros((4, 216), device=rt.device),
+        lora_cap=0.18,
+    )
+    reloaded_adapted = CHCV8SpeakerPack.from_state_dict(adapted_pack.to_state_dict(), rt.device)
+    out48_zero_delta = rt.apply_wav48(dummy48, speaker_pack=reloaded_adapted, enabled=True)
+    assert np.allclose(out48_zero_delta, out48_legacy, atol=1e-5), "FAIL: zero-init micro-adapter diverged from base!"
+    print(f"[PASS] {rt.arch_name} step={rt.step} | hard bypass bit-identical | zero-init adapter exact | active 2.0s audio in {dt_ms:.1f} ms ({2000.0/dt_ms:.1f}x RT)", flush=True)
 
 
 if __name__ == "__main__":
