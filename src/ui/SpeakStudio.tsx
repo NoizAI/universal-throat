@@ -5,7 +5,7 @@
  * - Right: Focused speech composer (language, text, examples, speak, rate, emotion) + visual voice cards + voice cloning
  * - Slide-over "Advanced / Lab" drawer (closed by default) housing the 12 physics sliders & airway diagnostics
  */
-import { memo, lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import "./speakStudio.css";
 import { useStore } from "./store.ts";
 import { engine } from "../audio/AudioEngine.ts";
@@ -54,6 +54,7 @@ import {
 } from "./speech.ts";
 import { skippedLines } from "./skipped.ts";
 import { CREATURES, creatureById, getAssetDownloadState, subscribeAssetDownload, tokenizeIpa, type CreatureDef, type Emotion } from "../wasm/engine.ts";
+import { orderedCreatures } from "./creatureVisuals.ts";
 import { useLiveCreature } from "./creatureLive.ts";
 import { setUiLang, uiText, useUiLang, type UiLang } from "./i18n.ts";
 import { ChristmasGarland, ChristmasSnowCanvas, SantaHatIcon, SnowflakeIcon } from "./components/ChristmasDecor.tsx";
@@ -90,37 +91,6 @@ function CreatureSwitchIcon() {
     </svg>
   );
 }
-
-/** Mini silhouette + airway SVG preview for the in-place species selector grid. */
-const CreatureThumb = memo(function CreatureThumb({ def }: { def: CreatureDef }) {
-  const v = def.visual;
-  const vw = v.view.x1 - v.view.x0;
-  const vh = v.view.y1 - v.view.y0;
-  const pad = Math.max(vw, vh) * 0.08;
-  const stroke = Math.max(vw, vh) * 0.018;
-  const pts = (p: [number, number][]) => p.map(([x, y]) => `${x},${-y}`).join(" ");
-  return (
-    <svg
-      className="st-creature-thumb"
-      viewBox={`${v.view.x0 - pad} ${-v.view.y1 - pad} ${vw + 2 * pad} ${vh + 2 * pad}`}
-      preserveAspectRatio="xMidYMid meet"
-      aria-hidden="true"
-    >
-      <polygon points={pts(v.silhouette)} fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinejoin="round" />
-      {v.tubes.map((t) => (
-        <polyline
-          key={t.tube}
-          points={pts(t.path)}
-          fill="none"
-          stroke="var(--amber)"
-          strokeWidth={stroke * 0.95}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      ))}
-    </svg>
-  );
-});
 
 function formatCreatureParam(v: number, p: CreatureDef["params"][number]): string {
   const digits = p.digits ?? (p.max - p.min <= 2 ? 2 : v < 100 && p.log ? 1 : 0);
@@ -1248,7 +1218,7 @@ export function SpeakStudio() {
                   </div>
                 </div>
                 <div className="st-creature-grid">
-                  {CREATURES.map((c) => {
+                  {orderedCreatures(CREATURES).map((c) => {
                     const active = c.id === creature;
                     return (
                       <button
@@ -1259,7 +1229,7 @@ export function SpeakStudio() {
                         aria-pressed={active}
                         title={c.blurb}
                       >
-                        <CreatureThumb def={c} />
+                        <span className="st-creature-emoji" aria-hidden="true">{c.visual.emoji}</span>
                         <span className="st-creature-card-name">{c.name}</span>
                         <span className="st-creature-card-latin">{c.latin}</span>
                       </button>

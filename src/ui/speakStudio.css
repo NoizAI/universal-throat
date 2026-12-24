@@ -2148,14 +2148,20 @@
   box-shadow: 0 0 0 1px rgba(255, 107, 129, 0.16);
 }
 
-.st-creature-thumb {
+.st-creature-emoji {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 100%;
   height: 44px;
-  color: #7cc4fa;
+  font-size: 30px;
+  line-height: 1;
+  transition: transform 140ms ease;
 }
 
-.st-creature-card.active .st-creature-thumb {
-  color: var(--coral-hot);
+.st-creature-card:hover .st-creature-emoji,
+.st-creature-card.active .st-creature-emoji {
+  transform: scale(1.1);
 }
 
 .st-creature-card-name {

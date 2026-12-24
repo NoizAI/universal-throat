@@ -1,7 +1,8 @@
-import { memo, useState } from "react";
+import { useState } from "react";
 import { useStore } from "../store.ts";
 import { CREATURES, creatureById } from "../../wasm/engine.ts";
 import type { CreatureDef } from "../../wasm/types.ts";
+import { orderedCreatures } from "../creatureVisuals.ts";
 import { useLiveCreature } from "../creatureLive.ts";
 import { Keys, MidiButton } from "./Keys.tsx";
 import { ActionBar, PrimaryButton } from "./ActionBar.tsx";
@@ -12,31 +13,14 @@ import { EncoderPages, type EncoderPage } from "./Encoder.tsx";
 import { Spectrogram } from "./Spectrogram.tsx";
 import { CreatureTubes } from "./CreatureTubes.tsx";
 
-/** Thumbnail: the creature's outline in blue with its airway traced in amber. */
-const Thumb = memo(function Thumb({ def }: { def: CreatureDef }) {
-  const v = def.visual;
-  const vw = v.view.x1 - v.view.x0, vh = v.view.y1 - v.view.y0;
-  const pad = Math.max(vw, vh) * 0.06;
-  const stroke = Math.max(vw, vh) * 0.012;
-  const pts = (p: [number, number][]) => p.map(([x, y]) => `${x},${-y}`).join(" ");
-  return (
-    <svg className="thumb" viewBox={`${v.view.x0 - pad} ${-v.view.y1 - pad} ${vw + 2 * pad} ${vh + 2 * pad}`} preserveAspectRatio="xMidYMid meet" aria-hidden="true">
-      <polygon points={pts(v.silhouette)} fill="none" stroke="var(--blue)" strokeWidth={stroke} strokeLinejoin="round" />
-      {v.tubes.map((t) => (
-        <polyline key={t.tube} points={pts(t.path)} fill="none" stroke="var(--amber)" strokeWidth={stroke * 0.9} strokeLinecap="round" strokeLinejoin="round" />
-      ))}
-    </svg>
-  );
-});
-
 function Gallery() {
   const creature = useStore((s) => s.creature);
   const setCreature = useStore((s) => s.setCreature);
   return (
     <div className="specimens">
-      {CREATURES.map((c) => (
+      {orderedCreatures(CREATURES).map((c) => (
         <button key={c.id} className={`specimen${c.id === creature ? " on" : ""}`} onClick={() => setCreature(c.id)} aria-pressed={c.id === creature} title={c.blurb}>
-          <Thumb def={c} />
+          <span className="thumb thumb-emoji" aria-hidden="true">{c.visual.emoji}</span>
           <span className="specimen-name">{c.name}</span>
           <span className="specimen-latin">{c.latin}</span>
         </button>

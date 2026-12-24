@@ -259,7 +259,7 @@ export const useStore = create<State>((set, get) => ({
     }
     updateGate(get());
   },
-  creature: "songbird",
+  creature: "cat",
   cparams: {},
   keyCall: null,
   setKeyCall: (id) => {

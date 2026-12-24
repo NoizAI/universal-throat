@@ -71,6 +71,8 @@ export interface LarynxStretchArtic {
 }
 
 export interface CreatureVisual {
+  /** recognizable species emoji for card thumbnails */
+  emoji: string;
   /** body outline in drawing units (≈ cm; y up) */
   silhouette: [number, number][];
   /** extra shapes drawn in tissue tones (shade 0 black … 1 white) */
@@ -247,8 +249,30 @@ export function articulateVisual(vis: CreatureVisual, paramVal: (key: string) =>
   return { silhouette: finalSil, parts, tubes, sources };
 }
 
+/** Display order for creature cards: familiar everyday animals first. */
+export const CREATURE_ORDER: readonly string[] = [
+  "cat",
+  "wolf",
+  "songbird",
+  "frog",
+  "elephant",
+  "elk",
+  "alligator",
+  "seal",
+];
+
+/** Return creatures ordered for display (familiar species first; unknown ids preserve relative order). */
+export function orderedCreatures<T extends { id: string }>(list: readonly T[]): T[] {
+  const rank = (id: string) => {
+    const i = CREATURE_ORDER.indexOf(id);
+    return i === -1 ? CREATURE_ORDER.length : i;
+  };
+  return [...list].sort((a, b) => rank(a.id) - rank(b.id));
+}
+
 export const CREATURE_VISUALS: Record<string, CreatureVisual> = {
   "songbird": {
+    emoji: "🐦",
     view: { x0: -4, x1: 14, y0: -6, y1: 8 },
     silhouette: [
       [-3.2, -1.2], [-1.6, -3.4], [1.6, -4.6], [5.2, -4.4], [7.8, -2.6], [9.0, -0.4], [9.6, 1.8],
@@ -285,6 +309,7 @@ export const CREATURE_VISUALS: Record<string, CreatureVisual> = {
     },
   },
   "seal": {
+    emoji: "🦭",
     view: { x0: -60, x1: 60, y0: -30, y1: 30 },
     silhouette: [
       [-58, -2], [-50, -8], [-30, -14], [-5, -16], [20, -14], [38, -10], [48, -6], [55, -3],
@@ -318,6 +343,7 @@ export const CREATURE_VISUALS: Record<string, CreatureVisual> = {
     },
   },
   "alligator": {
+    emoji: "🐊",
     view: { x0: -120, x1: 120, y0: -44, y1: 42 },
     silhouette: [
       [-118, 2], [-90, -4], [-60, -8], [-30, -14], [0, -16], [30, -14], [50, -10], [70, -8],
@@ -354,6 +380,7 @@ export const CREATURE_VISUALS: Record<string, CreatureVisual> = {
     },
   },
   "elephant": {
+    emoji: "🐘",
     view: { x0: -170, x1: 220, y0: -170, y1: 130 },
     silhouette: [
       [-160, 20], [-150, 70], [-110, 105], [-40, 118], [30, 115], [70, 100], [95, 112], [120, 108],
@@ -388,6 +415,7 @@ export const CREATURE_VISUALS: Record<string, CreatureVisual> = {
     },
   },
   "wolf": {
+    emoji: "🐺",
     view: { x0: -52, x1: 54, y0: -28, y1: 30 },
     silhouette: [
       [-48, -14], [-34, -18], [-12, -16], [8, -12], [20, -6], [34, -3], [46, -2], [49, 1], [46, 5],
@@ -421,6 +449,7 @@ export const CREATURE_VISUALS: Record<string, CreatureVisual> = {
     },
   },
   "cat": {
+    emoji: "🐱",
     view: { x0: -22, x1: 22, y0: -14, y1: 16 },
     silhouette: [
       [-20, -8], [-12, -10], [-2, -9], [5, -6], [12, -3.5], [17.5, -2.5], [19, -0.2], [17.5, 2.2],
@@ -455,6 +484,7 @@ export const CREATURE_VISUALS: Record<string, CreatureVisual> = {
     },
   },
   "elk": {
+    emoji: "🦌",
     view: { x0: -82, x1: 86, y0: -56, y1: 68 },
     silhouette: [
       [-76, -34], [-52, -36], [-24, -26], [-2, -14], [14, 2], [28, 12], [46, 12], [68, 8], [76, 12],
@@ -499,6 +529,7 @@ export const CREATURE_VISUALS: Record<string, CreatureVisual> = {
     },
   },
   "frog": {
+    emoji: "🐸",
     view: { x0: -20, x1: 20, y0: -16, y1: 14 },
     silhouette: [
       [-17, -6], [-12, -8], [-4, -8.5], [2, -11.5], [8, -11.5], [12.5, -8.5], [14.5, -4], [17.5, -1.5],
