@@ -4,11 +4,11 @@
 
 <br />
 
-<img src="banner.jpg" alt="Universal Throat — 他のモデルがトークンを予測する場所で、これは舌を持つ。" width="100%" />
+<a href="https://github.com/user-attachments/assets/0dcaf5da-1e54-4163-acec-140ee6b653b7">
+  <img src="banner.jpg" alt="Universal Throat — 映像を再生（音声オン）" width="100%" />
+</a>
 
-# Universal Throat
-
-### *他のモデルがトークンを予測する場所で、これは舌を持つ。*
+<br />
 
 ブラウザの中でリアルタイムに呼吸する **3D 物理声道エンジン**（**Rust / WASM SIMD128 / WebGPU**）。  
 **インストール不要・Python 不要・録音サンプルゼロ**：ブラウザを開くだけで **5 秒のオフライン音声クローン**、キャラクタークリエイターのように声道解剖を自在に造形し、英語・中国語・日本語・IPA の発話、5 種類の感情表現、純物理歌唱、ビートボックス、そして鳴禽・猫・狼・象など **8 種類の生き物** へと変身します。
@@ -17,7 +17,7 @@
 
 [![3D Studio を今すぐ試す](https://img.shields.io/badge/3D_Studio_を試す-インストール不要-10b981?style=for-the-badge&logo=googlechrome&logoColor=white)](https://noizai.github.io/universal-throat/)
 &nbsp;
-[![クリスマス映像](https://img.shields.io/badge/クリスマス映像-Silent_Night-dc2626?style=for-the-badge&logo=youtube&logoColor=white)](#christmas-film)
+[![映像を再生](https://img.shields.io/badge/映像を再生-音声オン-dc2626?style=for-the-badge&logo=youtube&logoColor=white)](https://github.com/user-attachments/assets/0dcaf5da-1e54-4163-acec-140ee6b653b7)
 &nbsp;
 [![クイックスタート](https://img.shields.io/badge/クイックスタート-CLI_%26_Web-1f2937?style=for-the-badge&logo=rust&logoColor=white)](#quick-start)
 &nbsp;
@@ -35,15 +35,6 @@
 ---
 
 > **謝辞：** 物理声道シンセシスの着想とオープンソースの礎を築いてくれた **[CHIMERA](https://github.com/jamesondh/chimera-vocal-synth)**（Jameson Hodge 氏）に心より感謝いたします。
-
-<a id="christmas-film"></a>
-## 🎄 映像作品：*Silent Night*（クリスマス特別版）
-
-https://github.com/user-attachments/assets/0dcaf5da-1e54-4163-acec-140ee6b653b7
-
-<sub>*録音ボーカル一切なし —— 100% Universal Throat による物理合成。* · <a href="https://x.com/WeijiaChen79758/status/2134982317227852194">X で視聴・シェア →</a> · <a href="https://noizai.github.io/universal-throat/">3D Studio を開く →</a></sub>
-
----
 
 ## なぜ「発声器官そのもの」をシミュレートするのか？
 

@@ -4,11 +4,11 @@
 
 <br />
 
-<img src="docs/banner.jpg" alt="Universal Throat — Where other models have tokens, it has a tongue." width="100%" />
+<a href="https://github.com/user-attachments/assets/0dcaf5da-1e54-4163-acec-140ee6b653b7">
+  <img src="docs/banner.jpg" alt="Universal Throat — Watch Film (Sound On)" width="100%" />
+</a>
 
-# Universal Throat
-
-### *Where other models have tokens, it has a tongue.*
+<br />
 
 A real-time 3D physical vocal tract in **Rust, WASM SIMD128 & WebGPU**.  
 Clone any voice in 5 seconds **right in your browser** (no Python, no server, no recorded samples), sculpt its anatomy like a character creator, speak EN / ZH / JA & IPA, sing, beatbox, and morph across ages, emotions, and **8 living species** — **100% offline**.
@@ -17,7 +17,7 @@ Clone any voice in 5 seconds **right in your browser** (no Python, no server, no
 
 [![Try Live 3D Studio](https://img.shields.io/badge/Try%20Live%203D%20Studio-No%20Install-10b981?style=for-the-badge&logo=googlechrome&logoColor=white)](https://noizai.github.io/universal-throat/)
 &nbsp;
-[![Christmas Film](https://img.shields.io/badge/Christmas%20Film-Silent%20Night-dc2626?style=for-the-badge&logo=youtube&logoColor=white)](#christmas-film)
+[![Watch Film](https://img.shields.io/badge/Watch%20Film-Sound%20On-dc2626?style=for-the-badge&logo=youtube&logoColor=white)](https://github.com/user-attachments/assets/0dcaf5da-1e54-4163-acec-140ee6b653b7)
 &nbsp;
 [![Quick Start](https://img.shields.io/badge/Quick%20Start-CLI%20%26%20Web-1f2937?style=for-the-badge&logo=rust&logoColor=white)](#quick-start)
 &nbsp;
@@ -35,15 +35,6 @@ Clone any voice in 5 seconds **right in your browser** (no Python, no server, no
 ---
 
 > **Acknowledgments:** Special thanks to **[CHIMERA](https://github.com/jamesondh/chimera-vocal-synth)** (by Jameson Hodge) for the original physical vocal-tract synthesis inspiration and open-source foundation that sparked this project.
-
-<a id="christmas-film"></a>
-## 🎄 Watch: *Silent Night* (Christmas Edition)
-
-https://github.com/user-attachments/assets/0dcaf5da-1e54-4163-acec-140ee6b653b7
-
-<sub>*Zero recorded vocals — 100% synthesized by Universal Throat.* · <a href="https://x.com/WeijiaChen79758/status/2134982317227852194">Watch &amp; share on X →</a> · <a href="https://noizai.github.io/universal-throat/">Try Live 3D Studio →</a></sub>
-
----
 
 ## Why Simulate the Organ?
 
