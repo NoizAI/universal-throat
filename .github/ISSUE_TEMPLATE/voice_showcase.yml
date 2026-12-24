@@ -1,0 +1,50 @@
+name: "🎙️ Share a 700B .voice.json / 分享你的物理声线"
+description: "Share a cloned or sculpted ~700-byte physical vocal-tract profile (zero copyrighted audio!)."
+title: "[Voice]: "
+labels: ["voice-showcase"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Welcome to the **Voice Zoo / 物理声线共享区**!
+        Every `.voice.json` contains only **~700 bytes of pure physical vocal-tract geometry** (zero audio samples, zero copyrighted waveforms), so it's lightweight and safe to share with the community.
+        每个 `.voice.json` 只包含约 **700 字节的纯物理声道几何与声门参数**，不含任何音频采样，欢迎分享你克隆或捏出的有趣声线！
+
+  - type: input
+    id: voice_name
+    attributes:
+      label: "Voice Name & Style / 声线名称与风格"
+      placeholder: "深夜电台男低音 / Warm Baritone Narrator"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: languages
+    attributes:
+      label: "Best Languages / 适用语言"
+      multiple: true
+      options:
+        - "Mandarin (中文)"
+        - "English"
+        - "Japanese (日本語)"
+        - "Singing / 唱歌"
+        - "Cross-Species / 创意声道"
+    validations:
+      required: true
+
+  - type: textarea
+    id: profile_json
+    attributes:
+      label: ".voice.json Content / 粘贴 700 字节物理参数 JSON"
+      render: json
+      placeholder: '{"base":{"female":0,"child":0}, ...}'
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: "Notes or Demo Link / 捏声心得或试听链接"
+      placeholder: "Optional: recommended emotion, speaking rate, pitch range, or a short preview clip URL."
+    validations:
+      required: false

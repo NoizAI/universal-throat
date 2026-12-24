@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "🌐 Live 3D Studio (Zero Install / 浏览器零安装直玩)"
+    url: https://noizai.github.io/universal-throat/
+    about: Try 100% browser-side WebGPU speech, singing & 5s voice cloning directly in Chrome/Edge before filing setup issues.
+  - name: "📦 Legacy MockingBird v1 (2021 PyTorch Archive / 旧版归档)"
+    url: https://github.com/babysor/MockingBird/tree/v1-legacy
+    about: The 2021 SV2TTS codebase is archived and no longer maintained; please switch to v2.
+  - name: "📖 Bilingual Docs (中文文档 / README_ZH)"
+    url: https://github.com/babysor/MockingBird/blob/main/README_ZH.md
+    about: Read the Chinese v2 migration guide, CLI usage & OpenAI-compatible API docs.

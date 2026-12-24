@@ -1,0 +1,34 @@
+name: "✨ Feature Request / 功能建议"
+description: "Suggest a new language, creature, voice cloning improvement, or studio feature."
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: "Area / 所属模块"
+      options:
+        - "Voice Cloning / 声音克隆"
+        - "New Language or Accent / 新语种或口音"
+        - "Singing or DAW Plugin / 唱歌或插件"
+        - "Physics or New Creature / 物理模型或新物种"
+        - "3D Studio UI / 界面交互"
+        - "CLI or REST API"
+    validations:
+      required: true
+
+  - type: textarea
+    id: motivation
+    attributes:
+      label: "Problem or Use Case / 使用场景与痛点"
+      placeholder: "What are you trying to build or sound like? / 你想实现什么效果或解决什么场景？"
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "Proposed Solution / 期望的实现方式"
+      placeholder: "Describe the feature, API, or vocal-tract behavior you'd love to see."
+    validations:
+      required: true

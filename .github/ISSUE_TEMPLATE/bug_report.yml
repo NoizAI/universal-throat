@@ -1,0 +1,65 @@
+name: "🐛 Bug Report / 问题反馈"
+description: "Report a bug in MockingBird v2 / Universal Throat (v1-legacy is archived)."
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **Notice / 提示**：2021 年旧版 **MockingBird v1 (`v1-legacy`)** 的 PyTorch / CUDA 环境问题已停止维护。请确保你正在使用 **v2 / Universal Throat**；网页版问题请尽量附带浏览器版本与 WebGPU 信息。
+
+  - type: dropdown
+    id: surface
+    attributes:
+      label: "Running Environment / 运行环境"
+      options:
+        - "Live 3D Studio (Browser WebGPU)"
+        - "Local Web Dev (bun run dev)"
+        - "Browser Voice Cloning (WebGPU)"
+        - "Native Rust CLI (chimera-cli)"
+        - "FastAPI REST Server (tools/api-server)"
+        - "DAW Plugin (CLAP / VST3 / AU)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: modality
+    attributes:
+      label: "Language / Modality / 语言与模态"
+      options:
+        - "English Speech"
+        - "Mandarin Speech (中文)"
+        - "Japanese Speech (日本語)"
+        - "Voice Cloning (声音克隆)"
+        - "Singing / Beatbox"
+        - "Bestiary / Creatures (跨物种)"
+        - "3D Anatomy / UI"
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: "OS, Browser & GPU / 系统、浏览器与显卡"
+      placeholder: "macOS 15 / Chrome 131 / Apple M3 (WebGPU enabled)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to Reproduce & Expected Behavior / 复现步骤与预期表现"
+      placeholder: |
+        1. Open / Run ...
+        2. Select voice / input text ...
+        3. Expected ... but got ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Console Logs / Error Output / 报错日志或截图"
+      placeholder: "Paste browser DevTools console logs, CLI stderr, or drag screenshots here."
+    validations:
+      required: false
