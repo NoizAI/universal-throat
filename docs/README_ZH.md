@@ -1,6 +1,6 @@
 <div align="center">
 
-[English](../README.md) · **简体中文**
+[English](../README.md) · **简体中文** · [日本語](README_JA.md)
 
 <br />
 
@@ -57,7 +57,7 @@ https://github.com/user-attachments/assets/0dcaf5da-1e54-4163-acec-140ee6b653b7
 | **底层架构** | PyTorch SV2TTS（GE2E + Tacotron2 + WaveRNN / HiFi-GAN） | 第一性原理 96–192 kHz FDTD 物理声道 + WebGPU 声学腔体 |
 | **声音克隆** | 256 维黑盒说话人向量（d-vector） | **87 维可编辑声道配方 `.voice.json`（约 700 字节）** · **浏览器端 WebGPU 直跑** |
 | **安装与运行** | 旧版 Python / PyTorch 1.9 / CUDA 环境地狱 | **浏览器打开即用**（100% 离线 WebGPU / WASM）· Rust CLI · FastAPI · CLAP / VST3 / AU |
-| **模态与语言** | 仅限中文 TTS 与声音克隆 | 中 / 英 / 日 / 土 / 芬 & IPA 说话 · 5 种情绪 · 唱歌 · Beatbox · 3D CT 解剖 · **8 种纯物理动物** |
+| **模态与语言** | 仅限中文 TTS 与声音克隆 | 中 / 英 / 日 & IPA 说话 · 5 种情绪 · 唱歌 · Beatbox · 3D CT 解剖 · **8 种纯物理动物** |
 | **音质与体量** | 16–22 kHz 旧声码器、依赖庞大权重 | **48 kHz 录音棚空气感** · **音频线程 0 分配** · **英文离线总资源 54.6 MB** |
 
 > **需要找回 2021 年旧版 PyTorch v1 代码？** 完整历史已无损保留在 `v1-legacy` 分支（`git checkout v1-legacy`）。
@@ -70,9 +70,9 @@ https://github.com/user-attachments/assets/0dcaf5da-1e54-4163-acec-140ee6b653b7
 
 | 模态 | 核心能力 |
 | :--- | :--- |
-| **说话（Speech）** | EN / ZH / JA / TR / FI 与任意 IPA · 5 种情绪（`0–150%` 强度）· 48 kHz WebGPU / WASM 离线运行 |
+| **说话（Speech）** | EN / ZH / JA 与任意 IPA · 5 种情绪（`0–150%` 强度）· 48 kHz WebGPU / WASM 离线运行 |
 | **声音克隆（Voice Cloning）** | 5–15 秒音频 → **87 维 `.voice.json`（约 700 字节）** 物理声道解剖配方 —— **100% 浏览器端 WebGPU 运行**（INT8 ECAPA2，零 Python 服务器），另可选本地 24 kHz `CHCV8` 精调 |
-| **唱歌（Singing）** | 歌词 + MIDI 旋律（EN / TR / FI / KO / JA / RU）· 100% 纯物理 FDTD（完全旁路声学腔体） |
+| **唱歌（Singing）** | 歌词 + MIDI 旋律（EN / JA / KO / RU）· 100% 纯物理 FDTD（完全旁路声学腔体） |
 | **Beatbox** | 底鼓、军鼓、踩镲、唇贝斯与内吸军鼓 —— 全部由真实闭塞与唇簧物理生成 |
 | **3D Studio 与 DAW** | 暗色 `中文 / EN / 日本語` 3D CT 透明喉咙工作室、声龄（Vocal Age）滑块、Web MIDI、CLAP / VST3 / AU 插件 |
 | **跨物种（Cross-Species）** | 连续 `BodyMix` 人声变形 + 8 种纯物理 FDTD 物种：鸣禽（songbird）、猫（cat）、鳄鱼（alligator）、大象（elephant）、狼（wolf）、牛蛙（bullfrog）、麋鹿（elk）与威德尔海豹（Weddell seal） |
@@ -132,7 +132,7 @@ FastAPI 服务（`tools/api-server/server.py`）会自动拉起持久化的 `chi
 | :--- | :--- |
 | `GET /health` | 查看引擎、Conformer（`CHCF0010` / `CHCV0008`）及声音克隆后端状态 |
 | `GET /v1/voices` | 列出基础声道（`male`/`female`/`child`）、5 个精调预设、6 个英文录音棚克隆声线（`ml`/`mf`/`mh`/`fi`/`fa`/`fc`）、5 个中文预设（`zh_*`）、4 个日文预设（`ja_*`）及自定义克隆声线 |
-| `POST /v1/audio/speech` | OpenAI 兼容 TTS（`EN`/`ZH`/`JA`/`TR`/`FI`/`IPA`、5 种情绪及 `emotion_intensity`、自定义 `.voice.json`、`wav`/`mp3`/`ogg`/`flac`） |
+| `POST /v1/audio/speech` | OpenAI 兼容 TTS（`EN`/`ZH`/`JA`/`IPA`、5 种情绪及 `emotion_intensity`、自定义 `.voice.json`、`wav`/`mp3`/`ogg`/`flac`） |
 | `POST /v1/voices/clone` | 将 2–15 秒音频反演为 87 维 `.voice.json` 声道参数（可选原生 24 kHz `CHCV8` 适配），并注册可复用的 `voice_id` |
 | `POST /v1/audio/sing` | 物理歌唱合成（歌词 + MIDI `[note, beats]` 音符序列） |
 | `POST /v1/audio/beatbox` | 构音 Beatbox 合成（预设或自定义节奏记号） |
@@ -226,7 +226,7 @@ cargo run --release -p chimera --example bench
 ```mermaid
 flowchart LR
     subgraph Frontends["控制与构音前端（音频线程外）"]
-        Text["文本 / IPA / 歌词\nEN · ZH · JA · TR · FI · KO · RU"]
+        Text["文本 / IPA / 歌词\nEN · ZH · JA · KO · RU"]
         Prosody["纯 Rust CHCF0002 + ProsodyBrainV6 (sem_dim=72) + CHSM0001 (8.14 MB)\n+ flags&64 SemGate + CHCV0008 + EMOF0001-Gold + CHGP0001 G2P (1.00 MB)"]
         Clone["声音克隆\n5–15 s 音频 → 87 维 .voice.json (~700 B)\n浏览器端 WebGPU + 可选 24 kHz CHCV8"]
         Live["3D CT 剖面 / MIDI / Beatbox"]
@@ -283,7 +283,7 @@ flowchart LR
 - `crates/chimera-cli/` — 原生离线渲染器、批处理渲染守护进程、声道诊断与元音/辅音标定工具
 - `crates/chimera-plugin/` — 跨平台 CLAP、VST3 与 AU DAW 乐器插件
 - `web/` — 三语（`中文 / EN / 日本語`）React 3D 工作室（`web/src/`）、48 kHz Speak Web Worker、WebGPU 计算着色器、AudioWorklet 处理器、随仓打包的词典与纯 Rust 模型资产（`web/public/`）及 Bun/WASM/UI 测试套件（`web/tests/`）
-- `docs/` — 中文文档（`docs/README_ZH.md`）与媒体资料
+- `docs/` — 多语种文档（`docs/README_ZH.md`、`docs/README_JA.md`）与媒体资料
 - `tools/api-server/` — FastAPI HTTP REST 服务器（兼容 OpenAI 的 `/v1/audio/speech`、`/v1/voices/clone`、`/v1/audio/sing`、`/v1/audio/beatbox`、`/v1/audio/creature`、Swagger `/docs`）
 - `tools/voice-clone/` — 纯物理 87 维声音克隆管线、原生 24 kHz `CHCV8` 运行时、零样本合成编码器与本地 HTTP 服务
 - `tools/prosody-server/` — 可选的本地 GPU 神经韵律服务（`EN`、`ZH`、`JA`）

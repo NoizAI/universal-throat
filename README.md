@@ -1,6 +1,6 @@
 <div align="center">
 
-**English** · [简体中文](docs/README_ZH.md)
+**English** · [简体中文](docs/README_ZH.md) · [日本語](docs/README_JA.md)
 
 <br />
 
@@ -51,9 +51,9 @@ Modern TTS treats voice as a statistical distribution over waveforms or discrete
 
 | Modality | What It Does |
 | :--- | :--- |
-| **Speech** | EN, ZH, JA, TR, FI & IPA · 5 emotions (`0–150%`) · 48 kHz WebGPU/WASM offline |
+| **Speech** | EN, ZH, JA & IPA · 5 emotions (`0–150%`) · 48 kHz WebGPU/WASM offline |
 | **Voice Cloning** | 5–15 s audio → **87-param `.voice.json` (~700 bytes)** physical anatomy — **100% browser-side on WebGPU** (INT8 ECAPA2, zero Python server), plus optional local 24 kHz `CHCV8` |
-| **Singing** | Lyrics + MIDI across EN, TR, FI, KO, JA, RU · 100% pure-FDTD (cavity bypassed) |
+| **Singing** | Lyrics + MIDI across EN, JA, KO, RU · 100% pure-FDTD (cavity bypassed) |
 | **Beatbox** | Kick, snare, hi-hat, lip bass & inward snare from pure closures and lip reeds |
 | **3D Studio & DAW** | Dark `中文 / EN / 日本語` 3D CT Studio, Vocal Age slider, Web MIDI, CLAP / VST3 / AU plugin |
 | **Cross-Species** | Continuous `BodyMix` + 8 pure-FDTD species: songbird, cat, alligator, elephant, wolf, bullfrog, elk & Weddell seal |
@@ -71,7 +71,7 @@ Today, **v2** gives it a real throat: lungs, vocal folds, a tongue, and even a t
 | **Architecture** | PyTorch SV2TTS (GE2E + Tacotron2 + WaveRNN / HiFi-GAN) | First-principles 96–192 kHz FDTD physical vocal tract + WebGPU acoustic cavity |
 | **Voice Cloning** | Black-box 256-dim speaker embedding | **87-param `.voice.json` (~700 bytes)** editable vocal-tract anatomy · **100% browser-side WebGPU** |
 | **Setup & Runtime** | Legacy Python / PyTorch 1.9 / CUDA environment | **Zero install in browser** (100% offline WebGPU/WASM) · Rust CLI · FastAPI · CLAP / VST3 / AU |
-| **Modalities & Languages** | Mandarin TTS / voice cloning only | EN, ZH, JA, TR, FI & IPA speech · 5 emotions · singing · beatbox · 3D CT anatomy · **8 pure-FDTD species** |
+| **Modalities & Languages** | Mandarin TTS / voice cloning only | EN, ZH, JA & IPA speech · 5 emotions · singing · beatbox · 3D CT anatomy · **8 pure-FDTD species** |
 | **Output & Footprint** | 16–22 kHz legacy vocoder, heavy Python checkpoints | **48 kHz studio air** · **0 B audio-thread alloc** · **54.6 MB total EN** offline assets |
 
 > **Need the original 2021 PyTorch v1 code?** It is preserved untouched on the `v1-legacy` branch (`git checkout v1-legacy`).
@@ -124,7 +124,7 @@ The FastAPI server (`tools/api-server/server.py`) automatically spawns a persist
 | :--- | :--- |
 | `GET /health` | Engine, Conformer (`CHCF0010` / `CHCV0008`), and voice-clone backend status |
 | `GET /v1/voices` | List base bodies (`male`/`female`/`child`), 5 sculpted presets, 6 English studio clones (`ml`/`mf`/`mh`/`fi`/`fa`/`fc`), 5 Mandarin presets (`zh_*`), 4 Japanese presets (`ja_*`), and custom clones |
-| `POST /v1/audio/speech` | OpenAI-compatible TTS (`EN`/`ZH`/`JA`/`TR`/`FI`/`IPA`, 5 emotions with `emotion_intensity`, custom `.voice.json`, `wav`/`mp3`/`ogg`/`flac`) |
+| `POST /v1/audio/speech` | OpenAI-compatible TTS (`EN`/`ZH`/`JA`/`IPA`, 5 emotions with `emotion_intensity`, custom `.voice.json`, `wav`/`mp3`/`ogg`/`flac`) |
 | `POST /v1/voices/clone` | Invert 2–15 s audio into an 87-dim `.voice.json` profile (+ optional native 24 kHz `CHCV8` adaptation) and register a reusable `voice_id` |
 | `POST /v1/audio/sing` | Physical singing synthesis from lyrics + MIDI `[note, beats]` pairs |
 | `POST /v1/audio/beatbox` | Articulatory beatbox synthesis from presets or custom beat notation |
@@ -218,7 +218,7 @@ Voices can be cloned purely as **87-parameter physical vocal-tract anatomy (~700
 ```mermaid
 flowchart LR
     subgraph Frontends["Control & Articulatory Front-Ends (Off Audio Thread)"]
-        Text["Text / IPA / Lyrics\nEN · ZH · JA · TR · FI · KO · RU"]
+        Text["Text / IPA / Lyrics\nEN · ZH · JA · KO · RU"]
         Prosody["Pure-Rust CHCF0002 + ProsodyBrainV6 (sem_dim=72) + CHSM0001 (8.14 MB)\n+ flags&64 SemGate + CHCV0008 + EMOF0001-Gold + CHGP0001 G2P (1.00 MB)"]
         Clone["Voice Cloner\n10 s Audio → 87-dim .voice.json (~700 B) + optional 24 kHz CHCV8"]
         Live["3D CT Cutaway / MIDI / Beatbox"]
@@ -275,7 +275,7 @@ Solved directly in CGS fluid mechanics ($\rho = 1.14\times 10^{-3}\,\text{g/cm}^
 - `crates/chimera-cli/` — Native offline renderer, batch render daemon, diagnostics, and vowel/consonant calibration
 - `crates/chimera-plugin/` — Cross-platform CLAP, VST3, and AU DAW instrument plugin
 - `web/` — Trilingual (`中文 / EN / 日本語`) React 3D Studio (`web/src/`), 48 kHz Speak Web Worker (`web/src/worker/`), WebGPU compute shaders (`web/src/webgpu/`), AudioWorklet processor, runtime dictionaries & pure-Rust `.chcf.gz` / `.chcl.gz` / `.chvc.gz` assets (`web/public/`), and Bun/WASM/UI test suites (`web/tests/`)
-- `docs/` — Chinese documentation (`docs/README_ZH.md`) and media assets
+- `docs/` — Multilingual documentation (`docs/README_ZH.md`, `docs/README_JA.md`) and media assets
 - `tools/api-server/` — FastAPI HTTP REST server (OpenAI-compatible `/v1/audio/speech`, `/v1/voices/clone`, `/v1/audio/sing`, `/v1/audio/beatbox`, `/v1/audio/creature`, Swagger `/docs`)
 - `tools/voice-clone/` — Pure-physical 87-dim voice cloning pipeline, native 24 kHz `CHCV8` runtime, zero-shot synthetic encoder, and local HTTP server
 - `tools/prosody-server/` — Optional local GPU neural prosody servers (`EN`, `ZH`, `JA`)

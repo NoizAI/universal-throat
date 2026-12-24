@@ -6,6 +6,9 @@ contact_links:
   - name: "📦 Legacy v1 Archive (2021 PyTorch / 旧版归档)"
     url: https://github.com/babysor/MockingBird/tree/v1-legacy
     about: The 2021 SV2TTS codebase is archived on the v1-legacy branch and no longer maintained; please switch to v2.
-  - name: "📖 Bilingual Docs (中文文档 / README_ZH)"
+  - name: "📖 中文文档 (README_ZH)"
     url: https://github.com/babysor/MockingBird/blob/main/docs/README_ZH.md
     about: Read the Chinese v2 migration guide, CLI usage & OpenAI-compatible API docs.
+  - name: "📖 日本語ドキュメント (README_JA)"
+    url: https://github.com/babysor/MockingBird/blob/main/docs/README_JA.md
+    about: 日本語のガイド・CLI・OpenAI 互換 API ドキュメントを読む。
