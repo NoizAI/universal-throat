@@ -1,10 +1,12 @@
 <div align="center">
 
+**English** · [简体中文](README_ZH.md)
+
 # Universal Throat
 
 ### *Where other models have tokens, it has a tongue.*
 
-A first-principles physical vocal tract in **Rust, WASM SIMD128 & WebGPU** — speaks English, Mandarin, Japanese & IPA, sings any melody, beatboxes, clones voices into **700 bytes**, and morphs across ages, emotions, and species.  
+The official **v2 successor to [MockingBird](https://github.com/babysor/MockingBird) (36k+ ⭐)** — a first-principles physical vocal tract in **Rust, WASM SIMD128 & WebGPU** that speaks English, Mandarin, Japanese & IPA, sings any melody, beatboxes, clones voices **100% browser-side on WebGPU** (INT8 ECAPA2, zero Python server) into **700 bytes**, and morphs across ages, emotions, and **8 pure-FDTD species**.  
 **Zero audio samples. 100% offline in your browser.**
 
 <br />
@@ -28,6 +30,8 @@ A first-principles physical vocal tract in **Rust, WASM SIMD128 & WebGPU** — s
 
 ---
 
+> **Acknowledgments:** Special thanks to **[CHIMERA](https://github.com/jamesondh/chimera-vocal-synth)** (by Jameson Hodge) for the original physical vocal-tract synthesis inspiration and open-source foundation that sparked this project.
+
 <a id="christmas-film"></a>
 ## 🎄 Watch: *Silent Night* (Christmas Edition)
 
@@ -44,11 +48,34 @@ Modern TTS treats voice as a statistical distribution over waveforms or discrete
 | Modality | What It Does |
 | :--- | :--- |
 | **Speech** | EN, ZH, JA, TR, FI & IPA · 5 emotions (`0–150%`) · 48 kHz WebGPU/WASM offline |
-| **Voice Cloning** | 2–15 s audio → **87-param `.voice.json` (~700 B)** physical anatomy (+ optional 24 kHz `CHCV8`) |
+| **Voice Cloning** | 5–15 s audio → **87-param `.voice.json` (~700 B)** physical anatomy — **100% browser-side on WebGPU** (INT8 ECAPA2, zero Python server), plus optional local 24 kHz `CHCV8` |
 | **Singing** | Lyrics + MIDI across EN, TR, FI, KO, JA, RU · 100% pure-FDTD (cavity bypassed) |
 | **Beatbox** | Kick, snare, hi-hat, lip bass & inward snare from pure closures and lip reeds |
 | **3D Studio & DAW** | Dark `中文 / EN / 日本語` 3D CT Studio, Vocal Age slider, Web MIDI, CLAP / VST3 / AU plugin |
 | **Cross-Species** | Continuous `BodyMix` + 8 pure-FDTD species: songbird, cat, alligator, elephant, wolf, bullfrog, elk & Weddell seal |
+
+---
+
+<a id="mockingbird-v2"></a>
+## From MockingBird v1 to v2
+
+In 2021, **[MockingBird](https://github.com/babysor/MockingBird)** brought 5-second Mandarin voice cloning to 36k+ developers using PyTorch SV2TTS (GE2E + Tacotron2 + WaveRNN/HiFi-GAN). Five years later, **Universal Throat** is its full paradigm reboot — instead of approximating waveforms with a black-box neural pipeline, it simulates the **vocal organ itself** (including a two-voice avian syrinx) in real time with **Rust, WASM SIMD128 & WebGPU**.
+
+| Dimension | MockingBird v1 (2021) | **MockingBird v2 · Universal Throat (2026)** |
+| :--- | :--- | :--- |
+| **Architecture** | PyTorch SV2TTS (GE2E + Tacotron2 + WaveRNN / HiFi-GAN) | First-principles 96–192 kHz FDTD physical vocal tract + WebGPU acoustic cavity |
+| **Voice Cloning** | Black-box 256-dim speaker embedding | **87-param `.voice.json` (~700 B)** physical anatomy · **100% browser-side WebGPU** (INT8 ECAPA2) |
+| **Setup & Runtime** | Legacy Python / PyTorch 1.9 / CUDA environment | **Zero install in browser** (100% offline WebGPU/WASM) · Rust CLI · FastAPI · CLAP / VST3 / AU |
+| **Modalities & Languages** | Mandarin TTS / voice cloning only | EN, ZH, JA, TR, FI & IPA speech · 5 emotions · singing · beatbox · 3D CT anatomy · **8 pure-FDTD species** |
+| **Output & Footprint** | 16–22 kHz legacy vocoder, heavy Python checkpoints | **48 kHz studio air** · **0 B audio-thread alloc** · **54.6 MB total EN** offline assets |
+
+> **Looking for the original 2021 SV2TTS codebase?** It is preserved untouched on the [`v1-legacy`](https://github.com/babysor/MockingBird/tree/v1-legacy) branch:
+>
+> ```bash
+> git clone -b v1-legacy https://github.com/babysor/MockingBird.git
+> ```
+>
+> Active development lives in [`NoizAI/universal-throat`](https://github.com/NoizAI/universal-throat) and syncs automatically to [`babysor/MockingBird`](https://github.com/babysor/MockingBird) `main`.
 
 ---
 
@@ -116,7 +143,7 @@ cargo run --release -p chimera-cli -- diagnose
 cargo run --release -p chimera --example bench
 ```
 
-- **Voice Cloning Server (`tools/voice-clone/server.py`)**: powers the `+ Clone` drawer in Speak Studio (`/api/voice-clone` on `127.0.0.1:8767`) for inverting reference WAV/MP3/mic recordings into portable `.voice.json` profiles and optional 24 kHz `CHCV8` speaker packs.
+- **Voice Cloning (Browser WebGPU + Optional Local Server)**: Speak Studio's `+ Clone` runs **100% in-browser on WebGPU** (`voice-clone.chvc.gz`, INT8 ECAPA2 — zero Python server required). `tools/voice-clone/server.py` (`127.0.0.1:8767`) remains available for optional native 24 kHz `CHCV8` speaker adaptation and server-side `/v1/voices/clone` API requests.
 - **Live GPU Prosody Servers (`tools/prosody-server/`)**: optional Mandarin (`zh_server.py` :8768), Japanese (`ja_server.py` :8769), and English G384 (`server.py` :8766) prosody servers; connected English, Mandarin, and Japanese reading run 100% offline in the browser by default using `public/data/prosody-en.chcf.gz` + `public/data/cavity-cjk-lora.chcl.gz`.
 
 </details>
@@ -262,4 +289,4 @@ Solved directly in CGS fluid mechanics ($\rho = 1.14\times 10^{-3}\,\text{g/cm}^
 ## License
 
 Source code is licensed under the **[MIT License](LICENSE)**. Zero copyrighted audio is stored or distributed.  
-Third-party assets: [CMUdict](public/data/CMUDICT-LICENSE.txt) · [Mandarin Pinyin](public/data/MANDARIN-PINYIN-LICENSE.txt) · [UD NLP](public/data/NLP-UD-LICENSE.txt) · [BodyParts3D CT](public/models/ATTRIBUTION.md) · `public/fonts/` · CC0 body rig mesh.
+Third-party assets: [CMUdict](public/data/CMUDICT-LICENSE.txt) · [Mandarin Pinyin](public/data/MANDARIN-PINYIN-LICENSE.txt) · [OpenJTalk Dic](public/data/OPENJTALK-DIC-LICENSE.txt) · [UD NLP](public/data/NLP-UD-LICENSE.txt) · [BodyParts3D CT](public/models/ATTRIBUTION.md) · `public/fonts/` · CC0 body rig mesh.

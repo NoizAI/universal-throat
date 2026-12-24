@@ -1,0 +1,76 @@
+# Mirrors `NoizAI/universal-throat` `main` to `babysor/MockingBird` `main`.
+#
+# Safeguards:
+# - Only runs on `NoizAI/universal-throat` (never executes when synced into `babysor/MockingBird` or forks).
+# - On first run, if `v1-legacy` does not exist yet on `babysor/MockingBird`, archives its current
+#   `main` branch to `v1-legacy` (and tag `v1.0-final`) before updating `main`.
+# - Never uses `--mirror` or `--prune`: existing branches, tags, releases, issues, and PRs on
+#   `babysor/MockingBird` remain untouched.
+#
+# Required repository secret on `NoizAI/universal-throat`:
+# - `MOCKINGBIRD_SYNC_TOKEN`:
+#   - Fine-grained PAT scoped to `babysor/MockingBird`: Contents (Read and write) + Workflows (Read and write)
+#   - Or Classic PAT with `repo` + `workflow` scopes
+
+name: Sync main to babysor/MockingBird
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "sync-mockingbird"
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'NoizAI/universal-throat'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check sync token secret
+        id: auth
+        env:
+          MOCKINGBIRD_SYNC_TOKEN: ${{ secrets.MOCKINGBIRD_SYNC_TOKEN }}
+        run: |
+          if [ -n "$MOCKINGBIRD_SYNC_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::MOCKINGBIRD_SYNC_TOKEN secret not set; skipping sync to babysor/MockingBird. Create a PAT (Classic: repo + workflow, or Fine-grained on babysor/MockingBird: Contents R/W + Workflows R/W) and add it as MOCKINGBIRD_SYNC_TOKEN."
+          fi
+
+      - name: Checkout full history
+        if: steps.auth.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Archive v1-legacy (if missing) and sync main
+        if: steps.auth.outputs.enabled == 'true'
+        env:
+          MOCKINGBIRD_SYNC_TOKEN: ${{ secrets.MOCKINGBIRD_SYNC_TOKEN }}
+        run: |
+          set -euo pipefail
+          TARGET_URL="https://x-access-token:${MOCKINGBIRD_SYNC_TOKEN}@github.com/babysor/MockingBird.git"
+          git remote add mockingbird "$TARGET_URL"
+
+          # Preserve original 2021 SV2TTS `main` on `v1-legacy` (and `v1.0-final`) before updating `main`.
+          if ! git ls-remote --exit-code --heads mockingbird v1-legacy >/dev/null 2>&1; then
+            echo "Branch v1-legacy not found on babysor/MockingBird; archiving current main..."
+            git fetch mockingbird main
+            git push mockingbird FETCH_HEAD:refs/heads/v1-legacy
+            if ! git ls-remote --exit-code --tags mockingbird v1.0-final >/dev/null 2>&1; then
+              git push mockingbird FETCH_HEAD:refs/tags/v1.0-final
+            fi
+            echo "Archived original main to v1-legacy (and v1.0-final)."
+          else
+            echo "Branch v1-legacy already exists on babysor/MockingBird; leaving it untouched."
+          fi
+
+          # Sync ONLY `main`; never use --mirror or --prune.
+          git push --force mockingbird HEAD:refs/heads/main
+          echo "Synced HEAD to babysor/MockingBird main."
