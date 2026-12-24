@@ -43,7 +43,7 @@ const CACHE = `${process.env.HOME}/.cache/chimera-rig/makehuman-${MH_COMMIT.slic
 const MPFB_CACHE = `${process.env.HOME}/.cache/chimera-rig/mpfb2-${MPFB_COMMIT.slice(0, 12)}`;
 const PACK = "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip";
 const PACK_DIR = `${process.env.HOME}/.cache/chimera-rig/mh-cc0`;
-const OUT = process.argv[2] ?? new URL("../../src/rig/body.rig.bin", import.meta.url);
+const OUT = process.argv[2] ?? new URL("../../web/src/rig/body.rig.bin", import.meta.url);
 const LEVELS = 1;
 const PROXY = "proxy741";
 /** the proxy's files the mesh was made from (sha256): its fitting to the base mesh, and its quads */

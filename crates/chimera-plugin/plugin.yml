@@ -11,12 +11,7 @@ on:
     tags: ["plugin-v*"]
     paths:
       - "crates/**"
-      - "src/**"
-      - "public/**"
-      - "index.html"
-      - "package.json"
-      - "bun.lock"
-      - "vite.config.ts"
+      - "web/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/plugin.yml"

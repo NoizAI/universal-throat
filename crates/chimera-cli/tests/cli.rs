@@ -528,7 +528,7 @@ fn render_daemon_skips_english_cavity_for_non_english_and_supports_float_wav() {
     use std::io::{BufRead, BufReader, Write};
     use std::process::Stdio;
 
-    let conformer = concat!(env!("CARGO_MANIFEST_DIR"), "/../../public/data/prosody-en.chcf.gz");
+    let conformer = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/public/data/prosody-en.chcf.gz");
     let out_dir = tmp("daemon-cavity-gate");
     let _ = std::fs::remove_dir_all(&out_dir);
     std::fs::create_dir_all(&out_dir).unwrap();
@@ -634,7 +634,7 @@ fn render_daemon_flushes_cavity_latency_at_48k() {
     use std::io::{BufRead, BufReader, Write};
     use std::process::Stdio;
 
-    let conformer = concat!(env!("CARGO_MANIFEST_DIR"), "/../../public/data/prosody-en.chcf.gz");
+    let conformer = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/public/data/prosody-en.chcf.gz");
     let out_dir = tmp("daemon-cavity-latency-48k");
     let _ = std::fs::remove_dir_all(&out_dir);
     std::fs::create_dir_all(&out_dir).unwrap();

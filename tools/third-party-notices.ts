@@ -126,14 +126,14 @@ section("{fmt}", [], [{ name: "licence, from fmt/format.h", text: fmt.slice(fmt.
 const js = new Set<string>();
 const walkJs = (name: string) => {
   if (js.has(name)) return;
-  const manifest = join("node_modules", name, "package.json");
+  const manifest = join("web/node_modules", name, "package.json");
   if (!existsSync(manifest)) return;
   js.add(name);
   for (const d of Object.keys((JSON.parse(readFileSync(manifest, "utf8")) as { dependencies?: Record<string, string> }).dependencies ?? {})) walkJs(d);
 };
-for (const d of Object.keys((JSON.parse(readFileSync("package.json", "utf8")) as { dependencies: Record<string, string> }).dependencies)) walkJs(d);
+for (const d of Object.keys((JSON.parse(readFileSync("web/package.json", "utf8")) as { dependencies: Record<string, string> }).dependencies)) walkJs(d);
 for (const name of [...js].sort()) {
-  const dir = join("node_modules", name);
+  const dir = join("web/node_modules", name);
   const m = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { version: string; license?: string };
   const texts = licenceFiles(dir);
   if (!texts.length) missing.push(`${name} (npm)`);
@@ -141,7 +141,7 @@ for (const name of [...js].sort()) {
 }
 
 // ---- data
-section("CMU Pronouncing Dictionary", [], [{ name: "licence", text: readFileSync("public/data/CMUDICT-LICENSE.txt", "utf8") }]);
+section("CMU Pronouncing Dictionary", [], [{ name: "licence", text: readFileSync("web/public/data/CMUDICT-LICENSE.txt", "utf8") }]);
 
 if (missing.length) console.error(`no licence found for: ${missing.join(", ")}`);
 if (copyleft.length) console.error(`GPL only, which can't ship in an MIT plugin: ${copyleft.join(", ")}`);

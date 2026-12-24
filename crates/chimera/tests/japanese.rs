@@ -472,7 +472,7 @@ fn a_voiced_wa_row_kana_reads_alike_however_it_is_typed() {
 #[test]
 fn a_loaded_segmenter_reads_topic_ha_as_wa() {
     use std::io::Read;
-    let path = format!("{}/../../public/data/nlp-ja.bin.gz", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/../../web/public/data/nlp-ja.bin.gz", env!("CARGO_MANIFEST_DIR"));
     let mut raw = Vec::new();
     flate2::read::GzDecoder::new(&std::fs::read(&path).unwrap()[..]).read_to_end(&mut raw).unwrap();
     assert!(raw.len() < 120_000, "{}", raw.len());

@@ -76,7 +76,7 @@ except ImportError:  # pragma: no cover
 DEFAULT_F0_REALIZED_RATIO_MALE = 0.966
 DEFAULT_F0_REALIZED_RATIO_FEMALE = 0.958
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_CONFORMER = REPO_ROOT / "public/data/prosody-en.chcf.gz"
+DEFAULT_CONFORMER = REPO_ROOT / "web/public/data/prosody-en.chcf.gz"
 VOWEL_TARGETS_PATH = REPO_ROOT / "crates/chimera/src/phonetics/vowelTargets.generated.json"
 
 

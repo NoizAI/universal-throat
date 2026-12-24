@@ -15,8 +15,7 @@ out=target/bundled
 here=crates/chimera-plugin/macos
 
 # The page the editor shows is embedded by build.rs, so it has to exist first.
-bun install --frozen-lockfile
-bun run build
+(cd web && bun install --frozen-lockfile && bun run build)
 
 libs=()
 for target in "${targets[@]}"; do

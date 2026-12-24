@@ -4,14 +4,14 @@
  */
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
-import { writeGestures } from "../src/wasm/wire.ts";
+import { writeGestures } from "../web/src/wasm/wire.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const scenario = JSON.parse(readFileSync(`${ROOT}crates/chimera/tests/golden/voice.json`, "utf8")).find((s: { name: string }) => s.name === "speech-male");
 const gestures = scenario.ops[0].gestures;
 const FS = 48000, SECS = 4, BLOCKS = (FS * SECS) / 128;
 
-const x = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(`${ROOT}src/wasm/chimera.wasm`)), {}).exports as Record<string, (...a: number[]) => number> & { memory: WebAssembly.Memory };
+const x = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(`${ROOT}web/src/wasm/chimera.wasm`)), {}).exports as Record<string, (...a: number[]) => number> & { memory: WebAssembly.Memory };
 const h = x.engine_new(FS);
 writeGestures(x.memory.buffer, x.engine_records(h), gestures, 4000);
 x.engine_schedule(h, gestures.length, 0.03, 0);

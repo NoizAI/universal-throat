@@ -9,7 +9,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const TOOL = fileURLToPath(new URL("../tools/musicxml-to-notes.ts", import.meta.url));
+const TOOL = fileURLToPath(new URL("../../tools/musicxml-to-notes.ts", import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), "musicxml-"));
 
 /** a one-part score in 4/4, one beat per division, at 100 bpm */

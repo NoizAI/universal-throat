@@ -486,8 +486,8 @@ def main() -> None:
     ap.add_argument("--bridge", default=str(REPO_ROOT / "out/hill/voice-clone-chcv8/ecapa2_sv_bridge.pt"))
     ap.add_argument("--clone", default=str(DEFAULT_CKPT_PATH))
     ap.add_argument("--polish", default=str(DEFAULT_POLISH_PATH))
-    ap.add_argument("--out", default=str(REPO_ROOT / "public/data/voice-clone.chvc.gz"))
-    ap.add_argument("--golden", default=str(REPO_ROOT / "tests/fixtures/voice_clone_golden.json"))
+    ap.add_argument("--out", default=str(REPO_ROOT / "web/public/data/voice-clone.chvc.gz"))
+    ap.add_argument("--golden", default=str(REPO_ROOT / "web/tests/fixtures/voice_clone_golden.json"))
     args = ap.parse_args()
     export_bundle(
         Path(args.bridge),

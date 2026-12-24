@@ -9,8 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 
 # The page the editor shows is embedded by build.rs, so it has to exist first.
-bun install --frozen-lockfile
-bun run build
+(cd web && bun install --frozen-lockfile && bun run build)
 cargo build -p chimera-plugin --profile plugin
 
 out=target/bundled

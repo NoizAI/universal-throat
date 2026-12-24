@@ -1,12 +1,12 @@
 name: "🐛 Bug Report / 问题反馈"
-description: "Report a bug in MockingBird v2 / Universal Throat (v1-legacy is archived)."
+description: "Report a bug in v2 / Universal Throat (v1-legacy is archived)."
 title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        > **Notice / 提示**：2021 年旧版 **MockingBird v1 (`v1-legacy`)** 的 PyTorch / CUDA 环境问题已停止维护。请确保你正在使用 **v2 / Universal Throat**；网页版问题请尽量附带浏览器版本与 WebGPU 信息。
+        > **Notice / 提示**：2021 年旧版 **v1 (`v1-legacy`)** 的 PyTorch / CUDA 环境问题已停止维护。请确保你正在使用 **v2**；网页版问题请尽量附带浏览器版本与 WebGPU 信息。
 
   - type: dropdown
     id: surface
@@ -14,7 +14,7 @@ body:
       label: "Running Environment / 运行环境"
       options:
         - "Live 3D Studio (Browser WebGPU)"
-        - "Local Web Dev (bun run dev)"
+        - "Local Web Dev (cd web && bun run dev)"
         - "Browser Voice Cloning (WebGPU)"
         - "Native Rust CLI (chimera-cli)"
         - "FastAPI REST Server (tools/api-server)"

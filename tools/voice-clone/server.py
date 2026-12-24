@@ -79,7 +79,7 @@ DEFAULT_WILD_ENCODERS = [
     DEFAULT_WILD_ENCODER,
 ]
 CHIMERA_BIN = REPO / "target/release/chimera"
-DEFAULT_CONFORMER = REPO / "public/data/prosody-en.chcf.gz"
+DEFAULT_CONFORMER = REPO / "web/public/data/prosody-en.chcf.gz"
 CHCV8_PACK_DIR = Path(os.environ.get("UT_VOICE_STORE", "/tmp/ut_api_voices")) / "chcv8_packs"
 CHCV8_TTA_ANCHORS = [
     "The birch canoe slid on the smooth planks.",

@@ -24,8 +24,8 @@ for (const raw of lines) {
   const phones = line.slice(sp + 1).trim().split(/\s+/).join(" ");
   out.push(`${word}\t${phones}`);
 }
-mkdirSync("public/data", { recursive: true });
+mkdirSync("web/public/data", { recursive: true });
 const gz = gzipSync(Buffer.from(out.join("\n"), "utf8"), { level: 9 });
-writeFileSync("public/data/cmudict.txt.gz", gz);
-writeFileSync("public/data/CMUDICT-LICENSE.txt", readFileSync(licensePath, "utf8"));
+writeFileSync("web/public/data/cmudict.txt.gz", gz);
+writeFileSync("web/public/data/CMUDICT-LICENSE.txt", readFileSync(licensePath, "utf8"));
 console.log(`${out.length} words, ${(gz.length / 1024).toFixed(0)} KiB gzipped`);

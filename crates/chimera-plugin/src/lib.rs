@@ -29,7 +29,7 @@ use self::core::{BREATH_MAX, Core, Event, MIN_SAMPLE_RATE, Prepared, Settings, S
 pub fn g2p() -> &'static EnglishG2P {
     static G2P: OnceLock<EnglishG2P> = OnceLock::new();
     G2P.get_or_init(|| {
-        static GZ: &[u8] = include_bytes!("../../../public/data/cmudict.txt.gz");
+        static GZ: &[u8] = include_bytes!("../../../web/public/data/cmudict.txt.gz");
         let mut text = String::new();
         let mut g = EnglishG2P::new();
         if flate2::read::GzDecoder::new(GZ).read_to_string(&mut text).is_ok() {

@@ -47,7 +47,7 @@ fn render_blocks(v: &mut HumanVoice, out: &mut [f32]) {
 
 /// The CMU dictionary (`public/data/cmudict.txt.gz`) loaded into a G2P.
 pub fn g2p() -> Result<EnglishG2P, String> {
-    let path = repo_path("public/data/cmudict.txt.gz");
+    let path = repo_path("web/public/data/cmudict.txt.gz");
     let gz = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
     let mut text = String::new();
     flate2::read::GzDecoder::new(&gz[..])
@@ -55,7 +55,7 @@ pub fn g2p() -> Result<EnglishG2P, String> {
         .map_err(|e| format!("{path}: {e}"))?;
     let mut g = EnglishG2P::new();
     g.load_dict(&text);
-    let ng_path = repo_path("public/data/g2p-en.chgp.gz");
+    let ng_path = repo_path("web/public/data/g2p-en.chgp.gz");
     if let Ok(bytes) = gunzip_bytes(&ng_path) {
         let _ = g.load_neural_g2p(&bytes);
     }
@@ -64,13 +64,13 @@ pub fn g2p() -> Result<EnglishG2P, String> {
 
 /// The Mandarin front end's lexicon (public/data/mandarin.txt.gz, from tools/build-mandarin.ts).
 pub fn zh() -> Result<MandarinLexicon, String> {
-    let path = repo_path("public/data/mandarin.txt.gz");
+    let path = repo_path("web/public/data/mandarin.txt.gz");
     let gz = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
     let mut text = String::new();
     flate2::read::GzDecoder::new(&gz[..]).read_to_string(&mut text).map_err(|e| format!("{path}: {e}"))?;
     let mut l = MandarinLexicon::new();
     l.load(&text);
-    let seg = repo_path("public/data/nlp-zh.bin.gz");
+    let seg = repo_path("web/public/data/nlp-zh.bin.gz");
     if let Ok(bytes) = gunzip_bytes(&seg) {
         l.load_segmenter(&bytes).map_err(|e| format!("{seg}: {e}"))?;
     }
@@ -93,14 +93,14 @@ fn load_conformer_flag(a: &[String]) -> Result<Option<ConformerModel>, String> {
     };
     let path = match a.get(pos + 1).map(|s| s.as_str()) {
         Some(p) if !p.starts_with("--") => p.to_string(),
-        _ => repo_path("public/data/prosody-en.chcf.gz"),
+        _ => repo_path("web/public/data/prosody-en.chcf.gz"),
     };
     let bytes = gunzip_bytes(&path)?;
     let mut model = ConformerModel::from_bytes(&bytes).map_err(|e| format!("{path}: {e}"))?;
     if let Some(spos) = a.iter().position(|s| s == "--semantic") {
         let spath = match a.get(spos + 1).map(|s| s.as_str()) {
             Some(p) if !p.starts_with("--") => p.to_string(),
-            _ => repo_path("public/data/sem-en.chsm.gz"),
+            _ => repo_path("web/public/data/sem-en.chsm.gz"),
         };
         let sbytes = gunzip_bytes(&spath)?;
         let sm = chimera::phonetics::semantic::SemanticModel::from_bytes(&sbytes)
@@ -110,7 +110,7 @@ fn load_conformer_flag(a: &[String]) -> Result<Option<ConformerModel>, String> {
         let cand = std::path::Path::new(&path)
             .parent()
             .map(|d| d.join("sem-en.chsm.gz"))
-            .unwrap_or_else(|| std::path::PathBuf::from(repo_path("public/data/sem-en.chsm.gz")));
+            .unwrap_or_else(|| std::path::PathBuf::from(repo_path("web/public/data/sem-en.chsm.gz")));
         if cand.is_file() {
             if let Ok(sbytes) = gunzip_bytes(&cand.to_string_lossy()) {
                 if let Ok(sm) = chimera::phonetics::semantic::SemanticModel::from_bytes(&sbytes) {
@@ -128,7 +128,7 @@ fn load_zh_cavity_flag(a: &[String]) -> Result<Option<std::sync::Arc<chimera::vo
     if let Some(pos) = a.iter().position(|s| s == "--cavity-zh") {
         let path = match a.get(pos + 1).map(|s| s.as_str()) {
             Some(p) if !p.starts_with("--") => p.to_string(),
-            _ => repo_path("public/data/cavity-zh.chcv.gz"),
+            _ => repo_path("web/public/data/cavity-zh.chcv.gz"),
         };
         let bytes = gunzip_bytes(&path)?;
         return chimera::voice::cavity::CavityWeights::from_bytes(&bytes).map(Some);
@@ -136,7 +136,7 @@ fn load_zh_cavity_flag(a: &[String]) -> Result<Option<std::sync::Arc<chimera::vo
     if let Some(pos) = a.iter().position(|s| s == "--conformer") {
         let conf_path = match a.get(pos + 1).map(|s| s.as_str()) {
             Some(p) if !p.starts_with("--") => p.to_string(),
-            _ => repo_path("public/data/prosody-en.chcf.gz"),
+            _ => repo_path("web/public/data/prosody-en.chcf.gz"),
         };
         if let Some(dir) = std::path::Path::new(&conf_path).parent() {
             let cand = dir.join("cavity-zh.chcv.gz");
@@ -158,7 +158,7 @@ fn load_ja_cavity_flag(a: &[String]) -> Result<Option<std::sync::Arc<chimera::vo
     if let Some(pos) = a.iter().position(|s| s == "--cavity-ja") {
         let path = match a.get(pos + 1).map(|s| s.as_str()) {
             Some(p) if !p.starts_with("--") => p.to_string(),
-            _ => repo_path("public/data/cavity-ja.chcv.gz"),
+            _ => repo_path("web/public/data/cavity-ja.chcv.gz"),
         };
         let bytes = gunzip_bytes(&path)?;
         return chimera::voice::cavity::CavityWeights::from_bytes(&bytes).map(Some);
@@ -166,7 +166,7 @@ fn load_ja_cavity_flag(a: &[String]) -> Result<Option<std::sync::Arc<chimera::vo
     if let Some(pos) = a.iter().position(|s| s == "--conformer") {
         let conf_path = match a.get(pos + 1).map(|s| s.as_str()) {
             Some(p) if !p.starts_with("--") => p.to_string(),
-            _ => repo_path("public/data/prosody-en.chcf.gz"),
+            _ => repo_path("web/public/data/prosody-en.chcf.gz"),
         };
         if let Some(dir) = std::path::Path::new(&conf_path).parent() {
             let cand = dir.join("cavity-ja.chcv.gz");
@@ -188,7 +188,7 @@ fn load_cjk_lora_flag(a: &[String]) -> Result<Option<std::sync::Arc<chimera::voi
     if let Some(pos) = a.iter().position(|s| s == "--cjk-lora") {
         let path = match a.get(pos + 1).map(|s| s.as_str()) {
             Some(p) if !p.starts_with("--") => p.to_string(),
-            _ => repo_path("public/data/cavity-cjk-lora.chcl.gz"),
+            _ => repo_path("web/public/data/cavity-cjk-lora.chcl.gz"),
         };
         let bytes = gunzip_bytes(&path)?;
         return chimera::voice::cavity::ChclWeights::from_bytes(&bytes)
@@ -197,12 +197,12 @@ fn load_cjk_lora_flag(a: &[String]) -> Result<Option<std::sync::Arc<chimera::voi
     if let Some(pos) = a.iter().position(|s| s == "--conformer") {
         let conf_path = match a.get(pos + 1).map(|s| s.as_str()) {
             Some(p) if !p.starts_with("--") => p.to_string(),
-            _ => repo_path("public/data/prosody-en.chcf.gz"),
+            _ => repo_path("web/public/data/prosody-en.chcf.gz"),
         };
         let candidate = std::path::Path::new(&conf_path)
             .parent()
             .map(|d| d.join("cavity-cjk-lora.chcl.gz"))
-            .unwrap_or_else(|| std::path::PathBuf::from(repo_path("public/data/cavity-cjk-lora.chcl.gz")));
+            .unwrap_or_else(|| std::path::PathBuf::from(repo_path("web/public/data/cavity-cjk-lora.chcl.gz")));
         if candidate.is_file() {
             if let Ok(bytes) = gunzip_bytes(&candidate.to_string_lossy()) {
                 if let Ok(w) = chimera::voice::cavity::ChclWeights::from_bytes(&bytes) {
@@ -229,7 +229,7 @@ fn load_cjk_prosody_bundle(a: &[String]) -> CjkProsodyBundle {
         .and_then(|pos| a.get(pos + 1))
         .filter(|p| !p.starts_with("--"))
         .and_then(|p| std::path::Path::new(p).parent().map(|d| d.to_path_buf()))
-        .unwrap_or_else(|| std::path::PathBuf::from(repo_path("public/data")));
+        .unwrap_or_else(|| std::path::PathBuf::from(repo_path("web/public/data")));
 
     let mut b = CjkProsodyBundle::default();
     let zh_lex_p = data_dir.join("mandarin.txt.gz");
@@ -302,7 +302,7 @@ fn apply_conformer_opt(
 }
 
 fn ja_segmenter() -> Option<chimera::phonetics::linear_tagger::LinearModel> {
-    let path = repo_path("public/data/nlp-ja.bin.gz");
+    let path = repo_path("web/public/data/nlp-ja.bin.gz");
     let bytes = gunzip_bytes(&path).ok()?;
     chimera::phonetics::linear_tagger::LinearModel::parse(bytes).ok()
 }

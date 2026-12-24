@@ -1,12 +1,12 @@
 <div align="center">
 
-**English** · [简体中文](README_ZH.md)
+**English** · [简体中文](docs/README_ZH.md)
 
 # Universal Throat
 
 ### *Where other models have tokens, it has a tongue.*
 
-**[MockingBird](https://github.com/babysor/MockingBird) v2 (36k+ ⭐)** — a real-time 3D physical vocal tract in **Rust, WASM SIMD128 & WebGPU**.  
+A real-time 3D physical vocal tract in **Rust, WASM SIMD128 & WebGPU**.  
 Clone any voice in 5 seconds **right in your browser** (no Python, no server, no recorded samples), sculpt its anatomy like a character creator, speak EN / ZH / JA & IPA, sing, beatbox, and morph across ages, emotions, and **8 living species** — **100% offline**.
 
 <br />
@@ -56,13 +56,13 @@ Modern TTS treats voice as a statistical distribution over waveforms or discrete
 
 ---
 
-<a id="mockingbird-v2"></a>
-## From MockingBird v1 to v2
+<a id="v2"></a>
+## v1 → v2
 
-Five years ago, **[MockingBird](https://github.com/babysor/MockingBird)** learned to *mimic* a voice from the outside — tracing the shadow of speech through a black box, a fragile PyTorch 1.9 stack, and gigabytes of weights.  
-Today, **Universal Throat** gives it a real throat: lungs, vocal folds, a tongue, and even a two-voice avian syrinx breathing live in your browser.
+Five years ago, **v1** learned to *mimic* a voice from the outside — tracing the shadow of speech through a black box, a fragile PyTorch 1.9 stack, and gigabytes of weights.  
+Today, **v2** gives it a real throat: lungs, vocal folds, a tongue, and even a two-voice avian syrinx breathing live in your browser.
 
-| Dimension | MockingBird v1 (2021) | **MockingBird v2 · Universal Throat (2026)** |
+| Dimension | v1 (2021) | **v2 (2026)** |
 | :--- | :--- | :--- |
 | **Architecture** | PyTorch SV2TTS (GE2E + Tacotron2 + WaveRNN / HiFi-GAN) | First-principles 96–192 kHz FDTD physical vocal tract + WebGPU acoustic cavity |
 | **Voice Cloning** | Black-box 256-dim speaker embedding | **87-param `.voice.json` (~700 bytes)** editable vocal-tract anatomy · **100% browser-side WebGPU** |
@@ -70,13 +70,7 @@ Today, **Universal Throat** gives it a real throat: lungs, vocal folds, a tongue
 | **Modalities & Languages** | Mandarin TTS / voice cloning only | EN, ZH, JA, TR, FI & IPA speech · 5 emotions · singing · beatbox · 3D CT anatomy · **8 pure-FDTD species** |
 | **Output & Footprint** | 16–22 kHz legacy vocoder, heavy Python checkpoints | **48 kHz studio air** · **0 B audio-thread alloc** · **54.6 MB total EN** offline assets |
 
-> **Looking for the original 2021 SV2TTS codebase?** It is preserved untouched on the [`v1-legacy`](https://github.com/babysor/MockingBird/tree/v1-legacy) branch:
->
-> ```bash
-> git clone -b v1-legacy https://github.com/babysor/MockingBird.git
-> ```
->
-> Active development lives in [`NoizAI/universal-throat`](https://github.com/NoizAI/universal-throat) and syncs automatically to [`babysor/MockingBird`](https://github.com/babysor/MockingBird) `main`.
+> **Need the original 2021 PyTorch v1 code?** It is preserved untouched on the `v1-legacy` branch (`git checkout v1-legacy`).
 
 ---
 
@@ -88,8 +82,8 @@ Today, **Universal Throat** gives it a real throat: lungs, vocal folds, a tongue
 **Local 3D Studio** (requires Rust `wasm32-unknown-unknown` + [Bun](https://bun.sh)):
 
 ```bash
-bun install && bun run dev   # http://127.0.0.1:5317
-bun run test                 # 68 Rust suites + 142 WASM/UI tests
+cd web && bun install && bun run dev   # http://127.0.0.1:5317
+bun run test                           # 68 Rust suites + 142 WASM/UI tests
 ```
 
 **Native Rust CLI:**
@@ -120,7 +114,7 @@ curl -X POST http://127.0.0.1:8780/v1/audio/speech \
 
 <br />
 
-The FastAPI server (`tools/api-server/server.py`) automatically spawns a persistent `chimera render daemon` with `public/data/prosody-en.chcf.gz` (`CHCV0008` + `EMOF0001-Gold`) and auto-discovers `public/data/cavity-cjk-lora.chcl.gz` (`CHCL0003` CJK LoRA).
+The FastAPI server (`tools/api-server/server.py`) automatically spawns a persistent `chimera render daemon` with `web/public/data/prosody-en.chcf.gz` (`CHCV0008` + `EMOF0001-Gold`) and auto-discovers `web/public/data/cavity-cjk-lora.chcl.gz` (`CHCL0003` CJK LoRA).
 
 | Endpoint | Description |
 | :--- | :--- |
@@ -276,12 +270,11 @@ Solved directly in CGS fluid mechanics ($\rho = 1.14\times 10^{-3}\,\text{g/cm}^
 - `crates/chimera-wasm/` — WebAssembly SIMD128 C-ABI bridge for the Speak Web Worker and AudioWorklet
 - `crates/chimera-cli/` — Native offline renderer, batch render daemon, diagnostics, and vowel/consonant calibration
 - `crates/chimera-plugin/` — Cross-platform CLAP, VST3, and AU DAW instrument plugin
-- `src/` — Trilingual (`中文 / EN / 日本語`) React studio UI, 48 kHz Speak Web Worker (`src/worker/`), WebGPU `CHCV0008`/`EMOF0001`/`CHCL0003` compute shaders (`src/webgpu/`), AudioWorklet processor, 3D BodyParts3D CT translucent anatomy, full-body nerve x-ray rig, and song engine
-- `public/` — Runtime dictionaries, bundled pure-Rust `.chcf.gz` / `.chcl.gz` / `.chgp.gz` / `.bin.gz` models, fonts, and BodyParts3D CT mesh
+- `web/` — Trilingual (`中文 / EN / 日本語`) React 3D Studio (`web/src/`), 48 kHz Speak Web Worker (`web/src/worker/`), WebGPU compute shaders (`web/src/webgpu/`), AudioWorklet processor, runtime dictionaries & pure-Rust `.chcf.gz` / `.chcl.gz` / `.chvc.gz` assets (`web/public/`), and Bun/WASM/UI test suites (`web/tests/`)
+- `docs/` — Chinese documentation (`docs/README_ZH.md`) and media assets
 - `tools/api-server/` — FastAPI HTTP REST server (OpenAI-compatible `/v1/audio/speech`, `/v1/voices/clone`, `/v1/audio/sing`, `/v1/audio/beatbox`, `/v1/audio/creature`, Swagger `/docs`)
 - `tools/voice-clone/` — Pure-physical 87-dim voice cloning pipeline, native 24 kHz `CHCV8` runtime, zero-shot synthetic encoder, and local HTTP server
 - `tools/prosody-server/` — Optional local GPU neural prosody servers (`EN`, `ZH`, `JA`)
-- `tests/` — Bun, WASM, WebGPU parser, Speak Worker ring, ABI, rig, prosody, and UI test suites
 
 </details>
 
@@ -290,4 +283,4 @@ Solved directly in CGS fluid mechanics ($\rho = 1.14\times 10^{-3}\,\text{g/cm}^
 ## License
 
 Source code is licensed under the **[MIT License](LICENSE)**. Zero copyrighted audio is stored or distributed.  
-Third-party assets: [CMUdict](public/data/CMUDICT-LICENSE.txt) · [Mandarin Pinyin](public/data/MANDARIN-PINYIN-LICENSE.txt) · [OpenJTalk Dic](public/data/OPENJTALK-DIC-LICENSE.txt) · [UD NLP](public/data/NLP-UD-LICENSE.txt) · [BodyParts3D CT](public/models/ATTRIBUTION.md) · `public/fonts/` · CC0 body rig mesh.
+Third-party assets: [CMUdict](web/public/data/CMUDICT-LICENSE.txt) · [Mandarin Pinyin](web/public/data/MANDARIN-PINYIN-LICENSE.txt) · [OpenJTalk Dic](web/public/data/OPENJTALK-DIC-LICENSE.txt) · [UD NLP](web/public/data/NLP-UD-LICENSE.txt) · [BodyParts3D CT](web/public/models/ATTRIBUTION.md) · `web/public/fonts/` · CC0 body rig mesh.

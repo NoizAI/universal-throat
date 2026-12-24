@@ -10,7 +10,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn load_dict_g2p() -> EnglishG2P {
-    let gz = std::fs::read(repo_root().join("public/data/cmudict.txt.gz")).expect("cmudict.txt.gz");
+    let gz = std::fs::read(repo_root().join("web/public/data/cmudict.txt.gz")).expect("cmudict.txt.gz");
     let mut text = String::new();
     GzDecoder::new(&gz[..]).read_to_string(&mut text).unwrap();
     let mut g = EnglishG2P::new();
@@ -20,7 +20,7 @@ fn load_dict_g2p() -> EnglishG2P {
 
 fn load_neural_g2p() -> EnglishG2P {
     let mut g = load_dict_g2p();
-    let gz = std::fs::read(repo_root().join("public/data/g2p-en.chgp.gz")).expect("g2p-en.chgp.gz");
+    let gz = std::fs::read(repo_root().join("web/public/data/g2p-en.chgp.gz")).expect("g2p-en.chgp.gz");
     let mut raw = Vec::new();
     GzDecoder::new(&gz[..]).read_to_end(&mut raw).unwrap();
     g.load_neural_g2p(&raw).expect("load CHGP0001");

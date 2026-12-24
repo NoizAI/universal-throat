@@ -180,7 +180,7 @@ fn every_reading_in_the_lexicon_is_a_syllable_the_front_end_sings() {
     // review of #85: 哟 唷 喲 (yo) didn't parse, so their note went missing
     use chimera::phonetics::mandarin::pinyin_syllable;
     use std::io::Read;
-    let path = format!("{}/../../public/data/mandarin.txt.gz", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/../../web/public/data/mandarin.txt.gz", env!("CARGO_MANIFEST_DIR"));
     let gz = std::fs::read(&path).unwrap();
     let mut text = String::new();
     flate2::read::GzDecoder::new(&gz[..]).read_to_string(&mut text).unwrap();
@@ -230,7 +230,7 @@ fn chang_after_a_degree_word() {
 #[test]
 fn a_segmenter_keeps_known_sandhi_and_splits_a_long_run() {
     use std::io::Read;
-    let root = format!("{}/../../public/data", env!("CARGO_MANIFEST_DIR"));
+    let root = format!("{}/../../web/public/data", env!("CARGO_MANIFEST_DIR"));
     let mut text = String::new();
     flate2::read::GzDecoder::new(&std::fs::read(format!("{root}/mandarin.txt.gz")).unwrap()[..])
         .read_to_string(&mut text)
@@ -268,7 +268,7 @@ fn the_demo_song_reads_one_syllable_per_note() {
     // missing reading would shift every later word onto the wrong note), 长亭 read cháng, not zhǎng
     use chimera::phonetics::songs::DEMO_SONGS;
     use std::io::Read;
-    let path = format!("{}/../../public/data/mandarin.txt.gz", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/../../web/public/data/mandarin.txt.gz", env!("CARGO_MANIFEST_DIR"));
     let mut text = String::new();
     flate2::read::GzDecoder::new(&std::fs::read(&path).unwrap()[..]).read_to_string(&mut text).unwrap();
     let mut l = MandarinLexicon::new();

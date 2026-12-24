@@ -21,7 +21,7 @@ check() { # name, then a command that should succeed
   shift
   if "$@"; then echo "ok   $name"; else echo "FAIL $name"; failures=$((failures + 1)); fi
 }
-installer() { HOME="$home" CHIMERA_MANIFEST="$manifest" sh public/install.sh "$@"; }
+installer() { HOME="$home" CHIMERA_MANIFEST="$manifest" sh web/public/install.sh "$@"; }
 none() { for p in "${all[@]}"; do [ ! -e "$p" ] || return 1; done; }
 
 installer
@@ -47,7 +47,7 @@ if [ -d "${all[0]}" ]; then marker="${all[0]}/old"; else marker="${all[0]}"; fi
 echo old > "$marker"
 vst3_dir=$(dirname "${all[1]}")
 chmod a-w "$vst3_dir"
-check "an update that can't copy fails" bash -c '! HOME="$0" CHIMERA_MANIFEST="$1" sh public/install.sh 2> /dev/null' "$home" "$manifest"
+check "an update that can't copy fails" bash -c '! HOME="$0" CHIMERA_MANIFEST="$1" sh web/public/install.sh 2> /dev/null' "$home" "$manifest"
 chmod u+w "$vst3_dir"
 check "and leaves the CLAP it had" grep -qx old "$marker"
 check "and the VST3" test -d "${all[1]}"
@@ -56,7 +56,7 @@ installer --uninstall
 
 # a download that isn't what the manifest says installs nothing
 sed 's/"sha256": "[0-9a-f]*"/"sha256": "0000"/' out/release/manifest.json > "$home/bad.json"
-if HOME="$home" CHIMERA_MANIFEST="file://$home/bad.json" sh public/install.sh 2> "$home/err"; then
+if HOME="$home" CHIMERA_MANIFEST="file://$home/bad.json" sh web/public/install.sh 2> "$home/err"; then
   check "a wrong checksum fails" false
 else
   check "a wrong checksum fails, and says so" grep -q checksum "$home/err"

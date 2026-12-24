@@ -25,7 +25,7 @@ function htmlRoutingPlugin(): Plugin {
   const rootDir = process.cwd();
   const publicDir = path.resolve(rootDir, "public");
   const distDir = path.resolve(rootDir, "dist");
-  const hillDir = path.resolve(rootDir, "out", "hill");
+  const hillDir = path.resolve(rootDir, "..", "out", "hill");
 
   const resolveFileUnder = (base: string, rel: string): string | null => {
     const resolved = path.resolve(base, rel);

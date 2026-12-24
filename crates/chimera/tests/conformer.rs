@@ -23,9 +23,9 @@ fn load_gzip(rel: &str) -> Vec<u8> {
 }
 
 fn load_model_and_g2p() -> (ConformerModel, EnglishG2P) {
-    let chcf = load_gzip("public/data/prosody-en.chcf.gz");
+    let chcf = load_gzip("web/public/data/prosody-en.chcf.gz");
     let model = ConformerModel::from_bytes(&chcf).expect("parse CHCF0001");
-    let dict = String::from_utf8(load_gzip("public/data/cmudict.txt.gz")).expect("utf8 dict");
+    let dict = String::from_utf8(load_gzip("web/public/data/cmudict.txt.gz")).expect("utf8 dict");
     let mut g2p = EnglishG2P::new();
     g2p.load_dict(&dict);
     (model, g2p)
@@ -901,7 +901,7 @@ fn push_gru_zero(buf: &mut Vec<u8>, in_dim: usize, hid: usize) {
 fn chcf0002_probe_and_split_load_match_full_load_bit_for_bit() {
     use chimera::phonetics::conformer::CavitySpanProbe;
 
-    let raw = load_gzip("public/data/prosody-en.chcf.gz");
+    let raw = load_gzip("web/public/data/prosody-en.chcf.gz");
     let full = ConformerModel::from_bytes(&raw).expect("full parse");
     let off = full.cavity_offset();
     let len = full.cavity_len();
@@ -920,7 +920,7 @@ fn chcf0002_probe_and_split_load_match_full_load_bit_for_bit() {
     assert_eq!(split.has_prosody_v5(), full.has_prosody_v5());
 
     // Planning output (gestures + src_spans + cavity_spans) must be 100% bit-identical.
-    let dict = String::from_utf8(load_gzip("public/data/cmudict.txt.gz")).expect("utf8 dict");
+    let dict = String::from_utf8(load_gzip("web/public/data/cmudict.txt.gz")).expect("utf8 dict");
     let mut g2p = EnglishG2P::new();
     g2p.load_dict(&dict);
     let phrases = g2p.to_phrases("The morning light fell softly across the wooden desk.");
@@ -1043,7 +1043,7 @@ fn chsm0001_semantic_encoder_modulates_statements_and_unlocks_question_non_f0() 
     use std::sync::Arc;
 
     let (mut model, g2p) = load_model_and_g2p();
-    let sem_raw = load_gzip("public/data/sem-en.chsm.gz");
+    let sem_raw = load_gzip("web/public/data/sem-en.chsm.gz");
     let sem = Arc::new(SemanticModel::from_bytes(&sem_raw).expect("parse CHSM0001"));
     assert_eq!(model.prosody_sem_dim(), 72, "shipped ProsodyBrainV5 must use sem_dim=72");
     model.set_semantic_model(Some(sem));
@@ -1108,7 +1108,7 @@ fn chcf0002_flags64_sem_gate_zero_init_identity_and_pause_scope() {
     use std::sync::Arc;
 
     let (mut base, g2p) = load_model_and_g2p();
-    let sem_raw = load_gzip("public/data/sem-en.chsm.gz");
+    let sem_raw = load_gzip("web/public/data/sem-en.chsm.gz");
     let sem = Arc::new(SemanticModel::from_bytes(&sem_raw).expect("parse CHSM0001"));
     base.set_semantic_model(Some(sem.clone()));
 

@@ -1,12 +1,12 @@
 <div align="center">
 
-[English](README.md) · **简体中文**
+[English](../README.md) · **简体中文**
 
-# Universal Throat · 拟声鸟 v2 (MockingBird v2)
+# Universal Throat
 
 ### *别人在预测 Token，我们直接模拟舌头与声道。*
 
-**[babysor/MockingBird](https://github.com/babysor/MockingBird)（36k+ ⭐）五年重生之作** — 在浏览器里实时呼吸的 **3D 物理声道**（Rust + WASM SIMD128 + WebGPU）。  
+在浏览器里实时呼吸的 **3D 物理声道**（Rust + WASM SIMD128 + WebGPU）。  
 **零安装、零 Python、零录音采样**：打开网页即可 **5 秒离线克隆声音**、像捏脸一样重塑声道解剖，实时说中 / 英 / 日文、带情绪演绎、纯物理唱歌、Beatbox，甚至化身为鸣禽、海豹、狼与大象等 **8 种生灵**。
 
 <br />
@@ -21,7 +21,7 @@
 
 <br />
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](../LICENSE)
 [![Official UTMOSv2](https://img.shields.io/badge/UTMOSv2-3.693%20(Seed%203.636)-10b981.svg)](#benchmarks)
 [![Seed-TTS-Eval EN](https://img.shields.io/badge/Seed--TTS--Eval%20EN%20WER-2.41%25%20(2.09%25%20norm)-10b981.svg)](#benchmarks)
 [![Audio Thread](https://img.shields.io/badge/Audio%20Thread-0%20Alloc%20%7C%2016--96%20kHz-3b82f6.svg)](#benchmarks)
@@ -41,14 +41,14 @@ https://github.com/user-attachments/assets/0dcaf5da-1e54-4163-acec-140ee6b653b7
 
 ---
 
-<a id="mockingbird-v2"></a>
-## 致 MockingBird 老用户：从 v1（2021）到 v2（2026）
+<a id="v2"></a>
+## 从 v1 到 v2
 
-五年前，**[MockingBird（拟声鸟）](https://github.com/babysor/MockingBird)** 隔着黑盒临摹人声的影子——背着 PyTorch 1.9 与繁琐的 CUDA 环境，把“5 秒克隆中文声音”带给了 36k+ 开发者。
+五年前的 **v1** 隔着黑盒临摹人声的影子——背着 PyTorch 1.9 与繁琐的 CUDA 环境，用神经网络拼出声波的轮廓。
 
-五年后，我们没有给旧时代打补丁，而是借 **Universal Throat** 为它长出了真正的喉咙：不再靠神经网络拼凑波形，而是从肺部、声门、软组织声道壁、舌位与唇形出发，用流体力学在浏览器里实时吹出空气的震动——连同**鸣禽的双声道鸣管（Syrinx）**，终于让它名副其实。
+今天的 **v2** 彻底重写了全部骨骼，长出了真正的喉咙：不再靠神经网络拼凑波形，而是从肺部、声门、软组织声道壁、舌位与唇形出发，用流体力学在浏览器里实时吹出空气的震动——连同**鸣禽的双声道鸣管（Syrinx）**。
 
-| 对比维度 | MockingBird v1 (2021) | **MockingBird v2 · Universal Throat (2026)** |
+| 对比维度 | v1 (2021) | **v2 (2026)** |
 | :--- | :--- | :--- |
 | **底层架构** | PyTorch SV2TTS（GE2E + Tacotron2 + WaveRNN / HiFi-GAN） | 第一性原理 96–192 kHz FDTD 物理声道 + WebGPU 声学腔体 |
 | **声音克隆** | 256 维黑盒说话人向量（d-vector） | **87 维可编辑声道配方 `.voice.json`（约 700 字节）** · **浏览器端 WebGPU 直跑** |
@@ -56,13 +56,7 @@ https://github.com/user-attachments/assets/0dcaf5da-1e54-4163-acec-140ee6b653b7
 | **模态与语言** | 仅限中文 TTS 与声音克隆 | 中 / 英 / 日 / 土 / 芬 & IPA 说话 · 5 种情绪 · 唱歌 · Beatbox · 3D CT 解剖 · **8 种纯物理动物** |
 | **音质与体量** | 16–22 kHz 旧声码器、依赖庞大权重 | **48 kHz 录音棚空气感** · **音频线程 0 分配** · **英文离线总资源 54.6 MB** |
 
-> **需要找回 2021 年旧版 SV2TTS 代码？** 完整历史已无损保留在 [`v1-legacy`](https://github.com/babysor/MockingBird/tree/v1-legacy) 分支：
->
-> ```bash
-> git clone -b v1-legacy https://github.com/babysor/MockingBird.git
-> ```
->
-> 当前活跃开发位于主仓 [`NoizAI/universal-throat`](https://github.com/NoizAI/universal-throat)，并自动同步至 [`babysor/MockingBird`](https://github.com/babysor/MockingBird) 的 `main` 分支。
+> **需要找回 2021 年旧版 PyTorch v1 代码？** 完整历史已无损保留在 `v1-legacy` 分支（`git checkout v1-legacy`）。
 
 ---
 
@@ -89,8 +83,8 @@ https://github.com/user-attachments/assets/0dcaf5da-1e54-4163-acec-140ee6b653b7
 **本地启动 3D Studio**（需要 Rust `wasm32-unknown-unknown` 与 [Bun](https://bun.sh)）：
 
 ```bash
-bun install && bun run dev   # http://127.0.0.1:5317
-bun run test                 # 68 个 Rust 测试套件 + 142 个 WASM/UI 测试
+cd web && bun install && bun run dev   # http://127.0.0.1:5317
+bun run test                           # 68 个 Rust 测试套件 + 142 个 WASM/UI 测试
 ```
 
 **原生 Rust CLI：**
@@ -128,7 +122,7 @@ curl -X POST http://127.0.0.1:8780/v1/audio/speech \
 
 <br />
 
-FastAPI 服务（`tools/api-server/server.py`）会自动拉起持久化的 `chimera render daemon`，加载 `public/data/prosody-en.chcf.gz`（`CHCV0008` + `EMOF0001-Gold`）并自动发现 `public/data/cavity-cjk-lora.chcl.gz`（`CHCL0003` CJK LoRA）。
+FastAPI 服务（`tools/api-server/server.py`）会自动拉起持久化的 `chimera render daemon`，加载 `web/public/data/prosody-en.chcf.gz`（`CHCV0008` + `EMOF0001-Gold`）并自动发现 `web/public/data/cavity-cjk-lora.chcl.gz`（`CHCL0003` CJK LoRA）。
 
 | 端点 | 说明 |
 | :--- | :--- |
@@ -284,12 +278,11 @@ flowchart LR
 - `crates/chimera-wasm/` — 供 Speak Web Worker 与 AudioWorklet 调用的 WebAssembly SIMD128 C-ABI 桥接层
 - `crates/chimera-cli/` — 原生离线渲染器、批处理渲染守护进程、声道诊断与元音/辅音标定工具
 - `crates/chimera-plugin/` — 跨平台 CLAP、VST3 与 AU DAW 乐器插件
-- `src/` — 三语（`中文 / EN / 日本語`）React 工作室 UI、48 kHz Speak Web Worker（`src/worker/`）、WebGPU `CHCV0008`/`EMOF0001`/`CHCL0003` 计算着色器（`src/webgpu/`）、AudioWorklet 处理器、BodyParts3D CT 透明解剖模型、全身神经 X 光绑定骨骼与歌唱引擎
-- `public/` — 运行时词典、随仓打包的纯 Rust `.chcf.gz` / `.chcl.gz` / `.chgp.gz` / `.bin.gz` 模型、字体与 BodyParts3D CT 网格
+- `web/` — 三语（`中文 / EN / 日本語`）React 3D 工作室（`web/src/`）、48 kHz Speak Web Worker、WebGPU 计算着色器、AudioWorklet 处理器、随仓打包的词典与纯 Rust 模型资产（`web/public/`）及 Bun/WASM/UI 测试套件（`web/tests/`）
+- `docs/` — 中文文档（`docs/README_ZH.md`）与媒体资料
 - `tools/api-server/` — FastAPI HTTP REST 服务器（兼容 OpenAI 的 `/v1/audio/speech`、`/v1/voices/clone`、`/v1/audio/sing`、`/v1/audio/beatbox`、`/v1/audio/creature`、Swagger `/docs`）
 - `tools/voice-clone/` — 纯物理 87 维声音克隆管线、原生 24 kHz `CHCV8` 运行时、零样本合成编码器与本地 HTTP 服务
 - `tools/prosody-server/` — 可选的本地 GPU 神经韵律服务（`EN`、`ZH`、`JA`）
-- `tests/` — Bun、WASM、WebGPU 解析器、Speak Worker 环形缓冲、ABI、骨骼绑定、韵律与 UI 测试套件
 
 </details>
 
@@ -297,5 +290,5 @@ flowchart LR
 
 ## 开源协议（License）
 
-源代码采用 **[MIT License](LICENSE)** 协议开源，仓库内不存储或分发任何受版权保护的音频。  
-第三方资源许可：[CMUdict](public/data/CMUDICT-LICENSE.txt) · [Mandarin Pinyin](public/data/MANDARIN-PINYIN-LICENSE.txt) · [OpenJTalk Dic](public/data/OPENJTALK-DIC-LICENSE.txt) · [UD NLP](public/data/NLP-UD-LICENSE.txt) · [BodyParts3D CT](public/models/ATTRIBUTION.md) · `public/fonts/` · CC0 人体绑定网格。
+源代码采用 **[MIT License](../LICENSE)** 协议开源，仓库内不存储或分发任何受版权保护的音频。  
+第三方资源许可：[CMUdict](../web/public/data/CMUDICT-LICENSE.txt) · [Mandarin Pinyin](../web/public/data/MANDARIN-PINYIN-LICENSE.txt) · [OpenJTalk Dic](../web/public/data/OPENJTALK-DIC-LICENSE.txt) · [UD NLP](../web/public/data/NLP-UD-LICENSE.txt) · [BodyParts3D CT](../web/public/models/ATTRIBUTION.md) · `web/public/fonts/` · CC0 人体绑定网格。

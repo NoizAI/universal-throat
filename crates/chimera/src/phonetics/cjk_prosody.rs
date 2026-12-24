@@ -3920,8 +3920,8 @@ mod tests {
     #[test]
     fn pure_rust_zh_and_ja_neural_prosody_plan_real_assets() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let zh_bytes = gunzip(&root.join("public/data/prosody-zh.chcz.gz").to_string_lossy());
-        let zh_dict = gunzip(&root.join("public/data/mandarin.txt.gz").to_string_lossy());
+        let zh_bytes = gunzip(&root.join("web/public/data/prosody-zh.chcz.gz").to_string_lossy());
+        let zh_dict = gunzip(&root.join("web/public/data/mandarin.txt.gz").to_string_lossy());
         if let (Some(zb), Some(zd)) = (zh_bytes, zh_dict) {
             let mut lex = MandarinLexicon::new();
             lex.load(&String::from_utf8_lossy(&zd));
@@ -3950,8 +3950,8 @@ mod tests {
             assert!(tail_f0 > 180.0, "expected bright question rise on 吗？, got {tail_f0:.1} Hz");
         }
 
-        let ja_bytes = gunzip(&root.join("public/data/prosody-ja.chcj.gz").to_string_lossy());
-        let ja_lex_b = gunzip(&root.join("public/data/ja-lexicon.bin.gz").to_string_lossy());
+        let ja_bytes = gunzip(&root.join("web/public/data/prosody-ja.chcj.gz").to_string_lossy());
+        let ja_lex_b = gunzip(&root.join("web/public/data/ja-lexicon.bin.gz").to_string_lossy());
         if let (Some(jb), Some(jlb)) = (ja_bytes, ja_lex_b) {
             let jlex = JaLexicon::from_bytes(&jlb).expect("parse JLEX0001");
             let jmod = JaProsodyModel::from_bytes(&jb).expect("parse CHCJ0001");

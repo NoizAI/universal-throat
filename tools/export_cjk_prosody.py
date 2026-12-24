@@ -449,14 +449,14 @@ def main():
     args = ap.parse_args()
     export_zh(
         os.path.join(REPO, "tools/prosody-server/prosody-zh.pt"),
-        os.path.join(REPO, "public/data/prosody-zh.chcz.gz"),
+        os.path.join(REPO, "web/public/data/prosody-zh.chcz.gz"),
     )
     export_ja(
         os.path.join(REPO, "tools/prosody-server/prosody-ja.pt"),
-        os.path.join(REPO, "public/data/prosody-ja.chcj.gz"),
+        os.path.join(REPO, "web/public/data/prosody-ja.chcj.gz"),
     )
     if not args.skip_lex and os.path.isdir(args.dic_dir):
-        export_ja_lexicon(args.dic_dir, os.path.join(REPO, "public/data/ja-lexicon.bin.gz"))
+        export_ja_lexicon(args.dic_dir, os.path.join(REPO, "web/public/data/ja-lexicon.bin.gz"))
 
 
 if __name__ == "__main__":

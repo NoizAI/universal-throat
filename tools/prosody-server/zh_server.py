@@ -21,7 +21,7 @@ sys.path.insert(0, HERE)
 import zh_prosody_net as zpn
 
 DEFAULT_CKPT = os.path.join(HERE, "prosody-zh.pt")
-LEXICON_PATH = os.path.join(REPO, "public/data/mandarin.txt.gz")
+LEXICON_PATH = os.path.join(REPO, "web/public/data/mandarin.txt.gz")
 
 INITIALS_MAP = {
     "b": ("p", False), "p": ("p", True), "m": ("m", None), "f": ("f", None),

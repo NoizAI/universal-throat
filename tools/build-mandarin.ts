@@ -85,11 +85,11 @@ for (const line of (await get(`${PHRASES}/pinyin.txt`)).split("\n")) {
 }
 
 const lines = [...[...chars].map(([c, p]) => `${c}\t${p}`), ...phrases];
-mkdirSync("public/data", { recursive: true });
-writeFileSync("public/data/mandarin.txt.gz", gzipSync(Buffer.from(lines.join("\n"), "utf8"), { level: 9 }));
+mkdirSync("web/public/data", { recursive: true });
+writeFileSync("web/public/data/mandarin.txt.gz", gzipSync(Buffer.from(lines.join("\n"), "utf8"), { level: 9 }));
 const license = (await get(`${CHARS}/LICENSE`)) + "\n---\n\n" + (await get(`${PHRASES}/LICENSE`));
 writeFileSync(
-  "public/data/MANDARIN-PINYIN-LICENSE.txt",
+  "web/public/data/MANDARIN-PINYIN-LICENSE.txt",
   `public/data/mandarin.txt.gz is built by tools/build-mandarin.ts from\n- ${CHARS}/pinyin.txt (pinyin-data)\n- ${PHRASES}/pinyin.txt (phrase-pinyin-data)\nunder their MIT licenses:\n\n${license}`,
 );
 console.log(`${chars.size} characters, ${phrases.length} of ${all} phrases (the ones that decide a reading)`);

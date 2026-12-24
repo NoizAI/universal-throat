@@ -50,7 +50,7 @@ from pydantic import BaseModel, Field
 
 REPO = Path(__file__).resolve().parents[2]
 DEFAULT_BIN = REPO / "target/release/chimera"
-DEFAULT_CONFORMER = REPO / "public/data/prosody-en.chcf.gz"
+DEFAULT_CONFORMER = REPO / "web/public/data/prosody-en.chcf.gz"
 DEFAULT_VOICE_STORE = Path(os.environ.get("UT_VOICE_STORE", "/tmp/ut_api_voices"))
 
 BODY_MIX_MAP: dict[str, dict[str, float]] = {
@@ -348,7 +348,7 @@ class PersistentEngineDaemon:
         zh_rate = round(max(0.65, min(1.5, speed)), 4)
 
         # Primary path: 100% pure-Rust CHCZ0001 neural prosody inside chimera daemon (zero zh_server.py required).
-        if (REPO / "public/data/prosody-zh.chcz.gz").is_file() and (REPO / "public/data/mandarin.txt.gz").is_file():
+        if (REPO / "web/public/data/prosody-zh.chcz.gz").is_file() and (REPO / "web/public/data/mandarin.txt.gz").is_file():
             plan_item_rust: dict[str, Any] = {
                 "id": "req_zh",
                 "lang": "zh",
@@ -495,7 +495,7 @@ class PersistentEngineDaemon:
         ja_rate = round(max(0.65, min(1.5, speed)), 4)
 
         # Primary path: 100% pure-Rust JLEX0001 + CHCJ0001 neural prosody inside chimera daemon (zero ja_server.py required).
-        if (REPO / "public/data/prosody-ja.chcj.gz").is_file():
+        if (REPO / "web/public/data/prosody-ja.chcj.gz").is_file():
             eff_body_ja = dict(body_mix)
             job_ja: dict[str, Any] = {"stem": stem, "plan_id": "req_ja"}
             if profile is not None:
@@ -766,7 +766,7 @@ def create_app(
     )
 
     voice_store.mkdir(parents=True, exist_ok=True)
-    studio_presets = load_studio_presets_from_ts(REPO / "src/ui/voicePresets.ts")
+    studio_presets = load_studio_presets_from_ts(REPO / "web/src/ui/voicePresets.ts")
     custom_voices: dict[str, dict[str, Any]] = {}
     voices_lock = threading.Lock()
 
@@ -826,7 +826,7 @@ def create_app(
             return {"ok": False, "ready": False, "error": str(e)}
 
     def check_zh_prosody_backend() -> dict[str, Any]:
-        if (REPO / "public/data/prosody-zh.chcz.gz").is_file() and (REPO / "public/data/mandarin.txt.gz").is_file():
+        if (REPO / "web/public/data/prosody-zh.chcz.gz").is_file() and (REPO / "web/public/data/mandarin.txt.gz").is_file():
             return {"ok": True, "mode": "pure-rust", "model": "prosody-zh.chcz.gz", "g2p": "mandarin.txt.gz"}
         try:
             with urllib.request.urlopen(f"{zh_prosody_url.rstrip('/')}/health", timeout=1.5) as resp:
@@ -835,8 +835,8 @@ def create_app(
             return {"ok": False, "error": str(e)}
 
     def check_ja_prosody_backend() -> dict[str, Any]:
-        if (REPO / "public/data/prosody-ja.chcj.gz").is_file():
-            has_lex = (REPO / "public/data/ja-lexicon.bin.gz").is_file()
+        if (REPO / "web/public/data/prosody-ja.chcj.gz").is_file():
+            has_lex = (REPO / "web/public/data/ja-lexicon.bin.gz").is_file()
             return {
                 "ok": True,
                 "mode": "pure-rust",
