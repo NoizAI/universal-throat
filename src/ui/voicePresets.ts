@@ -10,7 +10,9 @@
  */
 import type { BodyMix, VoiceProfile, VowelAffine } from "../wasm/types.ts";
 import type { BodyName } from "../worklet/protocol.ts";
+import { engine } from "../audio/AudioEngine.ts";
 import { nearestBody, PRESETS, speakingF0 } from "./body.ts";
+import { deleteSpeakerPack, saveSpeakerPack } from "./voiceCloneStore.ts";
 
 export interface CloneDiagnostics {
   sex?: "male" | "female";
@@ -869,189 +871,174 @@ export function formatCloneDiagnostics(
   if (d.chcvV7 || d.chcvVersion === "chcv8") {
     const tag =
       d.chcvVersion === "chcv8"
-        ? "CHCV8-Crown24k"
+        ? "WebGPU-CHVC"
         : d.chcvVersion === "v9"
           ? "CHCV-v9"
           : d.chcvVersion === "v8"
             ? "CHCV-v8"
             : "CHCV-v7";
-    parts.push(d.chcvRefining ? `${tag}(zs→tta…)` : `${tag}(${d.chcvMode ?? "zs"})`);
+    parts.push(`${tag}(${d.chcvMode ?? "webgpu"})`);
   }
   if (d.channelNote && d.channelNote !== "clean") parts.push(`ch:${d.channelNote}`);
   return parts.join(" · ");
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
-  let bin = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+/** Decode any browser-supported audio Blob (WAV/MP3/M4A/FLAC/OGG/WebM) into trimmed mono Float32Array PCM. */
+async function decodeClipBlobToMono(blob: Blob): Promise<{ samples: Float32Array; sampleRate: number; durationSec: number }> {
+  const ab = await blob.arrayBuffer();
+  const AudioCtx =
+    typeof AudioContext !== "undefined"
+      ? AudioContext
+      : (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) {
+    throw new Error("Web Audio API AudioContext is unavailable in this browser");
   }
-  return btoa(bin);
+  const ctx = new AudioCtx();
+  try {
+    const decoded = await ctx.decodeAudioData(ab.slice(0));
+    const sr = decoded.sampleRate;
+    const len = decoded.length;
+    const nCh = decoded.numberOfChannels;
+    let mono = new Float32Array(len);
+    if (nCh === 1) {
+      mono.set(decoded.getChannelData(0));
+    } else {
+      const inv = 1 / nCh;
+      for (let ch = 0; ch < nCh; ch++) {
+        const data = decoded.getChannelData(ch);
+        for (let i = 0; i < len; i++) mono[i] += data[i] * inv;
+      }
+    }
+    if (len < Math.floor(0.35 * sr)) {
+      throw new Error("Audio clip is too short (< 0.35 s); please provide 2–15 s of speech.");
+    }
+    // Trim leading/trailing dead silence
+    const frame = Math.max(1, Math.round(sr * 0.01));
+    const nFr = Math.floor(mono.length / frame);
+    if (nFr > 4) {
+      const rms = new Float32Array(nFr);
+      for (let f = 0; f < nFr; f++) {
+        let s = 0;
+        const base = f * frame;
+        for (let k = 0; k < frame; k++) s += mono[base + k] * mono[base + k];
+        rms[f] = Math.sqrt(s / frame + 1e-12);
+      }
+      const sorted = Float32Array.from(rms).sort();
+      const p95 = sorted[Math.min(sorted.length - 1, Math.floor(0.95 * (sorted.length - 1)))];
+      const thr = p95 * 0.025;
+      let first = -1;
+      let last = -1;
+      for (let f = 0; f < nFr; f++) {
+        if (rms[f] >= thr) {
+          if (first < 0) first = f;
+          last = f;
+        }
+      }
+      if (first >= 0 && last - first > 2) {
+        const i0 = Math.max(0, (first - 2) * frame);
+        const i1 = Math.min(mono.length, (last + 3) * frame);
+        if (i1 - i0 >= Math.floor(0.35 * sr)) {
+          mono = mono.slice(i0, i1);
+        }
+      }
+    }
+    const maxN = Math.floor(30.0 * sr);
+    if (mono.length > maxN) mono = mono.slice(0, maxN);
+    let pk = 0;
+    for (let i = 0; i < mono.length; i++) {
+      const a = Math.abs(mono[i]);
+      if (a > pk) pk = a;
+    }
+    if (pk < 1e-4) {
+      throw new Error("Audio clip appears silent; please check the recording or file.");
+    }
+    if (pk > 0.98) {
+      const g = 0.95 / pk;
+      for (let i = 0; i < mono.length; i++) mono[i] *= g;
+    }
+    return { samples: mono, sampleRate: sr, durationSec: mono.length / sr };
+  } finally {
+    void ctx.close().catch(() => {});
+  }
 }
 
-/** Invert 1–6 reference audio clips into a pure-physical VoiceProfile via `/api/voice-clone/clone`. */
+/** Enroll 1–6 reference audio clips 100% locally on WebGPU/CPU (zero server required). */
 export async function cloneVoiceFromClips(
   clips: readonly CloneAudioClip[],
   opts: CloneAudioOptions = {},
 ): Promise<CloneAudioResult> {
   if (!clips.length) throw new Error("No audio clips selected");
-  const encoded = await Promise.all(
-    clips.slice(0, 6).map(async (c) => ({
-      audioBase64: bytesToBase64(new Uint8Array(await c.blob.arrayBuffer())),
-      filename: c.filename || "voice.wav",
-    })),
-  );
-  const bodyPayload =
-    encoded.length === 1
-      ? {
-          audioBase64: encoded[0].audioBase64,
-          filename: opts.filename ?? encoded[0].filename,
-          mode: opts.mode ?? "refine",
-          sex: opts.sex ?? "auto",
-          name: opts.name ?? "",
-          asyncRefine: Boolean(opts.asyncRefine),
-        }
-      : {
-          clips: encoded,
-          filename: opts.filename ?? encoded[0].filename,
-          mode: opts.mode ?? "refine",
-          sex: opts.sex ?? "auto",
-          name: opts.name ?? "",
-          asyncRefine: Boolean(opts.asyncRefine),
-        };
-  const res = await fetch("/api/voice-clone/clone", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(bodyPayload),
+  const t0 = performance.now();
+  const limited = clips.slice(0, 6);
+  const firstFn = opts.filename ?? limited[0].filename ?? "voice.wav";
+  const rawStem = (opts.name || firstFn.replace(/\.[^.]+$/, "")).replace(/[^a-zA-Z0-9_\-\u4e00-\u9fff ]+/g, "").trim().slice(0, 28) || "Custom";
+
+  const decodedClips = await Promise.all(limited.map((c) => decodeClipBlobToMono(c.blob)));
+  const durSec = decodedClips.reduce((acc, c) => acc + c.durationSec, 0);
+  const sexHint = opts.sex === "male" || opts.sex === "female" ? opts.sex : undefined;
+
+  const enrolled = await engine.enrollVoiceClone({
+    name: rawStem,
+    sexHint,
+    clips: decodedClips.map((c) => ({ samples: c.samples, sampleRate: c.sampleRate })),
   });
-  let data: Record<string, unknown> = {};
-  try {
-    data = (await res.json()) as Record<string, unknown>;
-  } catch {
-    // fall through to status error
-  }
-  if (!res.ok || !data.ok || !data.profile) {
-    const msg = typeof data.error === "string" ? data.error : `Voice clone server unavailable (HTTP ${res.status})`;
-    throw new Error(msg);
-  }
-  const bodyRaw = String(data.body ?? "female").toLowerCase();
-  const body: BodyName = bodyRaw === "male" ? "male" : bodyRaw === "child" ? "child" : "female";
-  const diag =
-    data.diag && typeof data.diag === "object" && !Array.isArray(data.diag)
-      ? (data.diag as CloneDiagnostics)
-      : undefined;
-  const speakingRateRaw = Number(data.speakingRate ?? diag?.speakingRate);
-  const speakingRate = Number.isFinite(speakingRateRaw) && speakingRateRaw >= 0.65 && speakingRateRaw <= 1.35 ? speakingRateRaw : undefined;
-  const prof = data.profile as VoiceProfile;
+
+  const slug = rawStem.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "voice";
+  const cid = `custom_${slug}_${Date.now() % 100000}`;
+  await saveSpeakerPack(cid, enrolled.pack);
+
+  const detSex: BodyName = enrolled.pack.sex === "male" ? "male" : "female";
+  const f0Out = Math.round(enrolled.pack.f0PriorHz * 100) / 100;
+  const elapsedSec = Math.round(((performance.now() - t0) / 1000) * 100) / 100;
+  const prof: VoiceProfile = {
+    base: { female: detSex === "female" ? 1.0 : 0.0, child: 0.0 },
+    f0Hz: f0Out,
+    accent: 0.22,
+    name: rawStem,
+  };
+  const diag: CloneDiagnostics = {
+    sex: detSex,
+    f0Hz: f0Out,
+    method: `local-${enrolled.backend}`,
+    chcvV7: true,
+    chcvVersion: "chcv8",
+    chcvMode: enrolled.backend,
+    chcvRefining: false,
+    clipCount: decodedClips.length,
+  };
+  const clipTag = decodedClips.length > 1 ? ` · ${decodedClips.length} clips` : "";
+  const label = `${rawStem} · ${detSex[0].toUpperCase()} ~${Math.round(f0Out)} Hz${clipTag}`;
+
   const preset: VoicePresetItem = {
-    id: String(data.id ?? `custom_${Date.now()}`),
-    label: String(data.label ?? "Custom Voice"),
-    body,
-    f0Hz: Number(data.f0Hz ?? (body === "male" ? 118 : 195)),
-    accent: Number(data.accent ?? 0.22),
-    rate: speakingRate,
+    id: cid,
+    label,
+    body: detSex,
+    f0Hz: f0Out,
+    accent: 0.22,
     profile: prof,
     baseProfile: { ...prof },
     tweaks: { ...DEFAULT_VOICE_TWEAKS },
     custom: true,
-    chcvVoiceId: typeof data.chcvVoiceId === "string" && data.chcvVoiceId ? data.chcvVoiceId : undefined,
+    chcvVoiceId: cid,
     diag,
   };
   return {
     preset,
-    durationSec: Number(data.durationSec ?? 0),
-    elapsedSec: Number(data.elapsedSec ?? 0),
-    clipCount: Number(data.clipCount ?? encoded.length),
-    mode: String(data.mode ?? opts.mode ?? "refine"),
-    chcvRefining: Boolean(data.chcvRefining),
+    durationSec: Math.round(durSec * 100) / 100,
+    elapsedSec,
+    clipCount: decodedClips.length,
+    mode: "fast",
+    chcvRefining: false,
     diag,
   };
 }
 
-/** Invert a single reference audio clip into a pure-physical VoiceProfile via `/api/voice-clone/clone`. */
+/** Enroll a single reference audio clip 100% locally on WebGPU/CPU. */
 export async function cloneVoiceFromAudio(audio: Blob, opts: CloneAudioOptions = {}): Promise<CloneAudioResult> {
   return cloneVoiceFromClips([{ blob: audio, filename: opts.filename ?? "voice.wav" }], opts);
 }
 
-function base64ToArrayBuffer(b64: string): ArrayBuffer {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes.buffer;
-}
-
-export interface SpeakChcv8Result {
-  wavBytes: ArrayBuffer;
-  durationSec: number;
-  mode: string;
-  latencyMs: number;
-}
-
-/** Synthesize English speech using an enrolled CHCV8 cloned voice via `/api/voice-clone/speak-chcv8`. */
-export async function speakChcv8Voice(
-  params: {
-    voiceId: string;
-    text: string;
-    f0Hz?: number;
-    rate?: number;
-    emotion?: string;
-    emotionIntensity?: number;
-  },
-  signal?: AbortSignal,
-): Promise<SpeakChcv8Result> {
-  const res = await fetch("/api/voice-clone/speak-chcv8", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(params),
-    signal,
-  });
-  let data: Record<string, unknown> = {};
-  try {
-    data = (await res.json()) as Record<string, unknown>;
-  } catch {
-    // ignore parse failure
-  }
-  if (!res.ok || !data.ok || typeof data.audioBase64 !== "string") {
-    throw new Error(typeof data.error === "string" ? data.error : `CHCV8 speak failed (HTTP ${res.status})`);
-  }
-  return {
-    wavBytes: base64ToArrayBuffer(data.audioBase64),
-    durationSec: Number(data.durationSec ?? 0),
-    mode: String(data.mode ?? "zs"),
-    latencyMs: Number(data.latencyMs ?? 0),
-  };
-}
-
-/** Poll async Dual-SV TTA refinement status for a CHCV8 cloned voice. */
-export async function pollChcv8CloneStatus(voiceId: string): Promise<{
-  ok: boolean;
-  refining: boolean;
-  diag?: CloneDiagnostics;
-  error?: string;
-}> {
-  const res = await fetch(`/api/voice-clone/clone-status?voiceId=${encodeURIComponent(voiceId)}`, {
-    cache: "no-store",
-  });
-  if (!res.ok) return { ok: false, refining: false };
-  const data = (await res.json()) as Record<string, unknown>;
-  return {
-    ok: Boolean(data.ok),
-    refining: Boolean(data.refining),
-    diag: data.diag && typeof data.diag === "object" ? (data.diag as CloneDiagnostics) : undefined,
-    error: typeof data.error === "string" ? data.error : undefined,
-  };
-}
-
-/** Best-effort delete a CHCV8 speaker pack from the local voice-clone server. */
+/** Delete a locally stored `CHVC0002` cloned speaker pack from IndexedDB. */
 export async function deleteChcv8Voice(voiceId: string): Promise<void> {
-  try {
-    await fetch("/api/voice-clone/delete-voice", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ voiceId }),
-    });
-  } catch {
-    // ignore offline backend
-  }
+  await deleteSpeakerPack(voiceId);
 }

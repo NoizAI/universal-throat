@@ -6,9 +6,11 @@
 import SpeakWorkerCtor from "./speakWorker.ts?worker";
 import {
   SPEAK_SAMPLE_RATE,
+  type EnrollPcmClipPayload,
   type FromSpeakWorker,
   type SpeakRequestPayload,
   type ToSpeakWorker,
+  type VoiceClonePackPayload,
 } from "./speakProtocol.ts";
 
 export class SpeakClient {
@@ -17,6 +19,14 @@ export class SpeakClient {
   private sentCjkLoraVersion = 0;
   private sentZhCavityVersion = 0;
   private sentJaCavityVersion = 0;
+  private enrollSeq = 0;
+  private readonly enrollPending = new Map<
+    number,
+    {
+      resolve: (res: { pack: VoiceClonePackPayload; backend: "webgpu" | "cpu"; elapsedMs: number }) => void;
+      reject: (err: Error) => void;
+    }
+  >();
   private readonly listeners = new Set<(m: FromSpeakWorker) => void>();
   ready = false;
   noncausal = false;
@@ -31,6 +41,13 @@ export class SpeakClient {
         this.noncausal = m.noncausal;
       } else if (m.type === "cavityLoaded" && m.ok) {
         this.cavityLatencySamples = m.latencySamples;
+      } else if (m.type === "voiceCloneEnrolled") {
+        const pending = this.enrollPending.get(m.reqId);
+        if (pending) {
+          this.enrollPending.delete(m.reqId);
+          if (m.ok) pending.resolve({ pack: m.pack, backend: m.backend, elapsedMs: m.elapsedMs });
+          else pending.reject(new Error(m.error));
+        }
       }
       for (const l of this.listeners) l(m);
     };
@@ -102,6 +119,31 @@ export class SpeakClient {
     this.worker.postMessage({ type: "cavityJa", version, bytes: copy } satisfies ToSpeakWorker, [copy.buffer]);
   }
 
+  enrollVoiceClone(params: {
+    name: string;
+    sexHint?: "male" | "female";
+    clips: EnrollPcmClipPayload[];
+    modelUrl: string;
+  }): Promise<{ pack: VoiceClonePackPayload; backend: "webgpu" | "cpu"; elapsedMs: number }> {
+    const reqId = ++this.enrollSeq;
+    const copies = params.clips.map((c) => ({ samples: c.samples.slice(), sampleRate: c.sampleRate }));
+    const transfers = copies.map((c) => c.samples.buffer as ArrayBuffer);
+    return new Promise((resolve, reject) => {
+      this.enrollPending.set(reqId, { resolve, reject });
+      this.worker.postMessage(
+        {
+          type: "enrollVoiceClone",
+          reqId,
+          name: params.name,
+          sexHint: params.sexHint,
+          clips: copies,
+          modelUrl: params.modelUrl,
+        } satisfies ToSpeakWorker,
+        transfers,
+      );
+    });
+  }
+
   speak(req: SpeakRequestPayload): void {
     this.worker.postMessage({ type: "speak", ...req } satisfies ToSpeakWorker);
   }
@@ -111,6 +153,8 @@ export class SpeakClient {
   }
 
   dispose(): void {
+    for (const p of this.enrollPending.values()) p.reject(new Error("speak worker disposed"));
+    this.enrollPending.clear();
     this.worker.terminate();
   }
 }

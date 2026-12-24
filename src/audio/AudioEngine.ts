@@ -12,7 +12,13 @@ import type { BodyMix } from "../wasm/types.ts";
 import type { HumanArtic } from "../wasm/types.ts";
 import type { VoiceSource, SpeechTuning, VoiceProfile } from "../wasm/types.ts";
 import { SpeakClient } from "../worker/speakClient.ts";
-import { SPEAK_SAMPLE_RATE, type FromSpeakWorker, type SpeakStats } from "../worker/speakProtocol.ts";
+import {
+  SPEAK_SAMPLE_RATE,
+  type EnrollPcmClipPayload,
+  type FromSpeakWorker,
+  type SpeakStats,
+  type VoiceClonePackPayload,
+} from "../worker/speakProtocol.ts";
 
 type Listener = (t: TelemetryMessage) => void;
 
@@ -411,12 +417,56 @@ export class AudioEngine {
     return id;
   }
 
+  /** Lazily ensure the Speak Web Worker exists (so voice cloning works before AudioContext.start()). */
+  private ensureSpeakClient(): SpeakClient | null {
+    if (inPlugin || typeof Worker !== "function" || typeof MessageChannel !== "function") return null;
+    if (!this.speakClient) {
+      const client = new SpeakClient(chimeraModule(), SPEAK_SAMPLE_RATE);
+      client.onMessage((m) => this.receiveSpeakWorker(m));
+      this.speakClient = client;
+    }
+    return this.speakClient;
+  }
+
+  /** Run 100% browser-side WebGPU/CPU voice enrollment inside the Speak Web Worker. */
+  async enrollVoiceClone(params: {
+    name: string;
+    sexHint?: "male" | "female";
+    clips: EnrollPcmClipPayload[];
+    modelUrl?: string;
+  }): Promise<{ pack: VoiceClonePackPayload; backend: "webgpu" | "cpu"; elapsedMs: number }> {
+    const client = this.ensureSpeakClient();
+    if (!client) {
+      throw new Error("Web Worker unavailable for local voice cloning");
+    }
+    const modelUrl =
+      params.modelUrl ??
+      (typeof window !== "undefined" ? `${window.location.origin}/data/voice-clone.chvc.gz` : "/data/voice-clone.chvc.gz");
+    return client.enrollVoiceClone({
+      name: params.name,
+      sexHint: params.sexHint,
+      clips: params.clips,
+      modelUrl,
+    });
+  }
+
   /**
    * Render and stream a Speak utterance asynchronously in the dedicated 48 kHz Web Worker
    * (keeping the AudioWorklet free for Play / Sing / Beatbox / Creature). Falls back to
    * `schedule()` when no Web Worker is available (e.g. plugin or headless unit tests).
    */
-  scheduleSpeech(plan: { gestures: import("../wasm/types.ts").Gesture[]; segments: import("../wasm/types.ts").PlannedSegment[]; end: number; srcSpans?: number[][]; cavitySpans?: number[][]; chcv8ApplyUrl?: string }, replace = true): number {
+  scheduleSpeech(
+    plan: {
+      gestures: import("../wasm/types.ts").Gesture[];
+      segments: import("../wasm/types.ts").PlannedSegment[];
+      end: number;
+      srcSpans?: number[][];
+      cavitySpans?: number[][];
+      voiceClonePack?: VoiceClonePackPayload;
+      voiceCloneModelUrl?: string;
+    },
+    replace = true,
+  ): number {
     if (inPlugin || !this.speakClient || !this.node) {
       return this.schedule(plan, replace);
     }
@@ -462,7 +512,8 @@ export class AudioEngine {
       end: plan.end,
       srcSpans: plan.srcSpans,
       cavitySpans: plan.cavitySpans,
-      chcv8ApplyUrl: plan.chcv8ApplyUrl,
+      voiceClonePack: plan.voiceClonePack,
+      voiceCloneModelUrl: plan.voiceCloneModelUrl,
     });
     return id;
   }

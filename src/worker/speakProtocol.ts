@@ -51,6 +51,19 @@ export interface SpeakEngineState {
   cavityVersion: number;
 }
 
+export interface VoiceClonePackPayload {
+  name: string;
+  f0PriorHz: number;
+  sex: "male" | "female";
+  cSpk: Float32Array;
+  rTot: Float32Array;
+}
+
+export interface EnrollPcmClipPayload {
+  samples: Float32Array;
+  sampleRate: number;
+}
+
 export interface SpeakRequestPayload {
   streamId: number;
   planId: number;
@@ -63,8 +76,10 @@ export interface SpeakRequestPayload {
   lead?: number;
   tail?: number;
   renderMode?: SpeakRenderMode;
-  /** Optional `/api/voice-clone/apply-chcv8?voiceId=...` URL for custom CHCV8 cloned voices (undefined for all built-in voices). */
-  chcv8ApplyUrl?: string;
+  /** Optional local WebGPU/CPU `CHVC0002` speaker pack for custom cloned voices (undefined for all built-in voices). */
+  voiceClonePack?: VoiceClonePackPayload;
+  /** Asset URL for lazy-loading `/data/voice-clone.chvc.gz` on first clone use. */
+  voiceCloneModelUrl?: string;
 }
 
 export type ToSpeakWorker =
@@ -75,6 +90,14 @@ export type ToSpeakWorker =
   | { type: "cavityCjkLora"; version: number; bytes: Uint8Array | null }
   | { type: "cavityZh"; version: number; bytes: Uint8Array | null }
   | { type: "cavityJa"; version: number; bytes: Uint8Array | null }
+  | {
+      type: "enrollVoiceClone";
+      reqId: number;
+      name: string;
+      sexHint?: "male" | "female";
+      clips: EnrollPcmClipPayload[];
+      modelUrl: string;
+    }
   | ({ type: "speak" } & SpeakRequestPayload)
   | { type: "stop"; streamId: number };
 
@@ -97,6 +120,15 @@ export type FromSpeakWorker =
   | { type: "needCpuCavityWeights"; version: number }
   | { type: "started"; streamId: number; planId: number; latencySamples: number; renderMode: "stream" | "phrase"; setupMs: number }
   | ({ type: "stats" } & SpeakStats)
+  | {
+      type: "voiceCloneEnrolled";
+      reqId: number;
+      ok: true;
+      pack: VoiceClonePackPayload;
+      backend: "webgpu" | "cpu";
+      elapsedMs: number;
+    }
+  | { type: "voiceCloneEnrolled"; reqId: number; ok: false; error: string }
   | { type: "error"; streamId?: number; planId?: number; message: string };
 
 export interface SpeakTeleFrame {

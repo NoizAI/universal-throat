@@ -28,11 +28,9 @@ import {
   isJapaneseVoicePreset,
   isMandarinVoicePreset,
   morphedPresetF0,
-  pollChcv8CloneStatus,
   presetBodyMix,
   removeCustomVoicePreset,
   subscribeCustomVoices,
-  updateCustomVoicePreset,
   voicePresetById,
   type VoicePresetItem,
 } from "./voicePresets.ts";
@@ -239,7 +237,7 @@ function VoiceCardButton({ preset, active, uiLang, genderLabel, onSelect, onDele
           <span className={`st-voice-dot${active ? " on" : ""}`} aria-hidden="true" />
         </div>
         <div className="st-voice-card-meta">
-          <span className="st-voice-desc">{preset.custom ? "CHCV8" : meta.desc || genderLabel}</span>
+          <span className="st-voice-desc">{preset.custom ? "WebGPU" : meta.desc || genderLabel}</span>
           <span className="st-voice-tag">
             {genderLabel} · {meta.pitch}
           </span>
@@ -325,7 +323,6 @@ export function SpeakStudio() {
   const [cloneOpen, setCloneOpen] = useState(false);
   const [cloneFiles, setCloneFiles] = useState<File[]>([]);
   const [cloneName, setCloneName] = useState("");
-  const [cloneMode, setCloneMode] = useState<"fast" | "refine">("fast");
   const [cloneBusy, setCloneBusy] = useState(false);
   const [cloneDragOver, setCloneDragOver] = useState(false);
   const [cloneStatus, setCloneStatus] = useState<string | null>(null);
@@ -713,37 +710,6 @@ export function SpeakStudio() {
     );
   }, [tuning, baseTuning, f0, defaultF0Val, accent, baseAccent, phraseTaper, baseTaper]);
 
-  // Poll background Dual-SV TTA refinement status for custom CHCV8 voices
-  useEffect(() => {
-    const chcvId = activePresetItem?.custom ? activePresetItem.chcvVoiceId : undefined;
-    if (!chcvId || !activePresetItem?.diag?.chcvRefining) return;
-    let alive = true;
-    const presetId = activePresetItem.id;
-    const tick = async () => {
-      try {
-        const res = await pollChcv8CloneStatus(chcvId);
-        if (!alive || !res.ok) return;
-        if (!res.refining) {
-          const cur = voicePresetById(presetId);
-          if (cur) {
-            updateCustomVoicePreset(presetId, {
-              diag: { ...(cur.diag ?? {}), ...(res.diag ?? {}), chcvRefining: false },
-            });
-          }
-          if (res.error) setCloneError(res.error);
-          else setCloneStatus(null);
-        }
-      } catch {
-        // keep polling quietly
-      }
-    };
-    const timer = setInterval(() => void tick(), 2500);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
-  }, [activePresetItem?.id, activePresetItem?.custom, activePresetItem?.chcvVoiceId, activePresetItem?.diag?.chcvRefining]);
-
   const handleCloneSubmit = async () => {
     if (!cloneFiles.length || cloneBusy) return;
     setCloneBusy(true);
@@ -752,10 +718,9 @@ export function SpeakStudio() {
     try {
       const clips = cloneFiles.slice(0, 6).map((f) => ({ blob: f, filename: f.name }));
       const res = await cloneVoiceFromClips(clips, {
-        mode: cloneMode,
+        mode: "fast",
         sex: "auto",
         name: cloneName.trim(),
-        asyncRefine: cloneMode === "refine",
       });
       const saved = addCustomVoicePreset(res.preset);
       pickVoicePreset(saved.id);
@@ -1619,22 +1584,6 @@ export function SpeakStudio() {
                     onChange={(e) => setCloneName(e.target.value)}
                     onKeyDown={(e) => e.stopPropagation()}
                   />
-                  <div className="st-clone-modes" role="group" aria-label={t.cloneTitle}>
-                    <button
-                      type="button"
-                      className={`st-chip violet${cloneMode === "fast" ? " on" : ""}`}
-                      onClick={() => setCloneMode("fast")}
-                    >
-                      {t.cloneModeFast}
-                    </button>
-                    <button
-                      type="button"
-                      className={`st-chip violet${cloneMode === "refine" ? " on" : ""}`}
-                      onClick={() => setCloneMode("refine")}
-                    >
-                      {t.cloneModeRefine}
-                    </button>
-                  </div>
                 </div>
 
                 <div className="st-clone-actions">
