@@ -230,6 +230,10 @@ pub trait CreatureSim: Send {
     fn sample(&mut self) -> f64;
     /// fixed output normalisation
     fn gain(&self) -> f64;
+    /// DC-block high-pass cutoff (Hz). Defaults to 12 Hz; infrasonic species can lower it.
+    fn dc_block_hz(&self) -> f64 {
+        12.0
+    }
     /// a few named source values for the source glyph (0..1), written into `out` (cleared first)
     fn source_state(&self, out: &mut Vec<(&'static str, f64)>) {
         out.clear();

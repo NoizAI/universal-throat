@@ -9,6 +9,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { creatureById } from "../../wasm/engine.ts";
 import type { CreatureDef } from "../../wasm/types.ts";
+import { articulateVisual } from "../creatureVisuals.ts";
 import { liveTelemetry, previewTelemetry } from "../creatureLive.ts";
 import { useStore } from "../store.ts";
 import { heat, pressureLevel, SLOTS, TEXT } from "../colors.ts";
@@ -69,16 +70,84 @@ interface SourceRig {
   peak: number;
 }
 
+interface PartMeshRig {
+  partIdx: number;
+  mesh: THREE.Mesh;
+}
+
 interface BuiltCreature {
   def: CreatureDef;
+  realistic: boolean;
   scale: number;
+  cx: number;
+  cy: number;
   exaggerate: number;
   group: THREE.Group;
+  bodyMesh: THREE.Mesh;
+  outlineLine: THREE.Line | null;
+  edgesSegs: THREE.LineSegments | null;
+  partRigs: PartMeshRig[];
   tubes: TubeRig[];
   sources: SourceRig[];
   flow: THREE.Points;
   flowSeeds: { tubeIdx: number; u: number; speed: number; radial: number; angle: number }[];
+  articParams: string[];
+  smoothArtic: Record<string, number>;
+  lastArtic: Record<string, number>;
+  updateArticulation: (rawParam: (key: string) => number, dt: number) => void;
   dispose: () => void;
+}
+
+function makeBodyGeoms(
+  ptsWorld: THREE.Vector3[],
+  realistic: boolean,
+): { bodyGeom: THREE.ExtrudeGeometry; outlineGeom: THREE.BufferGeometry | null; edgesGeom: THREE.EdgesGeometry | null } {
+  const bodyShape = new THREE.Shape();
+  ptsWorld.forEach((p, idx) => {
+    if (idx === 0) bodyShape.moveTo(p.x, p.y);
+    else bodyShape.lineTo(p.x, p.y);
+  });
+  bodyShape.closePath();
+
+  const bodyGeom = new THREE.ExtrudeGeometry(bodyShape, {
+    depth: 2.0,
+    bevelEnabled: true,
+    bevelThickness: 1.35,
+    bevelSize: 0.52,
+    bevelSegments: 5,
+    curveSegments: 16,
+  });
+  bodyGeom.translate(0, 0, -1.0);
+  bodyGeom.computeVertexNormals();
+
+  if (realistic) {
+    const linePts = ptsWorld.map((p) => new THREE.Vector3(p.x, p.y, 0));
+    if (linePts.length > 0) linePts.push(linePts[0].clone());
+    const outlineGeom = new THREE.BufferGeometry().setFromPoints(linePts);
+    return { bodyGeom, outlineGeom, edgesGeom: null };
+  }
+  const edgesGeom = new THREE.EdgesGeometry(bodyGeom, 24);
+  return { bodyGeom, outlineGeom: null, edgesGeom };
+}
+
+function makePartGeom(ptsWorld: THREE.Vector3[]): THREE.ExtrudeGeometry {
+  const pShape = new THREE.Shape();
+  ptsWorld.forEach((p, idx) => {
+    if (idx === 0) pShape.moveTo(p.x, p.y);
+    else pShape.lineTo(p.x, p.y);
+  });
+  pShape.closePath();
+  const pGeom = new THREE.ExtrudeGeometry(pShape, {
+    depth: 1.15,
+    bevelEnabled: true,
+    bevelThickness: 0.45,
+    bevelSize: 0.16,
+    bevelSegments: 3,
+    curveSegments: 12,
+  });
+  pGeom.translate(0, 0, -0.575);
+  pGeom.computeVertexNormals();
+  return pGeom;
 }
 
 function buildCreatureRig(def: CreatureDef, realistic: boolean): BuiltCreature {
@@ -90,30 +159,30 @@ function buildCreatureRig(def: CreatureDef, realistic: boolean): BuiltCreature {
   const scale = 15.5 / Math.max(vw, vh);
   const toWorld = ([x, y]: P, z = 0): THREE.Vector3 => new THREE.Vector3((x - cx) * scale, (y - cy) * scale, z);
 
+  const articParams: string[] = [];
+  if (vis.mouth) articParams.push(vis.mouth.param);
+  if (vis.inflate && !articParams.includes(vis.inflate.param)) articParams.push(vis.inflate.param);
+  if (vis.trunkLift && !articParams.includes(vis.trunkLift.param)) articParams.push(vis.trunkLift.param);
+  if (vis.stretch && !articParams.includes(vis.stretch.param)) articParams.push(vis.stretch.param);
+
+  const smoothArtic: Record<string, number> = {};
+  const lastArtic: Record<string, number> = {};
+  for (const key of articParams) {
+    const pd = def.params.find((p) => p.key === key);
+    const norm = pd && pd.max > pd.min ? (pd.default - pd.min) / (pd.max - pd.min) : 0;
+    smoothArtic[key] = norm;
+    lastArtic[key] = norm;
+  }
+
+  const initArt = articulateVisual(vis, (k) => smoothArtic[k] ?? 0);
+
   const group = new THREE.Group();
-  const geoms: THREE.BufferGeometry[] = [];
+  const staticGeoms: THREE.BufferGeometry[] = [];
   const mats: THREE.Material[] = [];
 
-  // 1. Sculpted 3D translucent body shell
-  const smoothPts = smoothClosed(vis.silhouette, 6).map((p) => toWorld(p));
-  const bodyShape = new THREE.Shape();
-  smoothPts.forEach((p, idx) => {
-    if (idx === 0) bodyShape.moveTo(p.x, p.y);
-    else bodyShape.lineTo(p.x, p.y);
-  });
-  bodyShape.closePath();
-
-  const bodyGeom = new THREE.ExtrudeGeometry(bodyShape, {
-    depth: 2.0,
-    bevelEnabled: true,
-    bevelThickness: 1.35,
-    bevelSize: 0.52,
-    bevelSegments: 7,
-    curveSegments: 24,
-  });
-  bodyGeom.translate(0, 0, -1.0);
-  bodyGeom.computeVertexNormals();
-  geoms.push(bodyGeom);
+  // 1. Sculpted 3D translucent body shell (dynamically articulated when jaw/sac/trunk moves)
+  const smoothPts = smoothClosed(initArt.silhouette, 6).map((p) => toWorld(p));
+  const initBody = makeBodyGeoms(smoothPts, realistic);
 
   const bodyMat = realistic
     ? new THREE.MeshPhysicalMaterial({
@@ -135,32 +204,29 @@ function buildCreatureRig(def: CreatureDef, realistic: boolean): BuiltCreature {
         depthWrite: false,
       });
   mats.push(bodyMat);
-  const bodyMesh = new THREE.Mesh(bodyGeom, bodyMat);
+  const bodyMesh = new THREE.Mesh(initBody.bodyGeom, bodyMat);
   group.add(bodyMesh);
 
-  if (realistic) {
-    // Crisp silhouette contour loop so the profile reads instantly from every angle
-    const linePts = smoothPts.map((p) => new THREE.Vector3(p.x, p.y, 0));
-    linePts.push(linePts[0].clone());
-    const outlineGeom = new THREE.BufferGeometry().setFromPoints(linePts);
+  let outlineLine: THREE.Line | null = null;
+  let edgesSegs: THREE.LineSegments | null = null;
+  if (realistic && initBody.outlineGeom) {
     const outlineMat = new THREE.LineBasicMaterial({
       color: 0xff8ea0,
       transparent: true,
       opacity: 0.28,
     });
-    geoms.push(outlineGeom);
     mats.push(outlineMat);
-    group.add(new THREE.Line(outlineGeom, outlineMat));
-  } else {
-    const edgesGeom = new THREE.EdgesGeometry(bodyGeom, 24);
+    outlineLine = new THREE.Line(initBody.outlineGeom, outlineMat);
+    group.add(outlineLine);
+  } else if (initBody.edgesGeom) {
     const edgesMat = new THREE.LineBasicMaterial({
       color: 0x4fb6f2,
       transparent: true,
       opacity: 0.62,
     });
-    geoms.push(edgesGeom);
     mats.push(edgesMat);
-    group.add(new THREE.LineSegments(edgesGeom, edgesMat));
+    edgesSegs = new THREE.LineSegments(initBody.edgesGeom, edgesMat);
+    group.add(edgesSegs);
   }
 
   // 2. 3D anatomical detail parts (eyes as bilateral glossy spheres, tissues/antlers/sacs as soft extrusions)
@@ -173,11 +239,12 @@ function buildCreatureRig(def: CreatureDef, realistic: boolean): BuiltCreature {
     clearcoat: 1.0,
     clearcoatRoughness: 0.08,
   });
-  geoms.push(eyeGeom);
+  staticGeoms.push(eyeGeom);
   mats.push(eyeMat);
 
-  for (const part of vis.parts ?? []) {
-    if (part.pts.length < 3) continue;
+  const partRigs: PartMeshRig[] = [];
+  initArt.parts.forEach((part, partIdx) => {
+    if (part.pts.length < 3) return;
     if (part.shade <= 0.25) {
       let sx = 0, sy = 0;
       for (const p of part.pts) {
@@ -194,21 +261,7 @@ function buildCreatureRig(def: CreatureDef, realistic: boolean): BuiltCreature {
       group.add(eyeR, eyeL);
     } else {
       const pSmooth = smoothClosed(part.pts, 4).map((p) => toWorld(p));
-      const pShape = new THREE.Shape();
-      pSmooth.forEach((p, idx) => {
-        if (idx === 0) pShape.moveTo(p.x, p.y);
-        else pShape.lineTo(p.x, p.y);
-      });
-      pShape.closePath();
-      const pGeom = new THREE.ExtrudeGeometry(pShape, {
-        depth: 1.15,
-        bevelEnabled: true,
-        bevelThickness: 0.45,
-        bevelSize: 0.16,
-        bevelSegments: 4,
-      });
-      pGeom.translate(0, 0, -0.575);
-      pGeom.computeVertexNormals();
+      const pGeom = makePartGeom(pSmooth);
       const pMat = new THREE.MeshPhysicalMaterial({
         color: realistic ? 0xd9927a : 0x3b82b8,
         emissive: realistic ? 0x2a1410 : 0x0b2238,
@@ -218,11 +271,12 @@ function buildCreatureRig(def: CreatureDef, realistic: boolean): BuiltCreature {
         opacity: realistic ? 0.38 : 0.42,
         depthWrite: false,
       });
-      geoms.push(pGeom);
       mats.push(pMat);
-      group.add(new THREE.Mesh(pGeom, pMat));
+      const pMesh = new THREE.Mesh(pGeom, pMat);
+      group.add(pMesh);
+      partRigs.push({ partIdx, mesh: pMesh });
     }
-  }
+  });
 
   // 3. Dynamic 3D FDTD airway tubes
   const basePreview = previewTelemetry(def);
@@ -237,7 +291,7 @@ function buildCreatureRig(def: CreatureDef, realistic: boolean): BuiltCreature {
   });
   mats.push(tubeMat);
 
-  for (const tg of vis.tubes) {
+  for (const tg of initArt.tubes) {
     const zOff = tg.tube === "bronchusL" ? -0.58 : tg.tube === "bronchusR" ? 0.58 : 0;
     const ctrl = tg.path.map((p) => toWorld(p, zOff));
     const curve = new THREE.CatmullRomCurve3(ctrl.length >= 2 ? ctrl : [ctrl[0], ctrl[0].clone().add(new THREE.Vector3(0.5, 0, 0))]);
@@ -267,7 +321,7 @@ function buildCreatureRig(def: CreatureDef, realistic: boolean): BuiltCreature {
     tGeom.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
     tGeom.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     tGeom.setIndex(indices);
-    geoms.push(tGeom);
+    staticGeoms.push(tGeom);
     const tMesh = new THREE.Mesh(tGeom, tubeMat);
     group.add(tMesh);
 
@@ -289,10 +343,10 @@ function buildCreatureRig(def: CreatureDef, realistic: boolean): BuiltCreature {
   // 4. Live 3D sound sources (syrinx, larynx, trunk valve, whistle)
   const coreGeom = new THREE.SphereGeometry(0.32, 18, 14);
   const pulseGeom = new THREE.TorusGeometry(0.55, 0.045, 10, 32);
-  geoms.push(coreGeom, pulseGeom);
+  staticGeoms.push(coreGeom, pulseGeom);
 
   const sources: SourceRig[] = [];
-  (vis.sources ?? []).forEach((s, i) => {
+  initArt.sources.forEach((s, i) => {
     const colHex = SLOTS[i % SLOTS.length];
     const zOff = s.key === "left" ? -0.58 : s.key === "right" ? 0.58 : 0;
     const pos = toWorld(s.at, zOff);
@@ -332,7 +386,7 @@ function buildCreatureRig(def: CreatureDef, realistic: boolean): BuiltCreature {
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  geoms.push(flowGeom);
+  staticGeoms.push(flowGeom);
   mats.push(flowMat);
   const flow = new THREE.Points(flowGeom, flowMat);
   group.add(flow);
@@ -345,17 +399,100 @@ function buildCreatureRig(def: CreatureDef, realistic: boolean): BuiltCreature {
     angle: i * 2.39996,
   }));
 
+  const updateArticulation = (rawParam: (key: string) => number, dt: number) => {
+    if (articParams.length === 0) return;
+    const alpha = 1 - Math.exp(-Math.max(0.001, dt) / 0.032);
+    let dirty = false;
+    for (const key of articParams) {
+      const pd = def.params.find((p) => p.key === key);
+      const raw = rawParam(key);
+      const norm = pd && pd.max > pd.min ? (raw - pd.min) / (pd.max - pd.min) : raw;
+      const next = smoothArtic[key] + alpha * (norm - smoothArtic[key]);
+      smoothArtic[key] = next;
+      if (Math.abs(next - lastArtic[key]) > 0.012) dirty = true;
+    }
+    if (!dirty) return;
+    for (const key of articParams) lastArtic[key] = smoothArtic[key];
+
+    const art = articulateVisual(vis, (k) => smoothArtic[k] ?? 0);
+
+    // Rebuild sculpted 3D body shell & contour with live jaw/beak/sac/trunk pose (dispose previous synchronously!)
+    const nextPts = smoothClosed(art.silhouette, 6).map((p) => toWorld(p));
+    const nextBody = makeBodyGeoms(nextPts, realistic);
+    bodyMesh.geometry.dispose();
+    bodyMesh.geometry = nextBody.bodyGeom;
+    if (outlineLine && nextBody.outlineGeom) {
+      outlineLine.geometry.dispose();
+      outlineLine.geometry = nextBody.outlineGeom;
+    }
+    if (edgesSegs && nextBody.edgesGeom) {
+      edgesSegs.geometry.dispose();
+      edgesSegs.geometry = nextBody.edgesGeom;
+    }
+
+    // Update articulated anatomical part meshes (e.g. bullfrog gular sac, elk stretched pharynx)
+    const dynPartIdx = vis.inflate?.partIdx ?? vis.stretch?.partIdx;
+    if (dynPartIdx !== undefined) {
+      const pr = partRigs.find((r) => r.partIdx === dynPartIdx);
+      const ap = art.parts[dynPartIdx];
+      if (pr && ap && ap.pts.length >= 3) {
+        const nextP = makePartGeom(smoothClosed(ap.pts, 4).map((p) => toWorld(p)));
+        pr.mesh.geometry.dispose();
+        pr.mesh.geometry = nextP;
+      }
+    }
+
+    // Update articulated 3D airway tube curves & Frenet frames
+    for (const at of art.tubes) {
+      const tr = tubes.find((t) => t.tube === at.tube);
+      if (!tr) continue;
+      const zOff = at.tube === "bronchusL" ? -0.58 : at.tube === "bronchusR" ? 0.58 : 0;
+      const ctrl = at.path.map((p) => toWorld(p, zOff));
+      tr.curve = new THREE.CatmullRomCurve3(ctrl.length >= 2 ? ctrl : [ctrl[0], ctrl[0].clone().add(new THREE.Vector3(0.5, 0, 0))]);
+      const frames = tr.curve.computeFrenetFrames(tr.nRings - 1, false);
+      for (let i = 0; i < tr.nRings; i++) tr.centers[i].copy(tr.curve.getPointAt(i / (tr.nRings - 1)));
+      tr.normals = frames.normals;
+      tr.binormals = frames.binormals;
+      tr.mid.copy(tr.curve.getPointAt(0.5));
+    }
+
+    // Update articulated 3D sound sources (e.g. elk descending larynx)
+    for (const asrc of art.sources) {
+      const sr = sources.find((s) => s.key === asrc.key);
+      if (!sr) continue;
+      const zOff = asrc.key === "left" ? -0.58 : asrc.key === "right" ? 0.58 : 0;
+      sr.pos.copy(toWorld(asrc.at, zOff));
+      sr.core.position.copy(sr.pos);
+      for (const rm of sr.rings) rm.position.copy(sr.pos);
+    }
+  };
+
   return {
     def,
+    realistic,
     scale,
+    cx,
+    cy,
     exaggerate: vis.tubeScale ?? 1.6,
     group,
+    bodyMesh,
+    outlineLine,
+    edgesSegs,
+    partRigs,
     tubes,
     sources,
     flow,
     flowSeeds,
+    articParams,
+    smoothArtic,
+    lastArtic,
+    updateArticulation,
     dispose: () => {
-      for (const g of geoms) g.dispose();
+      bodyMesh.geometry.dispose();
+      outlineLine?.geometry.dispose();
+      edgesSegs?.geometry.dispose();
+      for (const pr of partRigs) pr.mesh.geometry.dispose();
+      for (const g of staticGeoms) g.dispose();
       for (const m of mats) m.dispose();
     },
   };
@@ -506,6 +643,12 @@ export function CreatureView3D() {
         const live = liveTelemetry(rig.def.id);
         const tele = live ?? previewTelemetry(rig.def, st.cparams[rig.def.id]);
         const active = Boolean(live && (live.call || live.gate > 0.05 || live.outRms > 0.005));
+
+        // Real-time 3D jaw/beak opening, vocal-sac inflation, trunk lift, and larynx descent
+        rig.updateArticulation((key) => {
+          const pd = rig.def.params.find((p) => p.key === key);
+          return live ? (live.params[key] ?? pd?.default ?? 0) : (st.cparams[rig.def.id]?.[key] ?? pd?.default ?? 0);
+        }, dt);
 
         // Update 3D airway tube radii & acoustic pressure heatmap colors
         for (const tr of rig.tubes) {

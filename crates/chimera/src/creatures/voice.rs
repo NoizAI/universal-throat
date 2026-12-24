@@ -160,6 +160,7 @@ impl CreatureVoice {
         }
         let rms_acc: Vec<Vec<f64>> = sim.tubes().iter().map(|(_, t)| vec![0.0; t.n]).collect();
         let max_keys = def.calls.iter().map(|c| c.plan.keys.len()).max().unwrap_or(0);
+        let dc_hz = sim.dc_block_hz();
         let mut v = CreatureVoice {
             def,
             fs_out,
@@ -180,7 +181,7 @@ impl CreatureVoice {
             ctrl_counter: 0,
             dc_x: 0.0,
             dc_y: 0.0,
-            dc_coef: exp((-2.0 * PI * 12.0) / fs_out),
+            dc_coef: exp((-2.0 * PI * dc_hz) / fs_out),
             out_acc: 0.0,
             out_count: 0,
             mean_acc: rms_acc.clone(),

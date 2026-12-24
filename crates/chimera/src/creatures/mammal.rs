@@ -43,6 +43,8 @@ pub struct MammalAirway {
     pub glottis: usize,
     /// the velum port (TS: −1 without a nasal tube)
     pub velum: Option<usize>,
+    pub oral_rad: usize,
+    pub nasal_rad: Option<usize>,
     pub glottis_src: ParametricGlottis,
     pub phar_area: Vec<f64>,
     pub oral_area: Vec<f64>,
@@ -61,15 +63,17 @@ pub fn mammal_airway(fs: f64, s: MammalSpec, extra: impl FnOnce(&mut AirwayNetwo
     let glottis = net.add_port(trachea.last_node(), pharynx.first_node(), PortSpec::new(0.0, 0.4).kinetic(0.37, 1.0).slit(sqrt(s.trachea.1) * 0.9));
     net.connect(pharynx.last_node(), oral.first_node());
     let velum = nasal.map(|nasal| net.add_port(pharynx.last_node(), nasal.first_node(), PortSpec::new(0.0, 1.0).kinetic(0.3, 0.8)));
-    net.add_radiation(oral.last_node());
-    if let Some(nasal) = nasal
+    let oral_rad = net.add_radiation(oral.last_node());
+    let nasal_rad = if let Some(nasal) = nasal
         && s.nasal_radiates != Some(false)
     {
-        net.add_radiation(nasal.last_node());
-    }
+        Some(net.add_radiation(nasal.last_node()))
+    } else {
+        None
+    };
     extra(&mut net, &MammalTubes { trachea, pharynx, oral, nasal });
     net.finalize();
-    MammalAirway { net, trachea, pharynx, oral, nasal, lungs: lung_node, glottis, velum, glottis_src: ParametricGlottis::new(fs), phar_area: vec![0.0; pharynx.n], oral_area: vec![0.0; oral.n] }
+    MammalAirway { net, trachea, pharynx, oral, nasal, lungs: lung_node, glottis, velum, oral_rad, nasal_rad, glottis_src: ParametricGlottis::new(fs), phar_area: vec![0.0; pharynx.n], oral_area: vec![0.0; oral.n] }
 }
 
 /// Register turbulence sources: aspiration at the glottis (hiss, breathiness) and the narrowest

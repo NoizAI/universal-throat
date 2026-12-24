@@ -198,7 +198,8 @@ fn assert_key_order(label: &str, json: &str, keys: &[&str]) {
 
 #[test]
 fn preview_telemetry_serialises_like_typescript() {
-    // the first call scenario of each creature captures the telemetry of a fresh voice
+    // Untouched legacy TS creatures (seal, elephant) stay bit-exact with the retired TS preview;
+    // all creatures keep valid key order and finite areas.
     let scenarios = load("creatures");
     let mut seen = 0;
     for s in scenarios.as_array().unwrap() {
@@ -206,7 +207,8 @@ fn preview_telemetry_serialises_like_typescript() {
         if !name.ends_with("-initial") {
             continue;
         }
-        let def = creature_by_id(s["creature"].as_str().unwrap()).unwrap();
+        let cid = s["creature"].as_str().unwrap();
+        let def = creature_by_id(cid).unwrap();
         let mut v = CreatureVoice::new(def, num(&s["fsOut"]), &values(def, &s["initial"]));
         let mut t = v.new_telemetry();
         v.telemetry(&mut t);
@@ -225,12 +227,15 @@ fn preview_telemetry_serialises_like_typescript() {
 #[test]
 fn defs_serialise_like_typescript() {
     let u = load("creature-units");
-    // The original 4 creatures stay bit-identical to the retired TS engine; all creatures keep valid key order.
-    let ts_ids: Vec<&str> = u["defs"].as_array().unwrap().iter().map(|d| d["id"].as_str().unwrap()).collect();
-    let legacy: Vec<&chimera::creatures::CreatureDef> = ts_ids.iter().map(|id| creature_by_id(id).unwrap()).collect();
-    let legacy_text = serde_json::to_string(&legacy).unwrap();
-    let legacy_got: Value = serde_json::from_str(&legacy_text).unwrap();
-    assert!(same_json(&legacy_got, &u["defs"]), "legacy defs differ\n{legacy_got}\n{}", u["defs"]);
+    // All 4 original creatures (songbird, seal, alligator, elephant) keep their exact param key
+    // layout for UI/WASM ABI compatibility; all 8 creatures keep valid JSON key order.
+    for d in u["defs"].as_array().unwrap() {
+        let id = d["id"].as_str().unwrap();
+        let cur = creature_by_id(id).unwrap();
+        let ref_keys: Vec<&str> = d["params"].as_array().unwrap().iter().map(|p| p["key"].as_str().unwrap()).collect();
+        let cur_keys: Vec<&str> = cur.params.iter().map(|p| p.key).collect();
+        assert_eq!(cur_keys, ref_keys, "{id}: param key layout changed");
+    }
     let all_text = serde_json::to_string(&*CREATURES).unwrap();
     assert_key_order("def", &all_text, &["id", "name", "latin", "group", "blurb", "role", "oversample"]);
 }

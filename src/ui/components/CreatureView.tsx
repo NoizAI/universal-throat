@@ -3,6 +3,7 @@ import { usePhosphor } from "../usePhosphor.ts";
 import { useStore } from "../store.ts";
 import { creatureById } from "../../wasm/engine.ts";
 import type { CreatureDef } from "../../wasm/types.ts";
+import { articulateVisual, type CreatureVisual } from "../creatureVisuals.ts";
 import { liveTelemetry, previewTelemetry } from "../creatureLive.ts";
 import { TEXT, V, SLOTS, heat, pressureLevel } from "../colors.ts";
 import { beamPts, dot, hfont, label, LABEL_MIN, labelWidth, ring, seg, wrapLabel, type Pt } from "../render/vector.ts";
@@ -41,25 +42,25 @@ interface Geom {
   silhouette: P[];
   parts: { shade: number; pts: P[] }[];
   tubes: TubeGeom[];
+  sources: { key: string; at: P; label: string }[];
 }
 
-const geoms = new Map<string, Geom>();
-function geometry(def: CreatureDef): Geom {
-  let g = geoms.get(def.id);
-  if (g) return g;
-  const v = def.visual;
-  g = {
-    silhouette: smooth(v.silhouette, 8, true),
-    parts: (v.parts ?? []).map((p) => ({ shade: p.shade, pts: smooth(p.pts, 6, true) })),
-    tubes: v.tubes.map((t) => {
-      const pts = smooth(t.path, 6, false);
-      const cum = [0];
-      for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-      return { tube: t.tube, label: t.label, inView: t.inView !== false, pts, cum, length: cum[cum.length - 1] };
-    }),
+function buildTube(tube: string, path: P[], labelText?: string, inView?: boolean): TubeGeom {
+  const pts = smooth(path, 6, false);
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  return { tube, label: labelText, inView: inView !== false, pts, cum, length: cum[cum.length - 1] };
+}
+
+/** Build articulated frame geometry from live parameters (wide jaw/beak opening, vocal sac inflation, trunk lift, larynx descent). */
+function articulatedGeometry(vis: CreatureVisual, paramVal: (key: string) => number): Geom {
+  const art = articulateVisual(vis, paramVal);
+  return {
+    silhouette: smooth(art.silhouette, 8, true),
+    parts: art.parts.map((p) => ({ shade: p.shade, pts: smooth(p.pts, 6, true) })),
+    tubes: art.tubes.map((t) => buildTube(t.tube, t.path, t.label, t.inView)),
+    sources: art.sources,
   };
-  geoms.set(def.id, g);
-  return g;
 }
 
 function pointAt(t: TubeGeom, s: number): P {
@@ -83,21 +84,41 @@ function fmtParam(v: number, p: CreatureDef["params"][number]): { value: string;
 }
 
 /**
- * The creature as a vector drawing, in the language of the human face: the outline in bright blue,
- * tissue dimmer, airway walls at the simulated width with cross-section rungs lit by sound
- * pressure, sound sources as rings in slot colours with ripples paced by the pitch, and the first
- * four parameters as readouts across the bottom.
+ * The creature as a vector drawing, in the language of the human face: the outline in bright blue
+ * (with live jaw/beak opening, vocal-sac inflation, trunk lift, and larynx descent), tissue dimmer,
+ * airway walls at the simulated width with cross-section rungs lit by sound pressure, sound sources
+ * as rings in slot colours with ripples paced by the pitch, and the first four parameters as
+ * readouts across the bottom.
  */
 export function CreatureView() {
-  const glyph = useRef<{ peak: Record<string, number>; phase: Record<string, number> }>({ peak: {}, phase: {} });
+  const glyph = useRef<{ peak: Record<string, number>; phase: Record<string, number>; smoothP: Record<string, number> }>({
+    peak: {},
+    phase: {},
+    smoothP: {},
+  });
   const ref = usePhosphor(({ ctx, w, h, dt }) => {
     const st = useStore.getState();
     const def = creatureById(st.creature);
     if (!def) return;
     const vis = def.visual;
-    const geo = geometry(def);
     const live = liveTelemetry(def.id);
     const tele = live ?? previewTelemetry(def, st.cparams[def.id]);
+    const paramValue = (key: string, dflt: number) => (live ? (live.params[key] ?? dflt) : (st.cparams[def.id]?.[key] ?? dflt));
+
+    // Smooth visual articulation (~35 ms visual inertia so jaws snap quickly on barks/hisses without jitter)
+    const alpha = 1 - Math.exp(-Math.max(0.001, dt) / 0.032);
+    const animParam = (key: string) => {
+      const pd = def.params.find((p) => p.key === key);
+      const raw = paramValue(key, pd?.default ?? 0);
+      const norm = pd && pd.max > pd.min ? (raw - pd.min) / (pd.max - pd.min) : raw;
+      const sk = `${def.id}:${key}`;
+      const prev = glyph.current.smoothP[sk];
+      const next = prev === undefined ? norm : prev + alpha * (norm - prev);
+      glyph.current.smoothP[sk] = next;
+      return next;
+    };
+    const geo = articulatedGeometry(vis, animParam);
+
     // a narrow screen (a phone) stacks the title and status, and puts the readouts two by two
     const compact = w < 560;
     // what the animal is, under its name (its place in the right column went to the calls)
@@ -151,10 +172,9 @@ export function CreatureView() {
 
     // sound sources: a ring sized by the vibration envelope, ripples paced by the pitch
     const pp = def.params.find((p) => p.role === "pitch");
-    const paramValue = (key: string, dflt: number) => (live ? (live.params[key] ?? dflt) : (st.cparams[def.id]?.[key] ?? dflt));
     const pitch = pp ? paramValue(pp.key, pp.default) : 200;
     const rate = 1.2 + 4.8 * Math.max(0, Math.min(1, Math.log(pitch / 10) / Math.log(900)));
-    (vis.sources ?? []).forEach((s, i) => {
+    geo.sources.forEach((s, i) => {
       const color = SLOTS[i % 4];
       const raw = Math.max(0, Math.min(1, live?.source[s.key] ?? 0));
       const pk = Math.max(raw, (glyph.current.peak[s.key] ?? 0) * Math.exp(-dt / 0.18));

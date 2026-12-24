@@ -48,7 +48,7 @@ Modern TTS treats voice as a statistical distribution over waveforms or discrete
 | **Singing** | Lyrics + MIDI across EN, TR, FI, KO, JA, RU · 100% pure-FDTD (cavity bypassed) |
 | **Beatbox** | Kick, snare, hi-hat, lip bass & inward snare from pure closures and lip reeds |
 | **3D Studio & DAW** | Dark `中文 / EN / 日本語` 3D CT Studio, Vocal Age slider, Web MIDI, CLAP / VST3 / AU plugin |
-| **Cross-Species** | Continuous `BodyMix` + dual-voice songbird syrinx, Weddell seal, alligator & elephant |
+| **Cross-Species** | Continuous `BodyMix` + 8 pure-FDTD species: songbird, cat, alligator, elephant, wolf, bullfrog, elk & Weddell seal |
 
 ---
 
@@ -102,7 +102,7 @@ The FastAPI server (`tools/api-server/server.py`) automatically spawns a persist
 | `POST /v1/voices/clone` | Invert 2–15 s audio into an 87-dim `.voice.json` profile (+ optional native 24 kHz `CHCV8` adaptation) and register a reusable `voice_id` |
 | `POST /v1/audio/sing` | Physical singing synthesis from lyrics + MIDI `[note, beats]` pairs |
 | `POST /v1/audio/beatbox` | Articulatory beatbox synthesis from presets or custom beat notation |
-| `POST /v1/audio/creature` | Cross-species synthesis (`songbird`, `seal`, `alligator`, `elephant`) |
+| `POST /v1/audio/creature` | Cross-species synthesis (`songbird`, `seal`, `alligator`, `elephant`, `wolf`, `cat`, `elk`, `frog`) |
 
 ```bash
 # Pure-physical voice cloning (2–15 s reference audio -> 700 B anatomy profile + voice_id)
@@ -201,7 +201,7 @@ flowchart LR
     subgraph Engine["Universal Throat Core · Rust / WASM SIMD128 / WebGPU"]
         Plan["Gestural Score & Articulator Dynamics"]
         Anat["2D/3D Anatomical Geometry → Area Function"]
-        Src["Sources\nPlan-A Velvet / Birkholz–Titze Dynamic Zipper Glottis\nGardner–Mindlin Syrinx · Flow-Induced Valves"]
+        Src["Sources\nPlan-A Velvet / Birkholz–Titze Dynamic Zipper Glottis\nAsymmetric 4-Mass Larynx · Closed-Loop Syrinx · Flow Valves"]
         FDTD["Branched Staggered-Grid FDTD Airway\n96–192 kHz · Borda–Carnot · Kolmogorov Jet\nSoft Walls · 650 Hz Mucosa · Side Cavities"]
         Prop["Flanagan Lip Radiation + 3D Head Baffle + Trachea/Torso\nSpoken Mode: CHCV0008 (S1-V9 + RFM + Vocos-24k) + EMOF0001 + CHCL0003"]
     end

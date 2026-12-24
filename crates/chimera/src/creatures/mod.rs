@@ -1,5 +1,6 @@
 //! Non-human creatures: their airways, sources, playable parameters and calls.
 pub mod alligator;
+pub mod asym_glottis;
 pub mod build;
 pub mod cat;
 pub mod elephant;
