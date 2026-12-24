@@ -6,8 +6,8 @@
 
 ### *别人在预测 Token，我们直接模拟舌头与声道。*
 
-**[babysor/MockingBird](https://github.com/babysor/MockingBird)（36k+ ⭐）官方 v2 重生之作** — 基于 **Rust、WASM SIMD128 与 WebGPU** 构建的第一性原理物理声道引擎：支持中文、英文、日文与 IPA 说话、5 种情绪表达、纯物理唱歌、Beatbox、**浏览器端 5 秒零后端声音克隆（压缩为 ~700 字节 `.voice.json`，零 Python 服务器）**，并可在年龄、情绪与 **8 种纯物理动物物种**间自由变形。  
-**零音频采样，浏览器 100% 离线运行。**
+**[babysor/MockingBird](https://github.com/babysor/MockingBird)（36k+ ⭐）五年重生之作** — 在浏览器里实时呼吸的 **3D 物理声道**（Rust + WASM SIMD128 + WebGPU）。  
+**零安装、零 Python、零录音采样**：打开网页即可 **5 秒离线克隆声音**、像捏脸一样重塑声道解剖，实时说中 / 英 / 日文、带情绪演绎、纯物理唱歌、Beatbox，甚至化身为鸣禽、海豹、狼与大象等 **8 种生灵**。
 
 <br />
 
@@ -44,14 +44,14 @@ https://github.com/user-attachments/assets/0dcaf5da-1e54-4163-acec-140ee6b653b7
 <a id="mockingbird-v2"></a>
 ## 致 MockingBird 老用户：从 v1（2021）到 v2（2026）
 
-2021 年，**[MockingBird](https://github.com/babysor/MockingBird)** 把“5 秒克隆中文声音”带给了 36k+ 开发者，但旧版 SV2TTS（PyTorch 1.9 + Tacotron2 + WaveRNN/HiFi-GAN）早已受限于陈旧依赖、环境地狱与黑盒声码器天花板，因此停止了常规维护。
+五年前，**[MockingBird（拟声鸟）](https://github.com/babysor/MockingBird)** 隔着黑盒临摹人声的影子——背着 PyTorch 1.9 与繁琐的 CUDA 环境，把“5 秒克隆中文声音”带给了 36k+ 开发者。
 
-五年后的今天，我们没有给旧代码打补丁，而是用全新的底层范式重启了“拟声鸟”——不再靠黑盒神经网络堆砌波形，而是用第一性原理直接造出一个**真实发声器官**（连同**鸣禽双声道鸣管 Syrinx**）。打开网页就能零安装完成 **WebGPU 声音克隆**，把你的声道几何压成 **700 字节的 `.voice.json`**，开口说中/英/日文、唱歌、Beatbox、甚至化身为鸣禽、海豹和大象。
+五年后，我们没有给旧时代打补丁，而是借 **Universal Throat** 为它长出了真正的喉咙：不再靠神经网络拼凑波形，而是从肺部、声门、软组织声道壁、舌位与唇形出发，用流体力学在浏览器里实时吹出空气的震动——连同**鸣禽的双声道鸣管（Syrinx）**，终于让它名副其实。
 
 | 对比维度 | MockingBird v1 (2021) | **MockingBird v2 · Universal Throat (2026)** |
 | :--- | :--- | :--- |
 | **底层架构** | PyTorch SV2TTS（GE2E + Tacotron2 + WaveRNN / HiFi-GAN） | 第一性原理 96–192 kHz FDTD 物理声道 + WebGPU 声学腔体 |
-| **声音克隆** | 256 维黑盒说话人向量（d-vector） | **87 维 `.voice.json`（~700 B）** 物理声道参数 · **浏览器端 WebGPU 直跑**（INT8 ECAPA2） |
+| **声音克隆** | 256 维黑盒说话人向量（d-vector） | **87 维可编辑声道配方 `.voice.json`（约 700 字节）** · **浏览器端 WebGPU 直跑** |
 | **安装与运行** | 旧版 Python / PyTorch 1.9 / CUDA 环境地狱 | **浏览器打开即用**（100% 离线 WebGPU / WASM）· Rust CLI · FastAPI · CLAP / VST3 / AU |
 | **模态与语言** | 仅限中文 TTS 与声音克隆 | 中 / 英 / 日 / 土 / 芬 & IPA 说话 · 5 种情绪 · 唱歌 · Beatbox · 3D CT 解剖 · **8 种纯物理动物** |
 | **音质与体量** | 16–22 kHz 旧声码器、依赖庞大权重 | **48 kHz 录音棚空气感** · **音频线程 0 分配** · **英文离线总资源 54.6 MB** |
@@ -73,7 +73,7 @@ https://github.com/user-attachments/assets/0dcaf5da-1e54-4163-acec-140ee6b653b7
 | 模态 | 核心能力 |
 | :--- | :--- |
 | **说话（Speech）** | EN / ZH / JA / TR / FI 与任意 IPA · 5 种情绪（`0–150%` 强度）· 48 kHz WebGPU / WASM 离线运行 |
-| **声音克隆（Voice Cloning）** | 5–15 秒音频 → **87 维 `.voice.json`（~700 B）** 物理声道解剖参数 —— **100% 浏览器端 WebGPU 运行**（INT8 ECAPA2，零 Python 服务器），另可选本地 24 kHz `CHCV8` 精调 |
+| **声音克隆（Voice Cloning）** | 5–15 秒音频 → **87 维 `.voice.json`（约 700 字节）** 物理声道解剖配方 —— **100% 浏览器端 WebGPU 运行**（INT8 ECAPA2，零 Python 服务器），另可选本地 24 kHz `CHCV8` 精调 |
 | **唱歌（Singing）** | 歌词 + MIDI 旋律（EN / TR / FI / KO / JA / RU）· 100% 纯物理 FDTD（完全旁路声学腔体） |
 | **Beatbox** | 底鼓、军鼓、踩镲、唇贝斯与内吸军鼓 —— 全部由真实闭塞与唇簧物理生成 |
 | **3D Studio 与 DAW** | 暗色 `中文 / EN / 日本語` 3D CT 透明喉咙工作室、声龄（Vocal Age）滑块、Web MIDI、CLAP / VST3 / AU 插件 |

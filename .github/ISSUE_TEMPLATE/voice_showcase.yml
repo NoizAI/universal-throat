@@ -1,14 +1,14 @@
-name: "🎙️ Share a 700B .voice.json / 分享你的物理声线"
-description: "Share a cloned or sculpted ~700-byte physical vocal-tract profile (zero copyrighted audio!)."
+name: "🎙️ Share a Sculpted Voice (.voice.json) / 分享你捏出的物理声线"
+description: "Share a cloned or sculpted vocal-tract anatomy recipe (~700 bytes of geometry, zero recorded audio)."
 title: "[Voice]: "
 labels: ["voice-showcase"]
 body:
   - type: markdown
     attributes:
       value: |
-        Welcome to the **Voice Zoo / 物理声线共享区**!
-        Every `.voice.json` contains only **~700 bytes of pure physical vocal-tract geometry** (zero audio samples, zero copyrighted waveforms), so it's lightweight and safe to share with the community.
-        每个 `.voice.json` 只包含约 **700 字节的纯物理声道几何与声门参数**，不含任何音频采样，欢迎分享你克隆或捏出的有趣声线！
+        Welcome to the **Voice Shelf / 物理声线陈列室**!
+        Sculpt a throat like a character creator — every `.voice.json` is just a **~700-byte anatomy recipe** (tract length, soft-tissue walls, glottis dynamics) with zero recorded audio, so anyone can load it in the browser and make it speak or sing.
+        像捏脸一样捏喉咙——每个 `.voice.json` 只是一张约 **700 字节的纯物理声道解剖配方**，不含一毫秒录音，欢迎分享你克隆或捏出的有趣声线！
 
   - type: input
     id: voice_name

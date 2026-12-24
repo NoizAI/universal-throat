@@ -6,8 +6,8 @@
 
 ### *Where other models have tokens, it has a tongue.*
 
-The official **v2 successor to [MockingBird](https://github.com/babysor/MockingBird) (36k+ ⭐)** — a first-principles physical vocal tract in **Rust, WASM SIMD128 & WebGPU** that speaks English, Mandarin, Japanese & IPA, sings any melody, beatboxes, clones voices **100% browser-side on WebGPU** (INT8 ECAPA2, zero Python server) into **700 bytes**, and morphs across ages, emotions, and **8 pure-FDTD species**.  
-**Zero audio samples. 100% offline in your browser.**
+**[MockingBird](https://github.com/babysor/MockingBird) v2 (36k+ ⭐)** — a real-time 3D physical vocal tract in **Rust, WASM SIMD128 & WebGPU**.  
+Clone any voice in 5 seconds **right in your browser** (no Python, no server, no recorded samples), sculpt its anatomy like a character creator, speak EN / ZH / JA & IPA, sing, beatbox, and morph across ages, emotions, and **8 living species** — **100% offline**.
 
 <br />
 
@@ -48,7 +48,7 @@ Modern TTS treats voice as a statistical distribution over waveforms or discrete
 | Modality | What It Does |
 | :--- | :--- |
 | **Speech** | EN, ZH, JA, TR, FI & IPA · 5 emotions (`0–150%`) · 48 kHz WebGPU/WASM offline |
-| **Voice Cloning** | 5–15 s audio → **87-param `.voice.json` (~700 B)** physical anatomy — **100% browser-side on WebGPU** (INT8 ECAPA2, zero Python server), plus optional local 24 kHz `CHCV8` |
+| **Voice Cloning** | 5–15 s audio → **87-param `.voice.json` (~700 bytes)** physical anatomy — **100% browser-side on WebGPU** (INT8 ECAPA2, zero Python server), plus optional local 24 kHz `CHCV8` |
 | **Singing** | Lyrics + MIDI across EN, TR, FI, KO, JA, RU · 100% pure-FDTD (cavity bypassed) |
 | **Beatbox** | Kick, snare, hi-hat, lip bass & inward snare from pure closures and lip reeds |
 | **3D Studio & DAW** | Dark `中文 / EN / 日本語` 3D CT Studio, Vocal Age slider, Web MIDI, CLAP / VST3 / AU plugin |
@@ -59,12 +59,13 @@ Modern TTS treats voice as a statistical distribution over waveforms or discrete
 <a id="mockingbird-v2"></a>
 ## From MockingBird v1 to v2
 
-In 2021, **[MockingBird](https://github.com/babysor/MockingBird)** brought 5-second Mandarin voice cloning to 36k+ developers using PyTorch SV2TTS (GE2E + Tacotron2 + WaveRNN/HiFi-GAN). Five years later, **Universal Throat** is its full paradigm reboot — instead of approximating waveforms with a black-box neural pipeline, it simulates the **vocal organ itself** (including a two-voice avian syrinx) in real time with **Rust, WASM SIMD128 & WebGPU**.
+Five years ago, **[MockingBird](https://github.com/babysor/MockingBird)** learned to *mimic* a voice from the outside — tracing the shadow of speech through a black box, a fragile PyTorch 1.9 stack, and gigabytes of weights.  
+Today, **Universal Throat** gives it a real throat: lungs, vocal folds, a tongue, and even a two-voice avian syrinx breathing live in your browser.
 
 | Dimension | MockingBird v1 (2021) | **MockingBird v2 · Universal Throat (2026)** |
 | :--- | :--- | :--- |
 | **Architecture** | PyTorch SV2TTS (GE2E + Tacotron2 + WaveRNN / HiFi-GAN) | First-principles 96–192 kHz FDTD physical vocal tract + WebGPU acoustic cavity |
-| **Voice Cloning** | Black-box 256-dim speaker embedding | **87-param `.voice.json` (~700 B)** physical anatomy · **100% browser-side WebGPU** (INT8 ECAPA2) |
+| **Voice Cloning** | Black-box 256-dim speaker embedding | **87-param `.voice.json` (~700 bytes)** editable vocal-tract anatomy · **100% browser-side WebGPU** |
 | **Setup & Runtime** | Legacy Python / PyTorch 1.9 / CUDA environment | **Zero install in browser** (100% offline WebGPU/WASM) · Rust CLI · FastAPI · CLAP / VST3 / AU |
 | **Modalities & Languages** | Mandarin TTS / voice cloning only | EN, ZH, JA, TR, FI & IPA speech · 5 emotions · singing · beatbox · 3D CT anatomy · **8 pure-FDTD species** |
 | **Output & Footprint** | 16–22 kHz legacy vocoder, heavy Python checkpoints | **48 kHz studio air** · **0 B audio-thread alloc** · **54.6 MB total EN** offline assets |
