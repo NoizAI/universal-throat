@@ -5,7 +5,7 @@
 import { create } from "zustand";
 import { inPlugin } from "../audio/pluginBridge.ts";
 import type { BodyMix, Intonation, SpeechTuning, VoiceProfile } from "../wasm/types.ts";
-import { EnglishG2P, MandarinLexicon, applyEmotion, finnishPhrases, hasHan, hasKana, jaSeg, japanesePhrases, mandarinPhrases, planEnglishWithG384, planJapaneseNeural, planJapaneseWithProsodyJa, planMandarinNeural, planMandarinWithProsodyZh, planPhrases, prosodyUrlForPrecision, refineEnglishPhrases, tokenizeIpa, turkishPhrases, type Emotion, type Lang, type ModelPrecision, type Phrase, type Plan, type Segment } from "../wasm/engine.ts";
+import { EnglishG2P, MandarinLexicon, applyEmotion, finnishPhrases, hasHan, hasKana, jaSeg, japanesePhrases, mandarinPhrases, planEnglishWithG384, planJapaneseNeural, planJapaneseWithProsodyJa, planMandarinNeural, planMandarinWithProsodyZh, planPhrases, prosodyUrlForPrecision, refineEnglishPhrases, tokenizeIpa, turkishPhrases, voiceCloneModelUrl, type Emotion, type Lang, type ModelPrecision, type Phrase, type Plan, type Segment } from "../wasm/engine.ts";
 import { engine } from "../audio/AudioEngine.ts";
 import type { Gesture } from "../wasm/types.ts";
 import { ipaPhraseTexts } from "./skipped.ts";
@@ -462,9 +462,9 @@ export function speakPhrases(
     applyWordTuning && preset?.custom && preset.chcvVoiceId
       ? getSpeakerPackSync(preset.chcvVoiceId) ?? undefined
       : undefined;
-  const voiceCloneModelUrl =
+  const vcModelUrl =
     voiceClonePack && typeof window !== "undefined"
-      ? `${window.location.origin}/data/voice-clone.chvc.gz`
+      ? voiceCloneModelUrl()
       : undefined;
   const payload = {
     gestures: plan.gestures.map((g: Gesture) => ({ ...g, targets: { ...g.targets } })),
@@ -472,7 +472,7 @@ export function speakPhrases(
     end: plan.end,
     srcSpans: plan.srcSpans,
     cavitySpans: (useCjkCavity && !useNativeCjkCavity) ? [] : plan.cavitySpans,
-    ...(voiceClonePack ? { voiceClonePack, voiceCloneModelUrl } : {}),
+    ...(voiceClonePack ? { voiceClonePack, voiceCloneModelUrl: vcModelUrl } : {}),
   };
   const id = engine.scheduleSpeech ? engine.scheduleSpeech(payload) : engine.schedule(payload);
   const intonations = phrases.map((p) => p.intonation ?? "statement");

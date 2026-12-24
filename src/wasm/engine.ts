@@ -125,6 +125,13 @@ export function prosodyUrlForPrecision(precision: ModelPrecision): string {
   return precision === "f16" ? `${DATA_BASE}prosody-en-f16.chcf.gz` : `${DATA_BASE}prosody-en.chcf.gz`;
 }
 
+/** Resolved URL for the browser-side WebGPU voice-clone bundle (`voice-clone.chvc.gz`), honoring CDN `VITE_DATA_BASE`, `BASE_URL`, and content hash. */
+export function voiceCloneModelUrl(): string {
+  const versioned = versionedDataUrl(`${DATA_BASE}voice-clone.chvc.gz`);
+  if (/^https?:\/\//i.test(versioned)) return versioned;
+  return typeof window !== "undefined" ? new URL(versioned, window.location.origin).href : versioned;
+}
+
 export interface AssetDownloadState {
   active: boolean;
   phase: "idle" | "downloading" | "initializing";

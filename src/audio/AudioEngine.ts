@@ -4,6 +4,7 @@
  */
 import workletUrl from "../worklet/processor.ts?worker&url";
 import { chimeraModule } from "../wasm/chimera.ts";
+import { voiceCloneModelUrl } from "../wasm/engine.ts";
 import { inPlugin, ipc, sendToPlugin, setParam, volumeToDb } from "./pluginBridge.ts";
 import { SampleAnalyser, type Analyser } from "./sampleAnalyser.ts";
 import { preferPlaybackSession } from "./session.ts";
@@ -439,9 +440,7 @@ export class AudioEngine {
     if (!client) {
       throw new Error("Web Worker unavailable for local voice cloning");
     }
-    const modelUrl =
-      params.modelUrl ??
-      (typeof window !== "undefined" ? `${window.location.origin}/data/voice-clone.chvc.gz` : "/data/voice-clone.chvc.gz");
+    const modelUrl = params.modelUrl ?? voiceCloneModelUrl();
     return client.enrollVoiceClone({
       name: params.name,
       sexHint: params.sexHint,
