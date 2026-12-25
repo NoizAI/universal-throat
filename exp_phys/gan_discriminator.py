@@ -141,9 +141,17 @@ class MPDMRDDiscriminator(nn.Module):
 
 
 class CropDataset(Dataset):
-    def __init__(self, real_files: list[Path], fake_files: list[Path], train: bool = True, n_len: int | None = None):
+    def __init__(
+        self,
+        real_files: list[Path],
+        fake_files: list[Path],
+        train: bool = True,
+        n_len: int | None = None,
+        hard_fake_files: list[Path] | None = None,
+    ):
         self.real_files = real_files
         self.fake_files = fake_files
+        self.hard_fake_files = hard_fake_files or []
         self.train = train
         self.n_len = n_len or max(len(real_files), len(fake_files))
 
@@ -169,7 +177,10 @@ class CropDataset(Dataset):
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
         rng = random if self.train else random.Random(1000 + idx)
         rp = self.real_files[idx % len(self.real_files)]
-        fp = self.fake_files[idx % len(self.fake_files)]
+        if self.train and self.hard_fake_files and rng.random() < 0.5:
+            fp = self.hard_fake_files[rng.randrange(len(self.hard_fake_files))]
+        else:
+            fp = self.fake_files[idx % len(self.fake_files)]
         return torch.from_numpy(self._crop(rp, rng)), torch.from_numpy(self._crop(fp, rng))
 
 
@@ -210,10 +221,13 @@ class GANDiscScorer:
         xb = torch.from_numpy(np.stack(crops)).to(self.device)
         tot, mpd, mrd = self.model(xb)
         gl = float(tot.mean().item())
+        mpd_m = float(mpd.mean().item())
+        mrd_m = float(mrd.mean().item())
         return {
             "gan_logit": gl,
-            "mpd_logit": float(mpd.mean().item()),
-            "mrd_logit": float(mrd.mean().item()),
+            "mpd_logit": mpd_m,
+            "mrd_logit": mrd_m,
+            "gan_avg": 0.5 * (mpd_m + mrd_m),
             "gan_prob": float(1.0 / (1.0 + np.exp(-max(-20.0, min(20.0, gl))))),
         }
 
@@ -361,26 +375,192 @@ def cmd_prepare_data(args: argparse.Namespace) -> None:
     print(f"[DATA] DONE manifest={data_dir / 'manifest.json'}", flush=True)
 
 
+def _eval_disc_val(
+    model: MPDMRDDiscriminator,
+    va_r: list[Path],
+    va_f: list[Path],
+    dev: torch.device,
+) -> dict[str, float]:
+    model.eval()
+    with torch.no_grad():
+        rs, fs = [], []
+        rs_mpd, fs_mpd = [], []
+        rs_mrd, fs_mrd = [], []
+        for p in va_r[:80]:
+            x = load_24k_file(p)
+            if x.size < CROP_SAMPLES:
+                x = np.tile(x, (CROP_SAMPLES // max(1, x.size)) + 1)[:CROP_SAMPLES]
+            else:
+                s = (x.size - CROP_SAMPLES) // 2
+                x = x[s : s + CROP_SAMPLES]
+            t, m, r = model(torch.from_numpy(x).unsqueeze(0).to(dev))
+            rs.append(float(t.item()))
+            rs_mpd.append(float(m.item()))
+            rs_mrd.append(float(r.item()))
+        for p in va_f[:80]:
+            x = load_24k_file(p)
+            if x.size < CROP_SAMPLES:
+                x = np.tile(x, (CROP_SAMPLES // max(1, x.size)) + 1)[:CROP_SAMPLES]
+            else:
+                s = (x.size - CROP_SAMPLES) // 2
+                x = x[s : s + CROP_SAMPLES]
+            t, m, r = model(torch.from_numpy(x).unsqueeze(0).to(dev))
+            fs.append(float(t.item()))
+            fs_mpd.append(float(m.item()))
+            fs_mrd.append(float(r.item()))
+    return {
+        "val_auroc": _auroc(rs, fs),
+        "val_real": float(np.mean(rs)),
+        "val_fake": float(np.mean(fs)),
+        "val_mpd_gap": float(np.mean(rs_mpd) - np.mean(fs_mpd)),
+        "val_mrd_gap": float(np.mean(rs_mrd) - np.mean(fs_mrd)),
+        "val_mpd_real": float(np.mean(rs_mpd)),
+        "val_mpd_fake": float(np.mean(fs_mpd)),
+        "val_mrd_real": float(np.mean(rs_mrd)),
+        "val_mrd_fake": float(np.mean(fs_mrd)),
+    }
+
+
+def finetune_adversarial_disc(
+    base_ckpt: Path,
+    data_dir: Path,
+    hard_fake_dir: Path,
+    out_ckpt: Path,
+    device: str = "cuda:0",
+    epochs: int = 3,
+    lr: float = 5e-5,
+    r1_weight: float = 0.01,
+    batch_size: int = 16,
+) -> dict[str, float]:
+    """Online adversarial refresh: fine-tune D on LibriTTS-R real vs replay + newly found FDTD elites."""
+    manifest = json.loads((data_dir / "manifest.json").read_text())
+    tr_r = [Path(r["real_wav"]) for r in manifest if r["split"] == "train"]
+    tr_f = [Path(r["fake_wav"]) for r in manifest if r["split"] == "train"]
+    va_r = [Path(r["real_wav"]) for r in manifest if r["split"] == "val"]
+    va_f = [Path(r["fake_wav"]) for r in manifest if r["split"] == "val"]
+    hard_f = sorted(hard_fake_dir.glob("*.wav"))
+    if not hard_f:
+        raise ValueError(f"No hard fake WAVs found in {hard_fake_dir}")
+
+    dev = torch.device(device if (device == "cpu" or torch.cuda.is_available()) else "cpu")
+    model = MPDMRDDiscriminator().to(dev)
+    sd = torch.load(str(base_ckpt), map_location=dev, weights_only=True)
+    model.load_state_dict(sd["state_dict"] if "state_dict" in sd else sd)
+
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, betas=(0.5, 0.9), weight_decay=1e-4)
+    dl_tr = DataLoader(
+        CropDataset(tr_r, tr_f, train=True, hard_fake_files=hard_f),
+        batch_size=batch_size,
+        shuffle=True,
+        num_workers=2,
+        drop_last=True,
+    )
+
+    step = 0
+    for ep in range(1, epochs + 1):
+        model.train()
+        for xr, xf in dl_tr:
+            xr = xr.to(dev)
+            xf = xf.to(dev)
+            step += 1
+            use_r1 = (step % 8 == 0) and (r1_weight > 0.0)
+            if use_r1:
+                xr.requires_grad_(True)
+            dr, dr_mpd, dr_mrd = model(xr)
+            df, df_mpd, df_mrd = model(xf)
+            loss_mpd = F.relu(1.0 - dr_mpd).mean() + F.relu(1.0 + df_mpd).mean()
+            loss_mrd = F.relu(1.0 - dr_mrd).mean() + F.relu(1.0 + df_mrd).mean()
+            loss_d = 0.5 * (loss_mpd + loss_mrd)
+            if use_r1:
+                g = torch.autograd.grad(dr.sum(), xr, create_graph=True)[0]
+                loss_d = loss_d + 0.5 * r1_weight * g.pow(2).sum(dim=1).mean()
+            opt.zero_grad(set_to_none=True)
+            loss_d.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
+            opt.step()
+
+    val = _eval_disc_val(model, va_r, va_f, dev)
+    model.eval()
+    hard_scores = []
+    with torch.no_grad():
+        for p in hard_f[:64]:
+            x = load_24k_file(p)
+            if x.size < CROP_SAMPLES:
+                x = np.tile(x, (CROP_SAMPLES // max(1, x.size)) + 1)[:CROP_SAMPLES]
+            else:
+                s = (x.size - CROP_SAMPLES) // 2
+                x = x[s : s + CROP_SAMPLES]
+            _, m, r = model(torch.from_numpy(x).unsqueeze(0).to(dev))
+            hard_scores.append(float(0.5 * (m.item() + r.item())))
+    hard_avg = float(np.mean(hard_scores)) if hard_scores else 0.0
+
+    out_ckpt.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(
+        {
+            "state_dict": model.state_dict(),
+            "val_auroc": val["val_auroc"],
+            "val_real": val["val_real"],
+            "val_fake": val["val_fake"],
+            "val_mpd_gap": val["val_mpd_gap"],
+            "val_mrd_gap": val["val_mrd_gap"],
+            "hard_fake_logit": hard_avg,
+        },
+        str(out_ckpt),
+    )
+    print(
+        f"[GAN ADV-REFRESH] hard_fakes={len(hard_f)} ep={epochs} "
+        f"val_AUROC={val['val_auroc']:.4f} mpd_gap={val['val_mpd_gap']:+.3f} "
+        f"mrd_gap={val['val_mrd_gap']:+.3f} hard_fake_avg={hard_avg:+.3f} -> {out_ckpt}",
+        flush=True,
+    )
+    return {
+        "val_auroc": val["val_auroc"],
+        "val_mpd_gap": val["val_mpd_gap"],
+        "val_mrd_gap": val["val_mrd_gap"],
+        "hard_fake_logit": hard_avg,
+        "n_hard_fakes": len(hard_f),
+    }
+
+
 def cmd_train(args: argparse.Namespace) -> None:
     manifest = json.loads((args.data_dir / "manifest.json").read_text())
     tr_r = [Path(r["real_wav"]) for r in manifest if r["split"] == "train"]
     tr_f = [Path(r["fake_wav"]) for r in manifest if r["split"] == "train"]
     va_r = [Path(r["real_wav"]) for r in manifest if r["split"] == "val"]
     va_f = [Path(r["fake_wav"]) for r in manifest if r["split"] == "val"]
-    print(f"[GAN] train real={len(tr_r)} fake={len(tr_f)} | val real={len(va_r)} fake={len(va_f)}", flush=True)
+    hard_f = sorted(args.extra_fake_dir.glob("*.wav")) if args.extra_fake_dir else []
+    print(
+        f"[GAN] train real={len(tr_r)} fake={len(tr_f)} hard_fake={len(hard_f)} | val real={len(va_r)} fake={len(va_f)} "
+        f"| split_head={args.split_head_loss} r1_w={args.r1_weight}",
+        flush=True,
+    )
 
     dev = torch.device(args.device if torch.cuda.is_available() else "cpu")
     model = MPDMRDDiscriminator().to(dev)
+    if args.init_ckpt is not None:
+        sd = torch.load(str(args.init_ckpt), map_location=dev, weights_only=True)
+        model.load_state_dict(sd["state_dict"] if "state_dict" in sd else sd)
+        print(f"[GAN] Loaded init checkpoint: {args.init_ckpt}", flush=True)
     n_params = sum(p.numel() for p in model.parameters())
     print(f"[GAN] MPD+MRD params={n_params/1e6:.2f}M on {dev}", flush=True)
 
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, betas=(0.5, 0.9), weight_decay=1e-4)
-    dl_tr = DataLoader(CropDataset(tr_r, tr_f, train=True), batch_size=args.batch_size, shuffle=True, num_workers=4, drop_last=True)
+    dl_tr = DataLoader(
+        CropDataset(tr_r, tr_f, train=True, hard_fake_files=hard_f),
+        batch_size=args.batch_size,
+        shuffle=True,
+        num_workers=4,
+        drop_last=True,
+    )
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    ckpt_path = args.out_dir / "disc_v1.pt"
+    ckpt_path = args.out_ckpt or (args.out_dir / "disc_v1.pt")
+    rep_path = args.out_report or (args.out_dir / "report.json")
+    ckpt_path.parent.mkdir(parents=True, exist_ok=True)
+    rep_path.parent.mkdir(parents=True, exist_ok=True)
     step = 0
     t0 = time.monotonic()
+    val: dict[str, float] = {}
 
     for ep in range(1, args.epochs + 1):
         model.train()
@@ -390,15 +570,20 @@ def cmd_train(args: argparse.Namespace) -> None:
             xr = xr.to(dev)
             xf = xf.to(dev)
             step += 1
-            use_r1 = (step % 8 == 0)
+            use_r1 = (step % 8 == 0) and (args.r1_weight > 0.0)
             if use_r1:
                 xr.requires_grad_(True)
-            dr, _, _ = model(xr)
-            df, _, _ = model(xf)
-            loss_d = F.relu(1.0 - dr).mean() + F.relu(1.0 + df).mean()
+            dr, dr_mpd, dr_mrd = model(xr)
+            df, df_mpd, df_mrd = model(xf)
+            if args.split_head_loss:
+                loss_mpd = F.relu(1.0 - dr_mpd).mean() + F.relu(1.0 + df_mpd).mean()
+                loss_mrd = F.relu(1.0 - dr_mrd).mean() + F.relu(1.0 + df_mrd).mean()
+                loss_d = 0.5 * (loss_mpd + loss_mrd)
+            else:
+                loss_d = F.relu(1.0 - dr).mean() + F.relu(1.0 + df).mean()
             if use_r1:
                 g = torch.autograd.grad(dr.sum(), xr, create_graph=True)[0]
-                loss_d = loss_d + 0.5 * 1.0 * g.pow(2).sum(dim=1).mean()
+                loss_d = loss_d + 0.5 * args.r1_weight * g.pow(2).sum(dim=1).mean()
             opt.zero_grad(set_to_none=True)
             loss_d.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
@@ -407,34 +592,28 @@ def cmd_train(args: argparse.Namespace) -> None:
             n_b += 1
 
         if ep % 2 == 0 or ep == args.epochs:
-            model.eval()
-            with torch.no_grad():
-                rs, fs = [], []
-                for p in va_r[:80]:
-                    x = load_24k_file(p)
-                    if x.size < CROP_SAMPLES:
-                        x = np.tile(x, (CROP_SAMPLES // max(1, x.size)) + 1)[:CROP_SAMPLES]
-                    else:
-                        s = (x.size - CROP_SAMPLES) // 2
-                        x = x[s : s + CROP_SAMPLES]
-                    rs.append(float(model(torch.from_numpy(x).unsqueeze(0).to(dev))[0].item()))
-                for p in va_f[:80]:
-                    x = load_24k_file(p)
-                    if x.size < CROP_SAMPLES:
-                        x = np.tile(x, (CROP_SAMPLES // max(1, x.size)) + 1)[:CROP_SAMPLES]
-                    else:
-                        s = (x.size - CROP_SAMPLES) // 2
-                        x = x[s : s + CROP_SAMPLES]
-                    fs.append(float(model(torch.from_numpy(x).unsqueeze(0).to(dev))[0].item()))
-            auc = _auroc(rs, fs)
+            val = _eval_disc_val(model, va_r, va_f, dev)
             print(
                 f"[GAN ep {ep:02d}/{args.epochs}] loss={loss_sum/max(1,n_b):.4f} "
-                f"val_real={np.mean(rs):+.3f} val_fake={np.mean(fs):+.3f} gap={np.mean(rs)-np.mean(fs):.3f} "
-                f"AUROC={auc:.4f} elapsed={time.monotonic()-t0:.1f}s",
+                f"val_real={val['val_real']:+.3f} val_fake={val['val_fake']:+.3f} gap={val['val_real']-val['val_fake']:.3f} "
+                f"mpd_gap={val['val_mpd_gap']:+.3f} mrd_gap={val['val_mrd_gap']:+.3f} "
+                f"AUROC={val['val_auroc']:.4f} elapsed={time.monotonic()-t0:.1f}s",
                 flush=True,
             )
 
-    torch.save({"state_dict": model.state_dict(), "val_auroc": auc, "val_real": float(np.mean(rs)), "val_fake": float(np.mean(fs))}, str(ckpt_path))
+    torch.save(
+        {
+            "state_dict": model.state_dict(),
+            "val_auroc": val["val_auroc"],
+            "val_real": val["val_real"],
+            "val_fake": val["val_fake"],
+            "val_mpd_gap": val["val_mpd_gap"],
+            "val_mrd_gap": val["val_mrd_gap"],
+            "split_head_loss": args.split_head_loss,
+            "r1_weight": args.r1_weight,
+        },
+        str(ckpt_path),
+    )
 
     # Score dev16 arms with the trained real-human GAN discriminator!
     scorer = GANDiscScorer(ckpt_path, device=args.device)
@@ -450,23 +629,28 @@ def cmd_train(args: argparse.Namespace) -> None:
             sub = [r for i, r in enumerate(recs) if flt(i)]
             arm_report[arm][grp] = {
                 k: round(float(np.mean([r[k] for r in sub])), 4)
-                for k in ("gan_logit", "mpd_logit", "mrd_logit", "gan_prob")
+                for k in ("gan_logit", "mpd_logit", "mrd_logit", "gan_avg", "gan_prob")
             }
         print(
-            f"[GAN SCORE {arm:15s}] all={arm_report[arm]['all']['gan_logit']:+.3f} (mpd={arm_report[arm]['all']['mpd_logit']:+.3f} mrd={arm_report[arm]['all']['mrd_logit']:+.3f}) | "
+            f"[GAN SCORE {arm:15s}] all={arm_report[arm]['all']['gan_logit']:+.3f} "
+            f"(avg={arm_report[arm]['all']['gan_avg']:+.3f} mpd={arm_report[arm]['all']['mpd_logit']:+.3f} mrd={arm_report[arm]['all']['mrd_logit']:+.3f}) | "
             f"M={arm_report[arm]['male']['gan_logit']:+.3f} F={arm_report[arm]['female']['gan_logit']:+.3f}",
             flush=True,
         )
 
     rep = {
-        "val_auroc": round(auc, 5),
-        "val_real_logit": round(float(np.mean(rs)), 4),
-        "val_fake_logit": round(float(np.mean(fs)), 4),
+        "val_auroc": round(val["val_auroc"], 5),
+        "val_real_logit": round(val["val_real"], 4),
+        "val_fake_logit": round(val["val_fake"], 4),
+        "val_mpd_gap": round(val["val_mpd_gap"], 4),
+        "val_mrd_gap": round(val["val_mrd_gap"], 4),
+        "split_head_loss": args.split_head_loss,
+        "r1_weight": args.r1_weight,
         "n_params": n_params,
         "dev16_scores": arm_report,
     }
-    (args.out_dir / "report.json").write_text(json.dumps(rep, indent=2) + "\n")
-    print(f"[GAN] Saved {ckpt_path} and {args.out_dir / 'report.json'}", flush=True)
+    rep_path.write_text(json.dumps(rep, indent=2) + "\n")
+    print(f"[GAN] Saved {ckpt_path} and {rep_path}", flush=True)
 
 
 def cmd_attribute(args: argparse.Namespace) -> None:
@@ -535,6 +719,12 @@ def main() -> None:
     pt = sub.add_parser("train")
     pt.add_argument("--data-dir", type=Path, default=Path("/workspace/ut-phys/gan_data"))
     pt.add_argument("--out-dir", type=Path, default=Path("/workspace/ut-phys/runs/track4_gan"))
+    pt.add_argument("--out-ckpt", type=Path, default=None)
+    pt.add_argument("--out-report", type=Path, default=None)
+    pt.add_argument("--init-ckpt", type=Path, default=None)
+    pt.add_argument("--extra-fake-dir", type=Path, default=None)
+    pt.add_argument("--split-head-loss", action="store_true")
+    pt.add_argument("--r1-weight", type=float, default=1.0)
     pt.add_argument("--device", default="cuda:0")
     pt.add_argument("--epochs", type=int, default=16)
     pt.add_argument("--batch-size", type=int, default=16)

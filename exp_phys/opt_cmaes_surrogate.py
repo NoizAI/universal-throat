@@ -25,17 +25,19 @@ from typing import Any
 
 import cma
 import numpy as np
+import soundfile as sf
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 from eval_harness import ChimeraDaemon, REPO
 from fast_gpu_scorer import FastGPUScorer
+from gan_discriminator import GANDiscScorer, SR as GAN_SR, finetune_adversarial_disc, load_24k_file
 from perceptual_scorer import PerceptualScorer
 
 # Strictly verified camelCase keys from crates/chimera/src/voice/profile.rs & SpokenV2Tuning.
 # Tuple: (section, key, lo, hi, stock_male, stock_female)
-PARAM_SPACE: list[tuple[str, str, float, float, float, float]] = [
+BASE_PARAM_SPACE: list[tuple[str, str, float, float, float, float]] = [
     # SpokenPropagation (human_voice.rs SpokenV2Tuning)
     ("v2", "propHpHz", 0.0, 220.0, 0.0, 0.0),
     ("v2", "propMidHz", 500.0, 1800.0, 950.0, 950.0),
@@ -91,34 +93,66 @@ PARAM_SPACE: list[tuple[str, str, float, float, float, float]] = [
     ("profile", "sibilantBandScale", 0.75, 1.32, 1.0, 1.0),
 ]
 
+V2_PARAM_SPACE: list[tuple[str, str, float, float, float, float]] = [
+    ("v2", "propVelvet", 0.0, 1.0, 0.0, 0.0),
+    ("v2", "wallRadHpHz", 0.0, 320.0, 0.0, 0.0),
+    ("v2", "thermalLoScale", 0.0, 2.4, 0.0, 0.0),
+    ("v2", "thermalLoHz", 300.0, 1400.0, 700.0, 700.0),
+    ("v2", "ventricleArea", 0.0, 0.40, 0.0, 0.0),
+    ("v2", "sublingualArea", 0.0, 0.45, 0.0, 0.0),
+    ("v2", "buccalArea", 0.0, 0.45, 0.0, 0.0),
+    ("v2", "alvBoostScale", 0.25, 1.35, 1.0, 1.0),
+]
+
+
+class ParamSpace:
+    def __init__(self, use_v2: bool = False):
+        self.use_v2 = use_v2
+        self.items = BASE_PARAM_SPACE + (V2_PARAM_SPACE if use_v2 else [])
+        self.dim = len(self.items)
+        self.los = np.array([p[2] for p in self.items], dtype=np.float64)
+        self.his = np.array([p[3] for p in self.items], dtype=np.float64)
+
+    def default_vec(self, body: str) -> np.ndarray:
+        idx = 5 if body == "female" else 4
+        vals = np.array([p[idx] for p in self.items], dtype=np.float64)
+        return np.clip((vals - self.los) / (self.his - self.los), 0.0, 1.0)
+
+    def cfg_to_vec(self, cfg: dict[str, Any], body: str) -> np.ndarray:
+        u = self.default_vec(body).copy()
+        prof = cfg.get("profile") or {}
+        v2 = cfg.get("v2") or {}
+        for i, (sec, key, lo, hi, _, _) in enumerate(self.items):
+            src = v2 if sec == "v2" else prof
+            if key in src and src[key] is not None:
+                u[i] = np.clip((float(src[key]) - lo) / (hi - lo), 0.0, 1.0)
+        return u
+
+    def vec_to_cfg(self, u: np.ndarray) -> dict[str, dict[str, float]]:
+        uc = np.clip(np.asarray(u, dtype=np.float64), 0.0, 1.0)
+        out: dict[str, dict[str, float]] = {"profile": {}, "v2": {}}
+        for i, (sec, key, lo, hi, _, _) in enumerate(self.items):
+            out[sec][key] = round(float(lo + uc[i] * (hi - lo)), 5)
+        return out
+
+
+# Backward-compat module-level aliases (48D default)
+PARAM_SPACE = BASE_PARAM_SPACE
 DIM = len(PARAM_SPACE)
 LOS = np.array([p[2] for p in PARAM_SPACE], dtype=np.float64)
 HIS = np.array([p[3] for p in PARAM_SPACE], dtype=np.float64)
 
 
 def default_vec(body: str) -> np.ndarray:
-    idx = 5 if body == "female" else 4
-    vals = np.array([p[idx] for p in PARAM_SPACE], dtype=np.float64)
-    return np.clip((vals - LOS) / (HIS - LOS), 0.0, 1.0)
+    return ParamSpace(False).default_vec(body)
 
 
 def cfg_to_vec(cfg: dict[str, Any], body: str) -> np.ndarray:
-    u = default_vec(body).copy()
-    prof = cfg.get("profile") or {}
-    v2 = cfg.get("v2") or {}
-    for i, (sec, key, lo, hi, _, _) in enumerate(PARAM_SPACE):
-        src = v2 if sec == "v2" else prof
-        if key in src and src[key] is not None:
-            u[i] = np.clip((float(src[key]) - lo) / (hi - lo), 0.0, 1.0)
-    return u
+    return ParamSpace(False).cfg_to_vec(cfg, body)
 
 
 def vec_to_cfg(u: np.ndarray) -> dict[str, dict[str, float]]:
-    uc = np.clip(np.asarray(u, dtype=np.float64), 0.0, 1.0)
-    out: dict[str, dict[str, float]] = {"profile": {}, "v2": {}}
-    for i, (sec, key, lo, hi, _, _) in enumerate(PARAM_SPACE):
-        out[sec][key] = round(float(lo + uc[i] * (hi - lo)), 5)
-    return out
+    return ParamSpace(False).vec_to_cfg(u)
 
 
 def atomic_json(path: Path, data: Any) -> None:
@@ -133,8 +167,8 @@ def atomic_json(path: Path, data: Any) -> None:
 
 
 def calc_obj(primary: float, wer: float, wer_cap: float, mode: str) -> float:
-    if mode == "perceptual":
-        # primary = -loss_perc (higher is better)
+    if mode in ("perceptual", "perceptual_gan"):
+        # primary = -loss_perc (+ gan_weight * gan_avg when perceptual_gan)
         return primary - 6.0 * max(0.0, wer - wer_cap) + 0.30 * max(0.0, wer_cap - wer)
     return primary - 10.0 * max(0.0, wer - wer_cap) + 0.35 * max(0.0, wer_cap - wer)
 
@@ -180,6 +214,7 @@ def train_ensemble_and_propose(
     elite_u: np.ndarray,
     rng: np.random.Generator,
     device: str,
+    dim: int,
     n_members: int = 4,
     n_propose: int = 16,
     steps: int = 240,
@@ -197,7 +232,7 @@ def train_ensemble_and_propose(
     models: list[SurrogateMLP] = []
     for m in range(n_members):
         torch.manual_seed(1000 + n * 7 + m * 31)
-        model = SurrogateMLP(DIM).to(dev)
+        model = SurrogateMLP(dim).to(dev)
         opt = torch.optim.AdamW(model.parameters(), lr=2.5e-3, weight_decay=2e-2)
         idx = torch.randint(0, n, (n,), device=dev) if n > 64 else torch.arange(n, device=dev)
         Xm, Ym = X[idx], Y[idx]
@@ -212,16 +247,16 @@ def train_ensemble_and_propose(
         model.eval()
         models.append(model)
 
-    pen_w = 6.0 if mode == "perceptual" else 10.0
-    rew_w = 0.30 if mode == "perceptual" else 0.35
+    pen_w = 6.0 if mode in ("perceptual", "perceptual_gan") else 10.0
+    rew_w = 0.30 if mode in ("perceptual", "perceptual_gan") else 0.35
 
     starts = []
     for k in range(64):
         if k < 32:
             base = elite_u[k % len(elite_u)]
-            starts.append(np.clip(base + rng.normal(0.0, 0.14, size=DIM), 0.0, 1.0))
+            starts.append(np.clip(base + rng.normal(0.0, 0.14, size=dim), 0.0, 1.0))
         else:
-            starts.append(rng.uniform(0.0, 1.0, size=DIM))
+            starts.append(rng.uniform(0.0, 1.0, size=dim))
     z = torch.tensor(np.stack(starts), dtype=torch.float32, device=dev)
     z_raw = torch.logit(z.clamp(1e-3, 1.0 - 1e-3)).detach().requires_grad_(True)
     opt_z = torch.optim.Adam([z_raw], lr=0.08)
@@ -259,13 +294,16 @@ def train_ensemble_and_propose(
             break
     while len(chosen) < n_propose:
         base = elite_u[rng.integers(0, len(elite_u))]
-        chosen.append(np.clip(base + rng.normal(0.0, 0.16, size=DIM), 0.0, 1.0))
+        chosen.append(np.clip(base + rng.normal(0.0, 0.16, size=dim), 0.0, 1.0))
     return chosen
 
 
 def eval_population(
     daemon: ChimeraDaemon,
     scorer: Any,
+    gan_scorer: GANDiscScorer | None,
+    gan_weight: float,
+    space: ParamSpace,
     mode: str,
     items: list[dict[str, Any]],
     vecs: list[np.ndarray],
@@ -281,7 +319,7 @@ def eval_population(
     jobs = []
     meta = []
     for ci, u in enumerate(vecs):
-        cfg = vec_to_cfg(u)
+        cfg = space.vec_to_cfg(u)
         for ii, it in enumerate(items):
             stem = f"c{ci:03d}_{ii:02d}"
             jobs.append({
@@ -305,9 +343,13 @@ def eval_population(
     t_s0 = time.monotonic()
     wav_paths = [work_dir / f"{stem}.wav" for _, _, stem in meta]
     ref_texts = [items[ii]["text"] for _, ii, _ in meta]
-    if mode == "perceptual":
+    gan_scores = None
+    if mode in ("perceptual", "perceptual_gan"):
         item_ids = [items[ii]["id"] for _, ii, _ in meta]
         raw_scores = scorer.score_items_paths(wav_paths, item_ids, ref_texts, with_whisper=True)
+        if mode == "perceptual_gan":
+            assert gan_scorer is not None
+            gan_scores = gan_scorer.score_paths(wav_paths)
     else:
         raw_scores = scorer.score_batch_candidates(wav_paths, ref_texts, with_acoustics=False)
     t_s = time.monotonic() - t_s0
@@ -322,14 +364,13 @@ def eval_population(
         rec: dict[str, Any] = {
             "tag": tag,
             "u": [round(float(x), 5) for x in u],
-            "cfg": vec_to_cfg(u),
+            "cfg": space.vec_to_cfg(u),
             "wer": round(wer, 5),
             "wer_errs": errs,
             "wer_words": words,
         }
-        if mode == "perceptual":
+        if mode in ("perceptual", "perceptual_gan"):
             lp = float(np.mean([r["loss_perc"] for r in slice_r]))
-            rec["primary"] = round(-lp, 5)
             rec["loss_perc"] = round(lp, 5)
             rec["wavlm_lo"] = round(float(np.mean([r["wavlm_lo"] for r in slice_r])), 5)
             rec["wavlm_mid"] = round(float(np.mean([r["wavlm_mid"] for r in slice_r])), 5)
@@ -337,6 +378,19 @@ def eval_population(
             rec["mel_l1"] = round(float(np.mean([r["mel_l1"] for r in slice_r])), 5)
             rec["ltas_l1"] = round(float(np.mean([r["ltas_l1"] for r in slice_r])), 3)
             rec["p2v_pred"] = round(float(np.mean([r["p2v_pred"] for r in slice_r])), 2)
+            if mode == "perceptual_gan" and gan_scores is not None:
+                slice_g = gan_scores[ci * n_items : (ci + 1) * n_items]
+                g_avg = float(np.mean([g["gan_avg"] for g in slice_g]))
+                g_tot = float(np.mean([g["gan_logit"] for g in slice_g]))
+                g_mpd = float(np.mean([g["mpd_logit"] for g in slice_g]))
+                g_mrd = float(np.mean([g["mrd_logit"] for g in slice_g]))
+                rec["gan_avg"] = round(g_avg, 4)
+                rec["gan_logit"] = round(g_tot, 4)
+                rec["mpd_logit"] = round(g_mpd, 4)
+                rec["mrd_logit"] = round(g_mrd, 4)
+                rec["primary"] = round(-lp + gan_weight * g_avg, 5)
+            else:
+                rec["primary"] = round(-lp, 5)
         else:
             uv2 = float(np.mean([r["utmosv2"] for r in slice_r]))
             rec["primary"] = round(uv2, 5)
@@ -351,11 +405,56 @@ def eval_population(
     return results
 
 
+def render_adv_fakes(
+    daemon: ChimeraDaemon,
+    space: ParamSpace,
+    items: list[dict[str, Any]],
+    elite_vecs: list[np.ndarray],
+    raw_dir: Path,
+    adv_dir: Path,
+) -> int:
+    if raw_dir.exists():
+        shutil.rmtree(raw_dir)
+    if adv_dir.exists():
+        shutil.rmtree(adv_dir)
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    adv_dir.mkdir(parents=True, exist_ok=True)
+    daemon.ensure_plans(items)
+    jobs = []
+    for ci, u in enumerate(elite_vecs):
+        cfg = space.vec_to_cfg(u)
+        for ii, it in enumerate(items):
+            stem = f"adv_{ci:02d}_{ii:02d}"
+            jobs.append({"plan_id": it["id"], "stem": stem, "profile": cfg["profile"], "v2": cfg["v2"]})
+    daemon._call({
+        "cmd": "render",
+        "out_dir": str(raw_dir),
+        "disable_cavity": True,
+        "no_cavity_spans": False,
+        "jobs": jobs,
+    })
+    count = 0
+    for j in jobs:
+        wp = raw_dir / f"{j['stem']}.wav"
+        if wp.exists():
+            x24 = load_24k_file(wp)
+            sf.write(str(adv_dir / f"{j['stem']}.wav"), x24, GAN_SR, subtype="PCM_16")
+            count += 1
+    shutil.rmtree(raw_dir, ignore_errors=True)
+    return count
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--body", choices=["male", "female"], required=True)
-    ap.add_argument("--objective", choices=["perceptual", "utmos"], default="perceptual")
+    ap.add_argument("--objective", choices=["perceptual", "perceptual_gan", "utmos"], default="perceptual")
+    ap.add_argument("--v2-space", action="store_true")
     ap.add_argument("--init-config", type=Path, default=REPO / "exp_phys/configs/route_a_iter1.json")
+    ap.add_argument("--extra-anchor", type=Path, default=None)
+    ap.add_argument("--gan-ckpt", type=Path, default=None)
+    ap.add_argument("--gan-weight", type=float, default=0.18)
+    ap.add_argument("--adv-refresh-cma", action="store_true")
+    ap.add_argument("--gan-data-dir", type=Path, default=Path("/workspace/ut-phys/gan_data"))
     ap.add_argument("--ref-dir", type=Path, default=REPO / "exp_phys/runs/B_ref_chcv0008/dev16")
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--bin", type=Path, default=Path("/workspace/ut-phys/target/release/chimera"))
@@ -370,6 +469,10 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
 
+    if args.objective == "perceptual_gan" and args.gan_ckpt is None:
+        raise ValueError("--gan-ckpt is required when --objective perceptual_gan")
+
+    space = ParamSpace(use_v2=args.v2_space)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     work_dir = args.out_dir / "_tmp_wavs"
     hist_path = args.out_dir / "history.jsonl"
@@ -387,12 +490,41 @@ def main() -> None:
         "profile": init_full.get(f"profile_{args.body}", {}),
         "v2": init_full.get(f"v2_{args.body}", {}),
     }
-    u_stock = default_vec(args.body)
-    u_iter1 = cfg_to_vec(init_body_cfg, args.body)
+    u_stock = space.default_vec(args.body)
+    u_iter1 = space.cfg_to_vec(init_body_cfg, args.body)
+    anchor_vecs = [u_stock, u_iter1]
+    anchor_names = ["stock", "iter1"]
+
+    u_extra: np.ndarray | None = None
+    u_extra_v2: np.ndarray | None = None
+    if args.extra_anchor is not None:
+        ex_full = json.loads(args.extra_anchor.read_text())
+        ex_cfg = {
+            "profile": ex_full.get(f"profile_{args.body}", {}),
+            "v2": ex_full.get(f"v2_{args.body}", {}),
+        }
+        u_extra = space.cfg_to_vec(ex_cfg, args.body)
+        anchor_vecs.append(u_extra)
+        anchor_names.append("extra")
+        if args.v2_space:
+            ex_v2_cfg = {
+                "profile": dict(ex_cfg["profile"]),
+                "v2": {**dict(ex_cfg["v2"]), "thermalLoScale": 1.2, "thermalLoHz": 700.0},
+            }
+            u_extra_v2 = space.cfg_to_vec(ex_v2_cfg, args.body)
+            anchor_vecs.append(u_extra_v2)
+            anchor_names.append("extra+therm12")
 
     daemon = ChimeraDaemon(bin_path=args.bin, jobs=args.jobs)
-    if args.objective == "perceptual":
+    gan_scorer: GANDiscScorer | None = None
+    if args.objective in ("perceptual", "perceptual_gan"):
         scorer: Any = PerceptualScorer(items=items, ref_dir=args.ref_dir, device=args.device, need_whisper=True)
+        if args.objective == "perceptual_gan":
+            assert args.gan_ckpt is not None
+            gan_scorer = GANDiscScorer(args.gan_ckpt, device=args.device)
+            print(f"[INIT] Space={space.dim}D (v2={args.v2_space}), objective=perceptual_gan (w={args.gan_weight}), gan={args.gan_ckpt}", flush=True)
+        else:
+            print(f"[INIT] Space={space.dim}D (v2={args.v2_space}), objective=perceptual", flush=True)
     else:
         scorer = FastGPUScorer(device=args.device, need_whisper=True, whisper_device="auto", batch_size=32, io_procs=args.io_procs)
 
@@ -403,8 +535,16 @@ def main() -> None:
     best_rec: dict[str, Any] | None = None
     wer_cap = 0.0
     t_start = time.monotonic()
+    cur_disc_tag = "disc_v2" if args.gan_ckpt else "none"
+    extra_keys = ("loss_perc", "wavlm_lo", "wavlm_mid", "mr_stft", "mel_l1", "ltas_l1", "p2v_pred", "gan_avg", "gan_logit", "mpd_logit", "mrd_logit", "utmosv2")
 
     def fmt_rec(r: dict[str, Any]) -> str:
+        if args.objective == "perceptual_gan":
+            return (
+                f"loss={r['loss_perc']:.4f} gan={r['gan_avg']:+.3f}(mpd={r['mpd_logit']:+.3f}/mrd={r['mrd_logit']:+.3f}) "
+                f"(wL={r['wavlm_lo']:.4f} wM={r['wavlm_mid']:.4f} stft={r['mr_stft']:.3f} mel={r['mel_l1']:.3f} "
+                f"ltas={r['ltas_l1']:.2f}dB p2v={r['p2v_pred']:.1f}dB) WER={r['wer']*100:.2f}%"
+            )
         if args.objective == "perceptual":
             return (
                 f"loss={r['loss_perc']:.4f} (wL={r['wavlm_lo']:.4f} wM={r['wavlm_mid']:.4f} "
@@ -420,6 +560,7 @@ def main() -> None:
                 o = calc_obj(r["primary"], r["wer"], wer_cap, args.objective)
                 r["obj"] = round(o, 5)
                 r["phase"] = phase
+                r["disc_tag"] = cur_disc_tag
                 X_list.append(np.array(r["u"], dtype=np.float64))
                 prim_list.append(r["primary"])
                 wer_list.append(r["wer"])
@@ -430,6 +571,10 @@ def main() -> None:
                     payload: dict[str, Any] = {
                         "body": args.body,
                         "objective": args.objective,
+                        "dim": space.dim,
+                        "v2_space": args.v2_space,
+                        "gan_weight": args.gan_weight if args.objective == "perceptual_gan" else 0.0,
+                        "disc_tag": cur_disc_tag,
                         "phase": phase,
                         "tag": r["tag"],
                         "wer": r["wer"],
@@ -440,13 +585,15 @@ def main() -> None:
                         f"profile_{args.body}": r["cfg"]["profile"],
                         f"v2_{args.body}": r["cfg"]["v2"],
                     }
-                    for k in ("loss_perc", "wavlm_lo", "wavlm_mid", "mr_stft", "mel_l1", "ltas_l1", "p2v_pred", "utmosv2"):
+                    for k in extra_keys:
                         if k in r:
                             payload[k] = r[k]
                     atomic_json(best_path, payload)
         prog: dict[str, Any] = {
             "body": args.body,
             "objective": args.objective,
+            "dim": space.dim,
+            "disc_tag": cur_disc_tag,
             "phase": phase,
             "evals": len(X_list),
             "elapsed_s": round(time.monotonic() - t_start, 1),
@@ -456,39 +603,54 @@ def main() -> None:
             "best_wer": best_rec["wer"] if best_rec else None,
         }
         if best_rec:
-            for k in ("loss_perc", "wavlm_lo", "wavlm_mid", "mr_stft", "mel_l1", "ltas_l1", "p2v_pred", "utmosv2"):
+            for k in extra_keys:
                 if k in best_rec:
                     prog[f"best_{k}"] = best_rec[k]
         atomic_json(prog_path, prog)
 
     try:
-        anchors = eval_population(daemon, scorer, args.objective, items, [u_stock, u_iter1], work_dir, "anchor")
+        anchors = eval_population(daemon, scorer, gan_scorer, args.gan_weight, space, args.objective, items, anchor_vecs, work_dir, "anchor")
         if args.objective == "utmos":
             expected_b0 = 3.056 if args.body == "male" else 2.352
             expected_i1 = 3.358 if args.body == "male" else 2.683
             assert abs(anchors[0]["utmosv2"] - expected_b0) < 0.025
             assert abs(anchors[1]["utmosv2"] - expected_i1) < 0.025
+        # Always compute wer_cap strictly from [stock, iter1] baseline anchors!
         wer_cap = min(anchors[0]["wer"], anchors[1]["wer"]) + 0.008
-        print(
-            f"[ANCHOR {args.body}] stock: {fmt_rec(anchors[0])} | iter1: {fmt_rec(anchors[1])} | wer_cap={wer_cap*100:.2f}%",
-            flush=True,
-        )
+        anchor_msg = " | ".join(f"{nm}: {fmt_rec(an)}" for nm, an in zip(anchor_names, anchors))
+        print(f"[ANCHOR {args.body}] {anchor_msg} | wer_cap={wer_cap*100:.2f}%", flush=True)
         record(anchors, "anchor")
 
-        # Phase 1A: Warm-start exploration (mix of local around B0, local around Iter1, and global uniform)
+        # Phase 1A: Warm-start exploration
         init_vecs: list[np.ndarray] = []
-        n_b0 = args.init_random // 3
-        n_i1 = args.init_random // 3
-        for _ in range(n_b0):
-            init_vecs.append(np.clip(u_stock + rng.normal(0.0, 0.22, size=DIM), 0.0, 1.0))
-        for _ in range(n_i1):
-            init_vecs.append(np.clip(u_iter1 + rng.normal(0.0, 0.22, size=DIM), 0.0, 1.0))
-        for _ in range(args.init_random - n_b0 - n_i1):
-            init_vecs.append(rng.uniform(0.0, 1.0, size=DIM))
+        if u_extra is not None:
+            n_q = args.init_random // 4
+            n_rem = args.init_random - 3 * n_q
+            base_v2 = u_extra_v2 if u_extra_v2 is not None else u_iter1
+            for _ in range(n_q):
+                init_vecs.append(np.clip(u_extra + rng.normal(0.0, 0.16, size=space.dim), 0.0, 1.0))
+            for _ in range(n_q):
+                sig = np.full(space.dim, 0.18, dtype=np.float64)
+                if args.v2_space:
+                    sig[-len(V2_PARAM_SPACE) :] = 0.35
+                init_vecs.append(np.clip(base_v2 + rng.normal(0.0, sig, size=space.dim), 0.0, 1.0))
+            for _ in range(n_q):
+                init_vecs.append(np.clip(u_stock + rng.normal(0.0, 0.22, size=space.dim), 0.0, 1.0))
+            for _ in range(n_rem):
+                init_vecs.append(rng.uniform(0.0, 1.0, size=space.dim))
+        else:
+            n_b0 = args.init_random // 3
+            n_i1 = args.init_random // 3
+            for _ in range(n_b0):
+                init_vecs.append(np.clip(u_stock + rng.normal(0.0, 0.22, size=space.dim), 0.0, 1.0))
+            for _ in range(n_i1):
+                init_vecs.append(np.clip(u_iter1 + rng.normal(0.0, 0.22, size=space.dim), 0.0, 1.0))
+            for _ in range(args.init_random - n_b0 - n_i1):
+                init_vecs.append(rng.uniform(0.0, 1.0, size=space.dim))
 
         for off in range(0, len(init_vecs), 32):
             batch = init_vecs[off : off + 32]
-            recs = eval_population(daemon, scorer, args.objective, items, batch, work_dir, f"init_{off}")
+            recs = eval_population(daemon, scorer, gan_scorer, args.gan_weight, space, args.objective, items, batch, work_dir, f"init_{off}")
             record(recs, "surrogate_init")
             assert best_rec is not None
             print(f"  -> [INIT {args.body} {len(X_list)}] BEST: {fmt_rec(best_rec)}", flush=True)
@@ -503,16 +665,52 @@ def main() -> None:
             elite_u = X_np[elite_idx]
 
             props = train_ensemble_and_propose(
-                X_np, p_np, w_np, wer_cap, args.objective, elite_u, rng, args.device, n_members=4, n_propose=args.al_batch
+                X_np, p_np, w_np, wer_cap, args.objective, elite_u, rng, args.device, dim=space.dim, n_members=4, n_propose=args.al_batch
             )
-            recs = eval_population(daemon, scorer, args.objective, items, props, work_dir, f"surr_r{rnd}")
+            recs = eval_population(daemon, scorer, gan_scorer, args.gan_weight, space, args.objective, items, props, work_dir, f"surr_r{rnd}")
             record(recs, f"surrogate_r{rnd}")
             assert best_rec is not None
             print(f"  -> [SURR R{rnd}/{args.al_rounds} {args.body} evals={len(X_list)}] BEST: {fmt_rec(best_rec)}", flush=True)
 
-        # Phase 2: Joint CMA-ES Polishing seeded from best Phase 1 vector
+        # Optional Phase 1 -> Phase 2 online adversarial discriminator refresh
         assert best_rec is not None
         x0 = np.array(best_rec["u"], dtype=np.float64)
+        if args.adv_refresh_cma and args.objective == "perceptual_gan" and args.gan_ckpt is not None:
+            if best_path.exists():
+                shutil.copy2(best_path, args.out_dir / "best_config_phase1.json")
+            o_np = np.array(obj_list, dtype=np.float64)
+            order = np.argsort(-o_np)
+            top_elites: list[np.ndarray] = []
+            for idx in order:
+                cand = X_list[int(idx)]
+                if top_elites and min(float(np.linalg.norm(cand - e)) for e in top_elites) < 0.08:
+                    continue
+                top_elites.append(cand)
+                if len(top_elites) >= 12:
+                    break
+            n_fakes = render_adv_fakes(daemon, space, items, top_elites, args.out_dir / "_adv_raw", args.out_dir / "adv_fakes")
+            adv_ckpt = args.out_dir / "disc_adv.pt"
+            print(f"[ADV-REFRESH {args.body}] Rendered {n_fakes} hard elite fakes from {len(top_elites)} Phase-1 elites; fine-tuning D...", flush=True)
+            finetune_adversarial_disc(
+                base_ckpt=args.gan_ckpt,
+                data_dir=args.gan_data_dir,
+                hard_fake_dir=args.out_dir / "adv_fakes",
+                out_ckpt=adv_ckpt,
+                device=args.device,
+                epochs=3,
+                lr=5e-5,
+                r1_weight=0.01,
+            )
+            gan_scorer = GANDiscScorer(adv_ckpt, device=args.device)
+            cur_disc_tag = "disc_adv"
+            # Reset best_rec to x0 re-scored under the stricter disc_adv.pt
+            best_rec = None
+            re_x0 = eval_population(daemon, scorer, gan_scorer, args.gan_weight, space, args.objective, items, [x0], work_dir, "adv_seed")
+            record(re_x0, "adv_seed")
+            assert best_rec is not None
+            print(f"[ADV-SEED {args.body}] x0 under disc_adv: {fmt_rec(best_rec)}", flush=True)
+
+        # Phase 2: Joint CMA-ES Polishing seeded from best Phase 1 vector
         es = cma.CMAEvolutionStrategy(
             x0,
             0.12,
@@ -525,7 +723,7 @@ def main() -> None:
         )
         for gen in range(1, args.cma_gens + 1):
             sols = [np.clip(np.asarray(s, dtype=np.float64), 0.0, 1.0) for s in es.ask()]
-            recs = eval_population(daemon, scorer, args.objective, items, sols, work_dir, f"cma_g{gen}")
+            recs = eval_population(daemon, scorer, gan_scorer, args.gan_weight, space, args.objective, items, sols, work_dir, f"cma_g{gen}")
             fits = [-calc_obj(r["primary"], r["wer"], wer_cap, args.objective) for r in recs]
             es.tell(sols, fits)
             record(recs, f"cma_g{gen}")
