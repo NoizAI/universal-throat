@@ -256,6 +256,8 @@ struct SpokenPropagation {
     ring: Vec<f64>,
     pos: usize,
     taps: [(usize, f64); 12],
+    velvet_taps: [(usize, f64); 48],
+    velvet_mix: f64,
     cavity: Option<CausalWolaCavity>,
     cavity_enabled: bool,
     voice_cond: CavityVoiceCond,
@@ -299,9 +301,41 @@ impl SpokenPropagation {
         let max_d = (0.042 * fs_out).ceil() as usize + 4;
         let ring_len = max_d.next_power_of_two().max(64);
         let mut taps = [(1usize, 0.0f64); 12];
+        let mut raw_e = 0.0;
         for (i, &(ts, amp)) in Self::RAW_TAPS.iter().enumerate() {
             let d = (crate::math::js_round(ts * fs_out) as usize).clamp(1, ring_len - 1);
             taps[i] = (d, WET * amp);
+            raw_e += amp * amp;
+        }
+        // Deterministic 48-tap Velvet-Noise diffuse vocal-booth IR (1.5..41.5 ms, fits inside existing ring_len)
+        // RMS-matched to RAW_TAPS and DC-balanced so sparse comb-filter ringing dissolves cleanly.
+        let mut velvet_taps = [(1usize, 0.0f64); 48];
+        let mut seed: u32 = 0x517cc1b7;
+        let t_lo = 0.0015;
+        let t_hi = 0.0415;
+        let cell = (t_hi - t_lo) / 48.0;
+        let mut raw_v = [0.0f64; 48];
+        let mut mean_v = 0.0;
+        for i in 0..48 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let jit = (seed >> 8) as f64 / 16777216.0;
+            let ts = t_lo + (i as f64 + 0.1 + 0.8 * jit) * cell;
+            let d = (crate::math::js_round(ts * fs_out) as usize).clamp(1, ring_len - 1);
+            let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
+            let amp = sign * exp(-ts / 0.015);
+            velvet_taps[i].0 = d;
+            raw_v[i] = amp;
+            mean_v += amp;
+        }
+        mean_v /= 48.0;
+        let mut vel_e = 0.0;
+        for a in &mut raw_v {
+            *a -= mean_v;
+            vel_e += *a * *a;
+        }
+        let vel_scale = if vel_e > 0.0 { sqrt(raw_e / vel_e) } else { 1.0 };
+        for i in 0..48 {
+            velvet_taps[i].1 = WET * raw_v[i] * vel_scale;
         }
         Self {
             fs_out,
@@ -320,6 +354,8 @@ impl SpokenPropagation {
             ring: vec![0.0; ring_len],
             pos: 0,
             taps,
+            velvet_taps,
+            velvet_mix: 0.0,
             cavity: None,
             cavity_enabled: true,
             voice_cond: CavityVoiceCond::default(),
@@ -469,8 +505,24 @@ impl SpokenPropagation {
         let mask = self.ring.len() - 1;
         self.ring[self.pos] = y;
         let mut refl = 0.0;
-        for &(d, g) in &self.taps {
-            refl += g * self.ring[self.pos.wrapping_sub(d) & mask];
+        if self.velvet_mix == 0.0 {
+            for &(d, g) in &self.taps {
+                refl += g * self.ring[self.pos.wrapping_sub(d) & mask];
+            }
+        } else if self.velvet_mix >= 1.0 {
+            for &(d, g) in &self.velvet_taps {
+                refl += g * self.ring[self.pos.wrapping_sub(d) & mask];
+            }
+        } else {
+            let mut r0 = 0.0;
+            for &(d, g) in &self.taps {
+                r0 += g * self.ring[self.pos.wrapping_sub(d) & mask];
+            }
+            let mut r1 = 0.0;
+            for &(d, g) in &self.velvet_taps {
+                r1 += g * self.ring[self.pos.wrapping_sub(d) & mask];
+            }
+            refl = r0 + self.velvet_mix * (r1 - r0);
         }
         self.pos = (self.pos + 1) & mask;
         let out = y + self.air_lp.step(refl);
@@ -512,11 +564,21 @@ impl SpokenPropagation {
         self.hp.copy_coeffs(Biquad::highpass1(self.fs_out, hp_hz));
         self.mid_hz = clamp(mid_hz, 450.0, 2000.0);
         self.mid_db = clamp(mid_db, -6.0, 3.0);
+        let old_wet = self.wet;
         self.wet = clamp(wet, 0.0, 0.45);
         for (i, &(_, amp)) in Self::RAW_TAPS.iter().enumerate() {
             self.taps[i].1 = self.wet * amp;
         }
+        if old_wet > 1e-9 {
+            let ratio = self.wet / old_wet;
+            for t in &mut self.velvet_taps {
+                t.1 *= ratio;
+            }
+        }
         self.update_torso();
+    }
+    fn set_velvet_mix(&mut self, mix: f64) {
+        self.velvet_mix = clamp(mix, 0.0, 1.0);
     }
     fn set_chest_tilt(&mut self, tilt: f64) {
         self.chest_tilt = clamp(tilt, -0.60, 0.80);
@@ -691,6 +753,22 @@ pub struct SpokenV2Tuning {
     pub prop_mid_db: Option<f64>,
     /// SpokenPropagation booth early-reflection wet mix (default `0.17`).
     pub prop_wet: Option<f64>,
+    /// Blend `0.0` (legacy 12-tap comb) .. `1.0` (48-tap diffuse Velvet-Noise booth IR).
+    pub prop_velvet: f64,
+    /// Physical 1-pole HPF (Hz) on skin/wall radiation ONLY (`0.0` = bypass).
+    pub wall_rad_hp_hz: f64,
+    /// 2nd passive RC branch scaling (× `SPOKEN_THERMAL_G`) for sqrt(f) viscothermal wall loss (`0.0` = off).
+    pub thermal_lo_scale: f64,
+    /// Corner Hz for 2nd passive RC thermal branch (`0.0` = default 700 Hz).
+    pub thermal_lo_hz: f64,
+    /// Morgagni laryngeal ventricle port area (`cm² * k²`, `0.0` = dormant).
+    pub ventricle_area: f64,
+    /// Dynamic sublingual cavity port area (`cm² * k²`, `0.0` = dormant).
+    pub sublingual_area: f64,
+    /// Bilateral buccal cheek-pocket port area (`cm² * k²`, `0.0` = dormant).
+    pub buccal_area: f64,
+    /// Multiplier on spoken alveolar `/s/` boost (`0.0` = default `1.0×`).
+    pub alv_boost_scale: f64,
 }
 
 /// Closure and skew of the area pulse. The closure steepens only above the speaking effort:
@@ -1396,6 +1474,16 @@ impl HumanVoice {
             let wet = t.prop_wet.unwrap_or(0.17);
             self.propagation.set_v2_filters(t.prop_hp_hz, mid_hz, mid_db, wet);
         }
+        self.propagation.set_velvet_mix(t.prop_velvet);
+        self.airway.net.set_wall_rad_hp(t.wall_rad_hp_hz);
+        if t.thermal_lo_scale > 0.0 {
+            let lo_hz = if t.thermal_lo_hz > 0.0 { t.thermal_lo_hz } else { 700.0 };
+            self.airway.net.set_thermal_loss_lo(t.thermal_lo_scale * 3.6e-5, lo_hz);
+        } else {
+            self.airway.net.set_thermal_loss_lo(0.0, 0.0);
+        }
+        self.airway.set_v2_organs(t.ventricle_area, t.sublingual_area, t.buccal_area);
+        self.airway.set_alv_boost_scale(t.alv_boost_scale);
         self.apply_source();
     }
 
@@ -1517,6 +1605,11 @@ impl HumanVoice {
             self.glottis.params.syll_asym_dyn = 0.0;
             self.glottis.params.vowel_gate = 1.0;
             self.propagation.set_v2_filters(0.0, 950.0, -2.5, 0.17);
+            self.propagation.set_velvet_mix(0.0);
+            self.airway.net.set_wall_rad_hp(0.0);
+            self.airway.net.set_thermal_loss_lo(0.0, 0.0);
+            self.airway.set_v2_organs(0.0, 0.0, 0.0);
+            self.airway.set_alv_boost_scale(1.0);
             self.propagation.set_chest_tilt(0.0);
             self.propagation.set_chest_freq_hz(200.0);
             self.propagation.set_directivity_db(0.0);

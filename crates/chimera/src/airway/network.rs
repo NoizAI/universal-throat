@@ -383,6 +383,13 @@ pub struct AirwayNetwork {
     th_alpha: f64,
     th_node: Vec<bool>,
     th_p: Vec<f64>,
+    // --- 2nd passive RC branch approximating Kirchhoff-Benade sqrt(f) viscothermal wall loss ---
+    th2_g: f64,
+    th2_alpha: f64,
+    th2_p: Vec<f64>,
+    // --- physical 1-pole high-pass on skin/wall radiation ONLY (0 = bypass) ---
+    wall_rad_hp_alpha: f64,
+    wall_rad_hp_lp: f64,
 
     // --- sources/boundaries ---
     noise: Vec<NoiseSource>,
@@ -577,6 +584,11 @@ impl AirwayNetwork {
             th_alpha: 0.0,
             th_node: Vec::new(),
             th_p: Vec::new(),
+            th2_g: 0.0,
+            th2_alpha: 0.0,
+            th2_p: Vec::new(),
+            wall_rad_hp_alpha: 0.0,
+            wall_rad_hp_lp: 0.0,
             noise: Vec::with_capacity(16),
             noise_next: Vec::with_capacity(16),
             rng: Rng::new(12345),
@@ -858,6 +870,7 @@ impl AirwayNetwork {
         self.branch_active = vec![true; b];
         self.th_node = vec![false; n];
         self.th_p = zf(n);
+        self.th2_p = zf(n);
         self.muc_weight = zf(n);
         self.muc_y = zf(n);
         self.muc_v = zf(n);
@@ -1091,6 +1104,34 @@ impl AirwayNetwork {
             self.th_alpha = 0.0;
             self.th_node.fill(false);
             self.th_p.fill(0.0);
+        self.th2_p.fill(0.0);
+        self.wall_rad_hp_lp = 0.0;
+        }
+    }
+
+    /// Configure optional 2nd passive RC branch (low-corner pole) approximating Kirchhoff-Benade
+    /// sqrt(f) viscothermal wall loss across 0.4–6 kHz on `th_node` (0 = disabled, bit-identical).
+    pub fn set_thermal_loss_lo(&mut self, g_per_cm2: f64, corner_hz: f64) {
+        assert!(self.finalized, "network not finalized");
+        if g_per_cm2 > 0.0 && corner_hz > 0.0 {
+            self.th2_g = g_per_cm2;
+            let tw = self.t * 2.0 * PI * corner_hz;
+            self.th2_alpha = tw / (1.0 + tw);
+        } else {
+            self.th2_g = 0.0;
+            self.th2_alpha = 0.0;
+            self.th2_p.fill(0.0);
+        }
+    }
+
+    /// Configure optional 1-pole high-pass on skin/wall radiation ONLY (cuts sub-F0 neck/chest
+    /// thump without attenuating lip-radiated fundamental). `hz <= 0` bypasses bit-identically.
+    pub fn set_wall_rad_hp(&mut self, hz: f64) {
+        if hz > 0.0 {
+            self.wall_rad_hp_alpha = 1.0 - exp((-2.0 * PI * hz) / self.fs);
+        } else {
+            self.wall_rad_hp_alpha = 0.0;
+            self.wall_rad_hp_lp = 0.0;
         }
     }
 
@@ -1513,7 +1554,7 @@ impl AirwayNetwork {
 
     /// How many of the states `flush_tiny` looks after are denormal (for tests: none should be).
     pub fn denormal_states(&self) -> usize {
-        let per_node = [&self.p, &self.wall_v, &self.wall_y, &self.vol_src1, &self.vol_src2, &self.th_p, &self.muc_y, &self.muc_v];
+        let per_node = [&self.p, &self.wall_v, &self.wall_y, &self.vol_src1, &self.vol_src2, &self.th_p, &self.th2_p, &self.muc_y, &self.muc_v];
         let per_branch = [&self.u, &self.mom, &self.rad_ul, &self.rad_u];
         let arrays = per_node.iter().chain(per_branch.iter()).map(|a| a.iter().filter(|x| is_denormal(**x)).count()).sum::<usize>();
         let noise = self.noise.iter().map(|s| [s.hp, s.lp1, s.lp2, s.lp3, s.lp4, s.level].iter().filter(|x| is_denormal(**x)).count()).sum::<usize>();
@@ -1524,7 +1565,7 @@ impl AirwayNetwork {
                     + self.rlc_y[s].iter().filter(|x| is_denormal(**x)).count()
             })
             .sum();
-        arrays + noise + sheen + rlc_d + is_denormal(self.rad_prev_total) as usize + is_denormal(self.nose_lp) as usize
+        arrays + noise + sheen + rlc_d + is_denormal(self.rad_prev_total) as usize + is_denormal(self.nose_lp) as usize + is_denormal(self.wall_rad_hp_lp) as usize
     }
 
     /// Zero whatever has decayed to nothing, each on its own. The flush above waits for the whole
@@ -1544,6 +1585,7 @@ impl AirwayNetwork {
             tiny(&mut self.vol_src1[k]);
             tiny(&mut self.vol_src2[k]);
             tiny(&mut self.th_p[k]);
+            tiny(&mut self.th2_p[k]);
             tiny(&mut self.muc_y[k]);
             tiny(&mut self.muc_v[k]);
             for s in 0..3 {
@@ -2000,7 +2042,13 @@ impl AirwayNetwork {
 
         // 5) nodes (radiation loads handled semi-implicitly)
         let t2 = t * t;
-        let mut rad_total = wall_rad_sum;
+        let wall_rad_out = if self.wall_rad_hp_alpha > 0.0 {
+            self.wall_rad_hp_lp += self.wall_rad_hp_alpha * (wall_rad_sum - self.wall_rad_hp_lp);
+            wall_rad_sum - self.wall_rad_hp_lp
+        } else {
+            wall_rad_sum
+        };
+        let mut rad_total = wall_rad_out;
         let mut rad_direct = 0.0;
         let cl = self.closed_area;
         let rlc_any = (self.rlc_on[0] && self.rlc_scale[0] > 1e-6)
@@ -2080,16 +2128,19 @@ impl AirwayNetwork {
             }
             let r = self.rad_of[k];
             let th_active = self.th_g > 0.0 && self.th_node[k];
-            if r < 0 && !th_active && (!rlc_any || self.rlc_node_mask[k] == 0) {
+            let th2_active = self.th2_g > 0.0 && self.th_node[k];
+            if r < 0 && !th_active && !th2_active && (!rlc_any || self.rlc_node_mask[k] == 0) {
                 self.p[k] += (if c_clamped { t / c } else { self.node_t_over_c[k] }) * self.flow_sum[k];
                 continue;
             }
-            let g_th = if th_active {
+            let sa_th = if th_active || th2_active {
                 let sa = if self.area[k] > min_a { self.sqrt_a[k] } else { sqrt_min_a };
-                self.th_g * self.wall_perim[k] * sa * self.dx[k] * (1.0 - self.th_alpha)
+                self.wall_perim[k] * sa * self.dx[k]
             } else {
                 0.0
             };
+            let g_th = if th_active { self.th_g * sa_th * (1.0 - self.th_alpha) } else { 0.0 };
+            let g_th2 = if th2_active { self.th2_g * sa_th * (1.0 - self.th2_alpha) } else { 0.0 };
             let mut g_rlc_tot = 0.0;
             let mut i_eq_tot = 0.0;
             let mut sk_slot = [0.0f64; 3];
@@ -2120,12 +2171,17 @@ impl AirwayNetwork {
                 }
             }
             if r < 0 {
-                if th_active || g_rlc_tot > 0.0 {
+                if th_active || th2_active || g_rlc_tot > 0.0 {
                     let ci = c * inv_t;
-                    let p_new = (ci * self.p[k] + self.flow_sum[k] + g_th * self.th_p[k] - i_eq_tot) / (ci + g_th + g_rlc_tot);
+                    let th_num = (if th_active { g_th * self.th_p[k] } else { 0.0 })
+                        + (if th2_active { g_th2 * self.th2_p[k] } else { 0.0 });
+                    let p_new = (ci * self.p[k] + self.flow_sum[k] + th_num - i_eq_tot) / (ci + g_th + g_th2 + g_rlc_tot);
                     self.p[k] = p_new;
                     if th_active {
                         self.th_p[k] += self.th_alpha * (p_new - self.th_p[k]);
+                    }
+                    if th2_active {
+                        self.th2_p[k] += self.th2_alpha * (p_new - self.th2_p[k]);
                     }
                 } else {
                     self.p[k] += (t / c) * self.flow_sum[k];
@@ -2164,14 +2220,19 @@ impl AirwayNetwork {
                 // unstable at small apertures. U_L lives at integer steps; the node sees its mean.
                 let h = t / (2.0 * lr);
                 let g = 0.5 / rr;
-                let p_new = if th_active || g_rlc_tot > 0.0 {
-                    (p_old * (c * inv_t - 0.5 * h - g) + self.flow_sum[k] - ul_prev + g_th * self.th_p[k] - i_eq_tot) / (c * inv_t + 0.5 * h + g + g_rlc_tot)
+                let p_new = if th_active || th2_active || g_rlc_tot > 0.0 {
+                    let th_num = (if th_active { g_th * self.th_p[k] } else { 0.0 })
+                        + (if th2_active { g_th2 * self.th2_p[k] } else { 0.0 });
+                    (p_old * (c * inv_t - 0.5 * h - g) + self.flow_sum[k] - ul_prev + th_num - i_eq_tot) / (c * inv_t + 0.5 * h + g + g_th + g_th2 + g_rlc_tot)
                 } else {
                     (p_old * (c * inv_t - 0.5 * h - g) + self.flow_sum[k] - ul_prev) / (c * inv_t + 0.5 * h + g)
                 };
                 self.p[k] = p_new;
                 if th_active {
                     self.th_p[k] += self.th_alpha * (p_new - self.th_p[k]);
+                }
+                if th2_active {
+                    self.th2_p[k] += self.th2_alpha * (p_new - self.th2_p[k]);
                 }
                 let ul = ul_prev + h * (p_old + p_new);
                 self.rad_ul[r] = ul;
@@ -2410,6 +2471,8 @@ impl AirwayNetwork {
         self.rad_prev_total = 0.0;
         self.nose_lp = 0.0;
         self.th_p.fill(0.0);
+        self.th2_p.fill(0.0);
+        self.wall_rad_hp_lp = 0.0;
         self.muc_y.fill(0.0);
         self.muc_v.fill(0.0);
     }

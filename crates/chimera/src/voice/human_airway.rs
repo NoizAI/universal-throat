@@ -213,6 +213,14 @@ pub struct HumanAirway {
     pub vallecula_port: usize,
     pub sphenoid: usize,
     pub sphenoid_port: usize,
+    pub ventricle_cav: usize,
+    pub ventricle_port: usize,
+    pub sublingual_cav: usize,
+    pub sublingual_port: usize,
+    pub buccal_cav: usize,
+    pub buccal_port: usize,
+    sublingual_base_area: f64,
+    alv_boost_scale: f64,
     pub lungs: usize,
     pub lung_port: usize,
     /// what the lung port's resistance has over the lower airways' (dyn·s/cm⁵)
@@ -406,6 +414,20 @@ impl HumanAirway {
         // Second piriform fossa branch for speaker-specific L/R asymmetric double antiresonance
         // (Dang & Honda 1997; Takemoto et al. 2006). Dormant until `fossa_asym != 1.0`.
         let fossa2 = net.add_tube(TubeSpec::new("piriform2", n_fo, 2.0 * k, Area::Uniform(0.45 * k * k)).wall(Some(WALL_CHEEK)).perimeter(1.3));
+        // Route A v2 anatomical side-branch cavities (all dormant until explicitly enabled via
+        // `SpokenV2Tuning` so stock/singing/creatures stay 100% bit-identical):
+        // - Morgagni's laryngeal ventricle (Takemoto et al. 2006)
+        // - Sublingual cavity (Espy-Wilson et al. 2000; Takemoto 2010)
+        // - Bilateral buccal cheek pockets (expands F2/F3 damping)
+        let vent_vol = 0.28 * k * k * k;
+        let vent_len = js_max(cbrt(vent_vol), dx_min * 1.1);
+        let ventricle_cav = net.add_tube(TubeSpec::new("ventricle", 1, vent_len, Area::Uniform(vent_vol / vent_len)).wall(Some(WALL_CHEEK)).perimeter(1.4)).first_node();
+        let sub_vol = 0.85 * k * k * k;
+        let sub_len = js_max(cbrt(sub_vol), dx_min * 1.1);
+        let sublingual_cav = net.add_tube(TubeSpec::new("sublingual", 1, sub_len, Area::Uniform(sub_vol / sub_len)).wall(Some(WALL_CHEEK)).perimeter(1.3)).first_node();
+        let buc_vol = 1.35 * k * k * k;
+        let buc_len = js_max(cbrt(buc_vol), dx_min * 1.1);
+        let buccal_cav = net.add_tube(TubeSpec::new("buccal", 1, buc_len, Area::Uniform(buc_vol / buc_len)).wall(Some(WALL_CHEEK)).perimeter(1.5)).first_node();
 
         let lungs = net.add_pressure_node("lungs");
         // half the trachea's characteristic impedance terminates its sound. That's a value for waves,
@@ -429,6 +451,10 @@ impl HumanAirway {
         net.add_port(nasal.node(js_round(n_na as f64 * 0.45) as usize), sinus, PortSpec::new(0.12 * k * k, 0.5 * k).kinetic(0.0, 0.0).no_half_sections());
         // sphenoid sinus (Helmholtz, ~1 kHz) on posterior nasal roof
         let sphenoid_port = net.add_port(nasal.node(js_round(n_na as f64 * 0.20) as usize), sphenoid, PortSpec::new(0.0, 0.45 * k).kinetic(0.0, 0.0).no_half_sections());
+        // Route A v2 dormant side-branch ports
+        let ventricle_port = net.add_port(pharynx.node(1.min(n_ph - 1)), ventricle_cav, PortSpec::new(0.0, 0.30 * k).kinetic(0.0, 0.0).no_half_sections());
+        let sublingual_port = net.add_port(oral.node(((n_or as f64 * 0.68) as usize).min(n_or - 1)), sublingual_cav, PortSpec::new(0.0, 0.50 * k).kinetic(0.0, 0.0).no_half_sections());
+        let buccal_port = net.add_port(oral.node(((n_or as f64 * 0.42) as usize).min(n_or - 1)), buccal_cav, PortSpec::new(0.0, 0.60 * k).kinetic(0.0, 0.0).no_half_sections());
         let rad_lips = net.add_radiation(oral.last_node());
         let rad_nose = net.add_radiation(nasal.last_node());
         net.finalize();
@@ -436,6 +462,9 @@ impl HumanAirway {
         net.set_branch_active(vallecula_port, false);
         net.set_branch_active(sphenoid_port, false);
         net.set_branch_active(fossa2_port, false);
+        net.set_branch_active(ventricle_port, false);
+        net.set_branch_active(sublingual_port, false);
+        net.set_branch_active(buccal_port, false);
         // Pharynx then oral are contiguous and ordered glottis → lips, so a backward scan is the
         // downstream minimum. Thresholds are body-scaled cm². Mode 0 would leave the source whole.
         if VOL_GATE_MODE != 0 {
@@ -473,6 +502,14 @@ impl HumanAirway {
             vallecula_port,
             sphenoid,
             sphenoid_port,
+            ventricle_cav,
+            ventricle_port,
+            sublingual_cav,
+            sublingual_port,
+            buccal_cav,
+            buccal_port,
+            sublingual_base_area: 0.0,
+            alv_boost_scale: 1.0,
             lungs,
             lung_port,
             lung_port_excess,
@@ -1041,6 +1078,38 @@ impl HumanAirway {
         }
     }
 
+    /// Zero-allocation Route A v2 anatomical side-branch cavities (0 = dormant, bit-identical).
+    pub fn set_v2_organs(&mut self, ventricle_area: f64, sublingual_area: f64, buccal_area: f64) {
+        let k2 = self.body.scale * self.body.scale;
+        let va = clamp(ventricle_area, 0.0, 0.50);
+        if va > 0.0 {
+            self.net.set_branch_active(self.ventricle_port, true);
+            self.net.set_port_target(self.ventricle_port, va * k2);
+        } else {
+            self.net.set_branch_active(self.ventricle_port, false);
+        }
+        let sa = clamp(sublingual_area, 0.0, 0.60);
+        self.sublingual_base_area = sa * k2;
+        if sa > 0.0 {
+            self.net.set_branch_active(self.sublingual_port, true);
+            self.net.set_port_target(self.sublingual_port, self.sublingual_base_area * 0.5);
+        } else {
+            self.net.set_branch_active(self.sublingual_port, false);
+        }
+        let ba = clamp(buccal_area, 0.0, 0.70);
+        if ba > 0.0 {
+            self.net.set_branch_active(self.buccal_port, true);
+            self.net.set_port_target(self.buccal_port, ba * k2);
+        } else {
+            self.net.set_branch_active(self.buccal_port, false);
+        }
+    }
+
+    /// Zero-allocation multiplier on spoken alveolar `/s/` boost (`1.0` = legacy `1.65×`).
+    pub fn set_alv_boost_scale(&mut self, scale: f64) {
+        self.alv_boost_scale = if scale > 0.0 { clamp(scale, 0.25, 1.50) } else { 1.0 };
+    }
+
     /// Reset all speaker-profile airway multipliers to exact identity (1.0).
     /// Returns `true` if a profile had been active, `false` for a bit-identical no-op.
     pub fn reset_profile_scales(&mut self) -> bool {
@@ -1364,6 +1433,14 @@ impl HumanAirway {
             0.0
         };
         self.net.set_port_target(self.velum_port, vp);
+        if self.sublingual_base_area > 0.0 {
+            // Dynamic sublingual opening increases as tongue tip raises toward alveolar ridge / retroflex curl.
+            let k = self.body.scale;
+            let tip_lift = smooth(0.4 * k, 1.9 * k, a.tt_y - a.tb_y);
+            let curl_w = clamp(a.tt_curl, 0.0, 1.0);
+            let mod_f = 0.35 + 0.65 * clamp(js_max(tip_lift, curl_w), 0.0, 1.0);
+            self.net.set_port_target(self.sublingual_port, self.sublingual_base_area * mod_f);
+        }
         if advance_stop_env {
             if self.spoken_noise && dt > 0.0 {
                 let k2 = self.body.scale * self.body.scale;
@@ -1650,7 +1727,7 @@ impl HumanAirway {
                             if alv_s && wt > 0.45 {
                                 top = js_min(top * 1.35, 11400.0);
                                 hp_teeth = 3400.0;
-                                alv_boost = 1.65;
+                                alv_boost = 1.65 * self.alv_boost_scale;
                             } else {
                                 top = js_min(top, 10800.0);
                             }
