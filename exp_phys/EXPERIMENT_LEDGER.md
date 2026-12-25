@@ -1,0 +1,43 @@
+# Universal Throat — Route A Pure-Physics Experiment Ledger
+
+Hard Red Lines: `disable_cavity: true`, ZERO neural networks at or after phonation/waveform generation, ZERO text/phoneme leakage into audio post-processing. Upstream "neural brain" motor control (before phonation) and offline training/eval judges (GAN discriminators, WavLM, Whisper, UTMOSv2 monitoring) are permitted.
+
+## Locked Untouched `held16` Scoreboard (all pure FDTD except `B_ref_chcv0008`)
+
+| Date (UTC) | Arm | Engine | `loss_perc` ↓ | `WER` ↓ (E/W) | `UTMOSv2` ↑ (M / F) | `disc_v2` ↑ | `disc_v3 z_gan` ↑ (`z_mpd / z_mrd / z_ssl`) | `disc_v3 M / F` |
+| --- | --- | --- | ---: | ---: | ---: | ---: | :---: | :---: |
+| 2026-12-25 | `B0_pure_fdtd` | stock | `4.8648` | `5.83%` (14/240) | `2.7932` (`3.052 / 2.534`) | `-0.932` | `-0.794` (`-0.290 / -1.134 / -0.956`) | `-0.899 / -0.688` |
+| 2026-12-25 | `RouteA_Iter1` | stock (UV2-only) | `4.7989` | `5.42%` (13/240) | `3.0197` (`3.302 / 2.737`) | `-1.251` | `-1.067` (`-1.161 / -1.047 / -0.995`) | `-1.091 / -1.044` |
+| 2026-12-25 | `RouteA_Iter2_perc` | 48D perc | `4.6176` | `5.00%` (12/240) | `2.8827` (`3.079 / 2.686`) | `-1.073` | `-0.936` (`-1.160 / -0.804 / -0.846`) | `-0.686 / -1.187` |
+| 2026-12-25 | `RouteA_Iter2_v2gan` | 56D `chimera_v2` + `disc_v2` | `4.6615` | **`3.33%`** (8/240) | `2.7103` (`2.937 / 2.484`) | `-0.375` | `-0.116` (`+0.839 / -0.414 / -0.774`) | `-0.198 / -0.035` |
+| 2026-12-25 | **`RouteA_Iter3_v3ssl`** | 56D `chimera_v3` (`srcDriftFix`) + `disc_v3` | `4.6499` | `5.42%` (13/240) | `2.5948` (`2.946 / 2.244`) | **`-0.195`** | **`+0.118`** (`+1.387 / -0.221 / -0.810`) | `-0.150 / +0.388` |
+| 2026-12-25 | *`B_ref_chcv0008`* | *offline neural ref* | *`0.0000`* | *`0.42%` (1/240)* | *`3.4947` (`3.394 / 3.596`)* | *`-0.094`* | *`+0.439` (`+0.527 / -0.077 / +0.867`)* | *`+0.255 / +0.623`* |
+
+## Key Milestones & Decisions
+
+### 2026-12-25 14:24 UTC — `RouteA_Iter3_v3ssl` (Track 7a Male + Track 8a Female)
+- **Changes**: `chimera_v3` (`srcDriftFix=1.0`, fixing 15× slow `fs/32` drift clock in `glottis.rs`), 3-head `disc_v3.pt` (`MPD + Complex-MRD + WavLM[:7] SSL-Disc`, F0-matched gender, symmetric `DiffAugment`, z-score calibration), online Phase-2 adversarial refresh (`disc_adv.pt`), `mpd_floor` guardrail.
+- **Shootout selection (`dev16`)**:
+  - Male `track7a_male_v3/best_config.json` (`cma_g25`, `w=0.16`): `UV2=2.9304` (+0.211 vs Iter2), `loss=4.5036` (best), `z_gan=-0.040`, `WER=4.96%`.
+  - Female `track8a_female_v3/best_config.json` (`cma_g20`, `w=0.16`): `UV2=2.2415` (+0.322 vs Iter2, +0.139 vs B0), `loss=4.7035`, `z_gan=+0.512`, `WER=8.87%`.
+- **Untouched `held16` Takeaways**:
+  - `disc_v3 z_gan` crossed positive for the first time (`-0.116 → +0.118`), `z_mrd` closed 81% of the gap to `B_ref` (`-1.134 → -0.221` vs `-0.077`), and `disc_v2` halved the remaining gap (`-0.375 → -0.195` vs `-0.094`).
+  - Female `held16 WER` stayed ultra-low at **`1.72%` (2/116)** while male `held16 WER` rose (`4.84% → 8.87%`), and female `held16 UV2` dropped (`2.484 → 2.244`) despite improving on `dev16` (`1.919 → 2.241`).
+  - **Root-cause caught**: Unbounded `z_mpd` grew to `+2.03` on female (`+1.387` avg), letting MPD reward overpower `z_ssl` (`-0.810` vs `B_ref +0.867`). **Fix applied**: Bounded per-head `tanh` z-score in `opt_cmaes_surrogate.py` (`±1.5` MPD/MRD, `±2.5` SSL) + mandatory `UTMOSv2` monitoring & non-regression guardrail.
+
+### 2026-12-25 14:29 UTC — `chimera_v4` P1 Pure-Physics 9-Arm Ablation (`dev16`, base=`RouteA_Iter3_v3ssl`)
+- **Build & Tests**: Standard `--release` build; `denormals` 18/18, `engine` 7/7, `golden_creatures` 5/5, `golden_voice` 1/1, `core_alloc` 1/1 (0B audio-thread alloc). Off-path `base_v4bin` bit-identical (`loss=4.6033, z_gan=+0.236, UV2=2.5861, r_s=5.17s`).
+- **Causal Single-Factor Findings** (all opt-in, default `0.0`):
+  - `p1_visc_08 / 16` (`viscHiScale`): zero latency overhead (`5.20s`), monotonically improves all 3 GAN heads (`z_gan +0.236 → +0.243 → +0.252`, `z_mrd -0.016 → +0.013`, `z_ssl -0.814 → -0.811`), mild `UV2 -0.009 ~ -0.026` when applied un-tuned.
+  - `p1_rebound_05` (`closureRebound=0.5`): lifts `z_gan` (`+0.236 → +0.282`, M `0.000`, F `+0.564`), `z_mrd` (`+0.031`), AND `UV2` on both genders (`2.5861 → 2.5962`, M `2.9453`, F `2.2471`); steepens `P2V` (`32.5 → 33.3 dB`) slightly raising `loss_perc` when un-tuned.
+  - `p1_vortex_10` (`jetVortex=1.0`): lifts male `UV2` (`2.9304 → 2.9612`), slightly lowers female `UV2` (`2.2417 → 2.2140`).
+- **Decision**: Expose `viscHiScale/Hz`, `closureRebound`, `jetVortex` as searchable opt-in knobs in the next optimizer round rather than hardcoding global defaults.
+
+### 2026-12-25 14:25 UTC — Female Gap Source-Code Root-Cause Audit
+1. `1–3.5 kHz` (`F2/F3` clarity) hole of **`-3.89 dB`** vs `B_ref` (`Iter3 held16 F: -13.65 dB` vs `B_ref: -9.76 dB`): `human_voice.rs:1710-1727` enables **`mod0_mode = 1`** (passive RLC notch dampers fixed at **`1760 Hz` & `2950 Hz`**) AND **`sonorant_shade_scale = 1.35`** exclusively on female.
+2. `8–16 kHz` air/sibilance drop of **`-6.38 dB`** vs `B_ref` (`-22.40 dB` vs `-16.02 dB`): `directivityDb` default `-0.60` capped at `+3.8` (engine supports `±6.0`) and `sheenBandScale` unsearched (locked at `4.5 kHz`).
+3. High-F0 glottal softening (`OQ_base 0.678` vs male `0.552`, `high_f0_oq=0.36`, `posterior_gap=0.05`, no `MALE_SHARP_ADD`, `corr_perturb=1.0`), reducing `sfm_0k5_4k` (`0.0756` vs `B_ref 0.1109`).
+4. 105-slot `VoiceProfile` already exposes `sonorantShadeScale`, `foldOpenPhaseBias`, `brightness`, `skew2`, `tension`, `sheenBandScale`, `directivityDb ±6`, `tbXOffset/jawOffset`; adding `mod0Scale` lets the optimizer directly tune or disable the 1760/2950 Hz RLC hole.
+
+### Active Background Pipeline
+- **Multi-domain `gan_data_v4 → disc_v4.pt`** (`PIPELINE_PID=37394` on Vast `67922476`): ~4,500 clips across `LibriTTS-R train-clean-100` (restored, half speakers) + `Original LibriTTS train-clean-100` (unrestored, disjoint speakers) + `LJSpeech-1.1` (300 clips) + unseen val (`test-clean` 200 + `dev-clean` 200), 5-bucket diverse FDTD fakes.

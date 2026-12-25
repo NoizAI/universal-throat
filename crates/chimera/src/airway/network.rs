@@ -232,6 +232,8 @@ pub struct NoiseSource {
     lp_coef: f64,
     lp4_coef: f64,
     hp_coef: f64,
+    /// P1-C: power-bounded vortex envelope state (0 when jet_vortex == 0).
+    vortex_env: f64,
     /// last amplitude (telemetry)
     pub level: f64,
 }
@@ -392,6 +394,15 @@ pub struct AirwayNetwork {
     wall_rad_hp_lp: f64,
     // --- P0 lip radiation fix (0 = legacy bit-identical) ---
     lip_rad_fix: f64,
+    // --- P1-A passive Foster RL series viscothermal damping (0 = off, bit-identical) ---
+    visc_hi_scale: f64,
+    visc_hi_alpha: f64,
+    visc_hi_u: Vec<f64>,
+    // --- P1-C power-bounded unsteady jet/burst vortex state (0 = off, bit-identical) ---
+    jet_vortex: f64,
+    sheen_vortex_env: f64,
+    jet_att_coef: f64,
+    jet_rel_coef: f64,
 
     // --- sources/boundaries ---
     noise: Vec<NoiseSource>,
@@ -592,6 +603,13 @@ impl AirwayNetwork {
             wall_rad_hp_alpha: 0.0,
             wall_rad_hp_lp: 0.0,
             lip_rad_fix: 0.0,
+            visc_hi_scale: 0.0,
+            visc_hi_alpha: 0.0,
+            visc_hi_u: Vec::new(),
+            jet_vortex: 0.0,
+            sheen_vortex_env: 0.0,
+            jet_att_coef: 1.0 - exp(-1.0 / (0.00035 * fs)),
+            jet_rel_coef: 1.0 - exp(-1.0 / (0.0014 * fs)),
             noise: Vec::with_capacity(16),
             noise_next: Vec::with_capacity(16),
             rng: Rng::new(12345),
@@ -870,6 +888,7 @@ impl AirwayNetwork {
         self.u = zf(b);
         self.mom = zf(b);
         self.l_prev = zf(b);
+        self.visc_hi_u = zf(b);
         self.branch_active = vec![true; b];
         self.th_node = vec![false; n];
         self.th_p = zf(n);
@@ -1141,6 +1160,32 @@ impl AirwayNetwork {
     /// Blend `0.0` (legacy `p_mean / L_r`) .. `1.0` (momentum-consistent `(ul - ul_raw_prev) / dt`) on lip radiation.
     pub fn set_lip_rad_fix(&mut self, mix: f64) {
         self.lip_rad_fix = if mix < 0.0 { 0.0 } else if mix > 1.0 { 1.0 } else { mix };
+    }
+
+    /// P1-A: Passive Foster RL series viscothermal damping `Z_hf(s) = scale * r * s / (s + omega_v)`.
+    /// `scale <= 0` disables completely (zero overhead, bit-identical off-path).
+    pub fn set_visc_hi(&mut self, scale: f64, corner_hz: f64) {
+        if scale > 0.0 && corner_hz > 0.0 {
+            self.visc_hi_scale = scale;
+            let tw = self.t * 2.0 * PI * corner_hz;
+            self.visc_hi_alpha = tw / (1.0 + tw);
+        } else {
+            self.visc_hi_scale = 0.0;
+            self.visc_hi_alpha = 0.0;
+            self.visc_hi_u.fill(0.0);
+        }
+    }
+
+    /// P1-C: Power-bounded `max(0, Δp·U)` unsteady jet/burst vortex state blend (`0.0` = off, bit-identical).
+    pub fn set_jet_vortex(&mut self, mix: f64) {
+        let m = clamp(mix, 0.0, 1.0);
+        self.jet_vortex = m;
+        if m <= 0.0 {
+            self.sheen_vortex_env = 0.0;
+            for s in self.noise.iter_mut() {
+                s.vortex_env = 0.0;
+            }
+        }
     }
 
     /// Replace one tube's skin/wall radiation fraction without allocating.
@@ -1563,10 +1608,10 @@ impl AirwayNetwork {
     /// How many of the states `flush_tiny` looks after are denormal (for tests: none should be).
     pub fn denormal_states(&self) -> usize {
         let per_node = [&self.p, &self.wall_v, &self.wall_y, &self.vol_src1, &self.vol_src2, &self.th_p, &self.th2_p, &self.muc_y, &self.muc_v];
-        let per_branch = [&self.u, &self.mom, &self.rad_ul, &self.rad_u];
+        let per_branch = [&self.u, &self.mom, &self.visc_hi_u, &self.rad_ul, &self.rad_u];
         let arrays = per_node.iter().chain(per_branch.iter()).map(|a| a.iter().filter(|x| is_denormal(**x)).count()).sum::<usize>();
-        let noise = self.noise.iter().map(|s| [s.hp, s.lp1, s.lp2, s.lp3, s.lp4, s.level].iter().filter(|x| is_denormal(**x)).count()).sum::<usize>();
-        let sheen = [self.sheen_hp, self.sheen_lp1, self.sheen_lp2, self.sheen_lp3, self.sheen_lp4].iter().filter(|x| is_denormal(**x)).count();
+        let noise = self.noise.iter().map(|s| [s.hp, s.lp1, s.lp2, s.lp3, s.lp4, s.vortex_env, s.level].iter().filter(|x| is_denormal(**x)).count()).sum::<usize>();
+        let sheen = [self.sheen_hp, self.sheen_lp1, self.sheen_lp2, self.sheen_lp3, self.sheen_lp4, self.sheen_vortex_env].iter().filter(|x| is_denormal(**x)).count();
         let rlc_d: usize = (0..3)
             .map(|s| {
                 self.rlc_v[s].iter().filter(|x| is_denormal(**x)).count()
@@ -1604,6 +1649,7 @@ impl AirwayNetwork {
         for j in 0..self.n_branches {
             tiny(&mut self.u[j]);
             tiny(&mut self.mom[j]);
+            tiny(&mut self.visc_hi_u[j]);
         }
         for r in 0..self.rad_ul.len() {
             tiny(&mut self.rad_ul[r]);
@@ -1616,6 +1662,7 @@ impl AirwayNetwork {
             tiny(&mut s.lp2);
             tiny(&mut s.lp3);
             tiny(&mut s.lp4);
+            tiny(&mut s.vortex_env);
             tiny(&mut s.level);
         }
         tiny(&mut self.sheen_hp);
@@ -1623,6 +1670,7 @@ impl AirwayNetwork {
         tiny(&mut self.sheen_lp2);
         tiny(&mut self.sheen_lp3);
         tiny(&mut self.sheen_lp4);
+        tiny(&mut self.sheen_vortex_env);
         tiny(&mut self.nose_lp);
     }
 
@@ -1647,6 +1695,7 @@ impl AirwayNetwork {
                 lp_coef: 1.0 - exp((-2.0 * PI * s.lowpass_hz) / self.fs),
                 lp4_coef: 1.0 - exp((-2.0 * PI * js_min(s.lowpass_hz * 1.48, 0.44 * self.fs)) / self.fs),
                 hp_coef: exp((-2.0 * PI * s.highpass_hz) / self.fs),
+                vortex_env: prev.map_or(0.0, |p| p.vortex_env),
                 level: 0.0,
             });
         }
@@ -1669,6 +1718,11 @@ impl AirwayNetwork {
         }
         self.u.fill(0.0);
         self.mom.fill(0.0);
+        self.visc_hi_u.fill(0.0);
+        self.sheen_vortex_env = 0.0;
+        for s in self.noise.iter_mut() {
+            s.vortex_env = 0.0;
+        }
         self.rad_ul.fill(0.0);
     }
 
@@ -1862,11 +1916,18 @@ impl AirwayNetwork {
             let (port_area_step, port_len, port_half, port_slit, port_extra_r, port_kin, port_kex) = (&self.port_area_step[..nb], &self.port_len[..nb], &self.port_half[..nb], &self.port_slit[..nb], &self.port_extra_r[..nb], &self.port_kin[..nb], &self.port_kex[..nb]);
             let (br_dirty, ser_open, ser_aeff) = (&mut self.br_dirty[..nb], &mut self.ser_open[..nb], &mut self.ser_aeff[..nb]);
             let (ser_l, ser_r, ser_kf, ser_kb) = (&mut self.ser_l[..nb], &mut self.ser_r[..nb], &mut self.ser_kf[..nb], &mut self.ser_kb[..nb]);
+            let visc_hi_scale = self.visc_hi_scale;
+            let visc_hi_alpha = self.visc_hi_alpha;
+            let visc_hi_on = visc_hi_scale > 0.0;
+            let visc_hi_u = &mut self.visc_hi_u[..nb];
             for j in 0..nb {
                 if !b_act[j] {
                     u_arr[j] = 0.0;
                     mom[j] = 0.0;
                     branch_area[j] = 0.0;
+                    if visc_hi_on {
+                        visc_hi_u[j] = 0.0;
+                    }
                     continue;
                 }
                 let a = b_a[j];
@@ -1890,6 +1951,9 @@ impl AirwayNetwork {
                             u_arr[j] = 0.0;
                             mom[j] = 0.0;
                             branch_area[j] = a_eff;
+                            if visc_hi_on {
+                                visc_hi_u[j] = 0.0;
+                            }
                             continue;
                         }
                         ser_open[j] = 1;
@@ -1919,6 +1983,9 @@ impl AirwayNetwork {
                         u_arr[j] = 0.0;
                         mom[j] = 0.0;
                         branch_area[j] = ser_aeff[j];
+                        if visc_hi_on {
+                            visc_hi_u[j] = 0.0;
+                        }
                         continue;
                     } else {
                         a_eff = ser_aeff[j];
@@ -1969,8 +2036,14 @@ impl AirwayNetwork {
                 }
                 let lp = l_prev[j];
                 let m0 = if enable_energy_safe && l < lp { l * u_arr[j] } else { mom[j] };
-                let c = p[a] - p[b] + psrc[j] + m0 * inv_t;
-                let bq = l * inv_t + r;
+                let mut c = p[a] - p[b] + psrc[j] + m0 * inv_t;
+                let mut bq = l * inv_t + r;
+                let series_vh = visc_hi_on && b_kind[j] == KIND_SERIES;
+                if series_vh {
+                    let r_hf = visc_hi_scale * r * (1.0 - visc_hi_alpha);
+                    c += r_hf * visc_hi_u[j];
+                    bq += r_hf;
+                }
                 let u = if c >= 0.0 {
                     if kf > 0.0 { (2.0 * c) / (bq + sqrt(bq * bq + 4.0 * kf * c)) } else { c / bq }
                 } else if kb > 0.0 {
@@ -1979,6 +2052,9 @@ impl AirwayNetwork {
                     c / bq
                 };
                 u_arr[j] = u;
+                if series_vh {
+                    visc_hi_u[j] += visc_hi_alpha * (u - visc_hi_u[j]);
+                }
                 mom[j] = l * u;
                 l_prev[j] = l;
                 flow_sum[a] -= u;
@@ -2290,7 +2366,7 @@ impl AirwayNetwork {
         let area = if self.flanagan_rad_out { self.branch_area[glottis] } else { self.port_area[glottis] };
         let scale = self.sqrt_fs_96k;
         if self.sheen_gain > 0.0 || self.sheen_open_gain > 0.0 {
-            let gate = if self.flanagan_rad_out {
+            let mut gate = if self.flanagan_rad_out {
                 // Physical pitch-synchronous glottal-jet shear aspiration (Re^2 ∝ (|U|/√A)^2):
                 // peaks during high-velocity open & closing phases instead of filling the closed-phase valley.
                 let u_abs = self.u[glottis].abs();
@@ -2302,6 +2378,15 @@ impl AirwayNetwork {
                 // A small open-phase floor fills the gaps between harmonics; the closed phase carries the rest.
                 0.20 + 0.80 * closed
             };
+            if self.jet_vortex > 0.0 {
+                let dp_g = self.p[self.b_a[glottis]] - self.p[self.b_b[glottis]];
+                let p_diss = js_max(0.0, dp_g * self.u[glottis]);
+                let p_gate = smoothstep(250.0, 1600.0, sqrt(p_diss));
+                let target_g = 0.04 + 1.30 * p_gate * p_gate;
+                let coef = if target_g > self.sheen_vortex_env { self.jet_att_coef } else { self.jet_rel_coef };
+                self.sheen_vortex_env += coef * (target_g - self.sheen_vortex_env);
+                gate = gate + self.jet_vortex * (self.sheen_vortex_env - gate);
+            }
             let w = self.sheen_rng.bipolar() * 1.732;
             self.sheen_hp += (1.0 - self.sheen_hp_coef) * (w - self.sheen_hp);
             let hp_out = w - self.sheen_hp;
@@ -2359,6 +2444,15 @@ impl AirwayNetwork {
                     let x = re * re - RE_CRIT * RE_CRIT;
                     amp = (s.gain * scale * x) / (1.0 + x / sat); // bounded growth at very high Re
                 }
+            }
+            if self.jet_vortex > 0.0 {
+                let dp = self.p[self.b_a[s.src]] - self.p[self.b_b[s.src]];
+                let p_diss = js_max(0.0, dp * u);
+                let p_ok = smoothstep(30.0, 260.0, sqrt(p_diss));
+                let amp_p = amp * p_ok;
+                let coef = if amp_p > s.vortex_env { self.jet_att_coef } else { self.jet_rel_coef };
+                s.vortex_env += coef * (amp_p - s.vortex_env);
+                amp = amp + self.jet_vortex * (s.vortex_env - amp);
             }
             // white → high-pass (1st order) → low-pass (2-pole for female alveolar /s/ teeth jet ≥3 kHz
             // so 6.5-10 kHz sibilance is preserved; 4-pole Kolmogorov elsewhere).
@@ -2479,6 +2573,11 @@ impl AirwayNetwork {
         self.u.fill(0.0);
         self.mom.fill(0.0);
         self.l_prev.fill(0.0);
+        self.visc_hi_u.fill(0.0);
+        self.sheen_vortex_env = 0.0;
+        for s in self.noise.iter_mut() {
+            s.vortex_env = 0.0;
+        }
         self.wall_y.fill(0.0);
         self.wall_v.fill(0.0);
         self.rad_ul.fill(0.0);

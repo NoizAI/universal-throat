@@ -431,10 +431,26 @@ def eval_population(
                 rec["mpd_logit"] = round(g_mpd, 4)
                 rec["mrd_logit"] = round(g_mrd, 4)
                 rec["z_gan"] = round(z_gan, 4)
+                if "z_mpd" in slice_g[0] and "z_mrd" in slice_g[0]:
+                    z_mpd_m = float(np.mean([g["z_mpd"] for g in slice_g]))
+                    z_mrd_m = float(np.mean([g["z_mrd"] for g in slice_g]))
+                    rec["z_mpd"] = round(z_mpd_m, 4)
+                    rec["z_mrd"] = round(z_mrd_m, 4)
+                    z_mpd_b = float(1.5 * np.tanh(z_mpd_m / 1.5))
+                    z_mrd_b = float(1.5 * np.tanh(z_mrd_m / 1.5))
+                    if "ssl_logit" in slice_g[0]:
+                        z_ssl_m = float(np.mean([g["z_ssl"] for g in slice_g]))
+                        z_ssl_b = float(2.5 * np.tanh(z_ssl_m / 2.5))
+                        z_gan_b = (z_mpd_b + z_mrd_b + z_ssl_b) / 3.0
+                    else:
+                        z_gan_b = 0.5 * (z_mpd_b + z_mrd_b)
+                    rec["z_gan_bounded"] = round(z_gan_b, 4)
+                else:
+                    z_gan_b = z_gan
                 if "ssl_logit" in slice_g[0]:
                     rec["ssl_logit"] = round(float(np.mean([g["ssl_logit"] for g in slice_g])), 4)
                     rec["z_ssl"] = round(float(np.mean([g["z_ssl"] for g in slice_g])), 4)
-                gan_term = z_gan if use_zscore else g_avg
+                gan_term = z_gan_b if use_zscore else g_avg
                 rec["primary"] = round(-lp + gan_weight * gan_term, 5)
             else:
                 rec["primary"] = round(-lp, 5)

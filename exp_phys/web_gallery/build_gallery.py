@@ -42,6 +42,12 @@ ARM_META = {
         "color": "#a855f7",
         "note": "disable_cavity=true · Track 5/6 (56D 器官+粘热损耗 + 双头在线对抗 disc_adv)",
     },
+    "RouteA_Iter3_v3ssl": {
+        "label": "RouteA Iter3-v3SSL (Pure FDTD)",
+        "badge": "100% 纯物理 · chimera_v3 + disc_v3 三头对抗",
+        "color": "#ec4899",
+        "note": "disable_cavity=true · Track 7/8 (56D + srcDriftFix + MPD/Complex-MRD/WavLM-SSL 在线对抗)",
+    },
     "RouteA_Iter2": {
         "label": "RouteA Iter2 (Pure FDTD+)",
         "badge": "100% 纯物理",

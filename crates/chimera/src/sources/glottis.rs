@@ -113,6 +113,8 @@ pub struct GlottisParams {
     pub abduct_scale: f64,
     /// Step `src_drift` on the exact `fs / 32` clock instead of once per glottal cycle.
     pub src_drift_fix: bool,
+    /// P1-B: High-F0 glottal closure rebound & fillet sharpening (`0.0` = off, bit-identical).
+    pub closure_rebound: f64,
 }
 
 pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
@@ -160,6 +162,7 @@ pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
     corr_perturb: 0.0,
     abduct_scale: 1.0,
     src_drift_fix: false,
+    closure_rebound: 0.0,
 };
 
 #[derive(Clone, Debug)]
@@ -214,6 +217,7 @@ pub struct ParametricGlottis {
     zip_close_a2: f64,
     zip_alt_oq: f64,
     zip_alt_fil: f64,
+    zip_rebound: f64,
     dp_acc: f64,
     dp_cnt: u32,
     dp_cycle: f64,
@@ -273,6 +277,7 @@ impl ParametricGlottis {
             zip_close_a2: 0.58,
             zip_alt_oq: 0.0,
             zip_alt_fil: 1.0,
+            zip_rebound: 0.0,
             dp_acc: 0.0,
             dp_cnt: 0,
             dp_cycle: 6.4 * CM_H2O,
@@ -296,6 +301,7 @@ impl ParametricGlottis {
         self.zip_ready = false;
         self.zip_alt_oq = 0.0;
         self.zip_alt_fil = 1.0;
+        self.zip_rebound = 0.0;
         self.corr_p = 0.0;
         self.corr_a = 0.0;
         self.corr_q = 0.0;
@@ -592,7 +598,9 @@ impl ParametricGlottis {
             0.0
         };
         let eff_asym = p.glottal_return_asym + dyn_asym;
-        let slope_end = if eff_asym == 0.0 {
+        let reb = clamp(p.closure_rebound, 0.0, 1.0);
+        self.zip_rebound = reb;
+        let mut slope_end = if eff_asym == 0.0 {
             self.zip_close_a1 = 0.42;
             self.zip_close_a2 = 0.58;
             0.5 * PI * sharp * (1.0 + CLOSE_ACCEL)
@@ -602,6 +610,9 @@ impl ParametricGlottis {
             self.zip_close_a2 = accel;
             0.5 * PI * sharp * (1.0 + accel)
         };
+        if reb > 0.0 {
+            slope_end *= 1.0 + 0.22 * reb;
+        }
 
         // Convert physical zipper closure duration (ms) & contact fillet (ms) into phase units via f0
         // so the spectral rolloff knee f_c ≈ 0.44 / zip_ms stays invariant across Male 85–130 Hz & Female 165–220 Hz!
@@ -612,6 +623,9 @@ impl ParametricGlottis {
         };
         let mut zip_ms = clamp(p.zipper_wedge * hi_zip * (1.0 - 0.30 * eff_delta + 0.8 * sd) * js_max(0.50, dyn_zip), 0.04, 1.30);
         let mut fil_ms = clamp(p.return_fillet_ms * hi_zip * (1.0 - 0.25 * eff_delta) * js_max(0.50, dyn_fil), 0.02, 0.85);
+        if reb > 0.0 && f0_ref > 170.0 {
+            fil_ms = clamp(fil_ms / (1.0 + 0.28 * reb * log2(f0_ref / 170.0)), 0.02, 0.85);
+        }
         if self.zip_alt_fil != 1.0 {
             fil_ms = clamp(fil_ms * self.zip_alt_fil, 0.02, 0.85);
         }
@@ -703,7 +717,14 @@ impl ParametricGlottis {
                     js_max(-2.0, -slope_end * (u - 1.0))
                 };
                 let sm = 0.5 * (raw + sqrt(raw * raw + self.zip_eps_a2[i]));
-                js_max(0.0, sm - self.zip_fl_end[i]) * self.zip_inv_excursion[i]
+                let mut val = js_max(0.0, sm - self.zip_fl_end[i]) * self.zip_inv_excursion[i];
+                if self.zip_rebound > 0.0 && u > 0.78 && u < 1.38 {
+                    let r_t = (u - 0.78) * (1.0 / 0.60);
+                    let lobe = sin(PI * r_t);
+                    let arrest = 0.055 * self.zip_rebound * lobe * lobe * exp(-1.8 * r_t);
+                    val = js_min(1.0, val + arrest * (1.0 - val));
+                }
+                val
             };
             let y = GL_Y[i];
             area += W_BOW[i] * (p_i + post * y * y * (1.0 - p_i));

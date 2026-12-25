@@ -773,6 +773,14 @@ pub struct SpokenV2Tuning {
     pub lip_rad_fix: f64,
     /// P0 fix: step `src_drift` on exact `fs/32` clock instead of per-glottal-cycle (`0.0` = off, `>0.5` = on).
     pub src_drift_fix: f64,
+    /// P1-A: Passive Foster RL series viscothermal damping scale (`× r`, `0.0` = off, bit-identical).
+    pub visc_hi_scale: f64,
+    /// P1-A: Corner Hz for series viscothermal RL branch (`0.0` = default 2400 Hz).
+    pub visc_hi_hz: f64,
+    /// P1-B: High-F0 glottal closure rebound & fillet sharpening (`0.0` = off, bit-identical).
+    pub closure_rebound: f64,
+    /// P1-C: Power-bounded `max(0, Δp·U)` unsteady jet/burst vortex state blend (`0.0` = off, bit-identical).
+    pub jet_vortex: f64,
 }
 
 /// Closure and skew of the area pulse. The closure steepens only above the speaking effort:
@@ -1497,6 +1505,14 @@ impl HumanVoice {
         self.airway.set_alv_boost_scale(t.alv_boost_scale);
         self.airway.net.set_lip_rad_fix(t.lip_rad_fix);
         self.glottis.params.src_drift_fix = t.src_drift_fix > 0.5;
+        if t.visc_hi_scale > 0.0 {
+            let vhz = if t.visc_hi_hz > 0.0 { t.visc_hi_hz } else { 2400.0 };
+            self.airway.net.set_visc_hi(t.visc_hi_scale, vhz);
+        } else {
+            self.airway.net.set_visc_hi(0.0, 0.0);
+        }
+        self.airway.net.set_jet_vortex(t.jet_vortex);
+        self.glottis.params.closure_rebound = clamp(t.closure_rebound, 0.0, 1.0);
         self.apply_source();
     }
 
@@ -1625,6 +1641,9 @@ impl HumanVoice {
             self.airway.set_alv_boost_scale(1.0);
             self.airway.net.set_lip_rad_fix(0.0);
             self.glottis.params.src_drift_fix = false;
+            self.airway.net.set_visc_hi(0.0, 0.0);
+            self.airway.net.set_jet_vortex(0.0);
+            self.glottis.params.closure_rebound = 0.0;
             self.propagation.set_chest_tilt(0.0);
             self.propagation.set_chest_freq_hz(200.0);
             self.propagation.set_directivity_db(0.0);
