@@ -6,7 +6,7 @@
 
 <br />
 
-<a href="https://github.com/user-attachments/assets/0dcaf5da-1e54-4163-acec-140ee6b653b7">
+<a href="https://storage.googleapis.com/noiz_video_public/universal-throat/Universal-Throat-Atlas-Web.mp4">
   <img src="banner.jpg" alt="Universal Throat — 映像を再生（音声オン）" width="100%" />
 </a>
 
@@ -20,7 +20,7 @@
 
 [![3D Studio を今すぐ試す](https://img.shields.io/badge/3D_Studio_を試す-インストール不要-0E7C66?style=for-the-badge&logo=googlechrome&logoColor=white)](https://noizai.github.io/universal-throat/)
 &nbsp;
-[![映像を再生](https://img.shields.io/badge/映像を再生-音声オン-C4452D?style=for-the-badge&logo=youtube&logoColor=white)](https://github.com/user-attachments/assets/0dcaf5da-1e54-4163-acec-140ee6b653b7)
+[![映像を再生](https://img.shields.io/badge/映像を再生-音声オン-C4452D?style=for-the-badge&logo=youtube&logoColor=white)](https://storage.googleapis.com/noiz_video_public/universal-throat/Universal-Throat-Atlas-Web.mp4)
 &nbsp;
 [![クイックスタート](https://img.shields.io/badge/クイックスタート-CLI_%26_Web-181715?style=for-the-badge&logo=rust&logoColor=white)](#quick-start)
 &nbsp;

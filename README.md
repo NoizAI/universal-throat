@@ -6,7 +6,7 @@
 
 <br />
 
-<a href="https://github.com/user-attachments/assets/0dcaf5da-1e54-4163-acec-140ee6b653b7">
+<a href="https://storage.googleapis.com/noiz_video_public/universal-throat/Universal-Throat-Atlas-Web.mp4">
   <img src="docs/banner.jpg" alt="Universal Throat — Plate I: Mock a Throat to Speak (Click to Watch Film, Sound On)" width="100%" />
 </a>
 
@@ -20,7 +20,7 @@ Clone any voice in 5 seconds **right in your browser** (zero Python, zero server
 
 [![Try Live 3D Studio](https://img.shields.io/badge/Try_Live_3D_Studio-No_Install-0E7C66?style=for-the-badge&logo=googlechrome&logoColor=white)](https://noizai.github.io/universal-throat/)
 &nbsp;
-[![Watch Film](https://img.shields.io/badge/Watch_Film-Sound_On-C4452D?style=for-the-badge&logo=youtube&logoColor=white)](https://github.com/user-attachments/assets/0dcaf5da-1e54-4163-acec-140ee6b653b7)
+[![Watch Film](https://img.shields.io/badge/Watch_Film-Sound_On-C4452D?style=for-the-badge&logo=youtube&logoColor=white)](https://storage.googleapis.com/noiz_video_public/universal-throat/Universal-Throat-Atlas-Web.mp4)
 &nbsp;
 [![Quick Start](https://img.shields.io/badge/Quick_Start-CLI_%26_Web-181715?style=for-the-badge&logo=rust&logoColor=white)](#quick-start)
 &nbsp;

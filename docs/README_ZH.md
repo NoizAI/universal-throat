@@ -6,7 +6,7 @@
 
 <br />
 
-<a href="https://github.com/user-attachments/assets/0dcaf5da-1e54-4163-acec-140ee6b653b7">
+<a href="https://storage.googleapis.com/noiz_video_public/universal-throat/Universal-Throat-Atlas-Web.mp4">
   <img src="banner.jpg" alt="Universal Throat — 点击播放宣传片（请打开声音）" width="100%" />
 </a>
 
@@ -20,7 +20,7 @@
 
 [![在线体验 3D Studio](https://img.shields.io/badge/在线体验_3D_Studio-零安装直玩-0E7C66?style=for-the-badge&logo=googlechrome&logoColor=white)](https://noizai.github.io/universal-throat/)
 &nbsp;
-[![观看演示片](https://img.shields.io/badge/观看演示片-请打开声音-C4452D?style=for-the-badge&logo=youtube&logoColor=white)](https://github.com/user-attachments/assets/0dcaf5da-1e54-4163-acec-140ee6b653b7)
+[![观看演示片](https://img.shields.io/badge/观看演示片-请打开声音-C4452D?style=for-the-badge&logo=youtube&logoColor=white)](https://storage.googleapis.com/noiz_video_public/universal-throat/Universal-Throat-Atlas-Web.mp4)
 &nbsp;
 [![快速开始](https://img.shields.io/badge/快速开始-CLI_与_Web-181715?style=for-the-badge&logo=rust&logoColor=white)](#quick-start)
 &nbsp;
