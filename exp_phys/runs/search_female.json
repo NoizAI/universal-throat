@@ -1,0 +1,104 @@
+{
+  "body": "female",
+  "best_cfg": {
+    "v2": {
+      "propHpHz": 145.0
+    },
+    "profile": {
+      "mucosaR": 0.95,
+      "zipperWedgeMs": 0.34
+    }
+  },
+  "best_res": {
+    "utmosv2": 2.6813,
+    "tilt_db": -18.04,
+    "crest_db": 17.43,
+    "sfm": 0.0602,
+    "rms_db": -29.39,
+    "sec": 32.6,
+    "wer": 0.09677,
+    "wer_errs": 12,
+    "wer_words": 124
+  },
+  "history": [
+    {
+      "step": "init",
+      "cfg": {},
+      "res": {
+        "utmosv2": 2.3513,
+        "tilt_db": -18.41,
+        "crest_db": 17.07,
+        "sfm": 0.0662,
+        "rms_db": -28.82,
+        "sec": 140.2,
+        "wer": 0.09677,
+        "wer_errs": 12,
+        "wer_words": 124
+      }
+    },
+    {
+      "step": "r1:v2.propHpHz=145.0",
+      "cfg": {
+        "v2": {
+          "propHpHz": 145.0
+        }
+      },
+      "res": {
+        "utmosv2": 2.6501,
+        "tilt_db": -17.63,
+        "crest_db": 17.45,
+        "sfm": 0.0643,
+        "rms_db": -29.5,
+        "sec": 42.0,
+        "wer": 0.09677,
+        "wer_errs": 12,
+        "wer_words": 124
+      }
+    },
+    {
+      "step": "r1:profile.mucosaR=0.95",
+      "cfg": {
+        "v2": {
+          "propHpHz": 145.0
+        },
+        "profile": {
+          "mucosaR": 0.95
+        }
+      },
+      "res": {
+        "utmosv2": 2.6621,
+        "tilt_db": -17.93,
+        "crest_db": 17.39,
+        "sfm": 0.0618,
+        "rms_db": -29.23,
+        "sec": 31.7,
+        "wer": 0.09677,
+        "wer_errs": 12,
+        "wer_words": 124
+      }
+    },
+    {
+      "step": "r1:profile.zipperWedgeMs=0.34",
+      "cfg": {
+        "v2": {
+          "propHpHz": 145.0
+        },
+        "profile": {
+          "mucosaR": 0.95,
+          "zipperWedgeMs": 0.34
+        }
+      },
+      "res": {
+        "utmosv2": 2.6813,
+        "tilt_db": -18.04,
+        "crest_db": 17.43,
+        "sfm": 0.0602,
+        "rms_db": -29.39,
+        "sec": 32.6,
+        "wer": 0.09677,
+        "wer_errs": 12,
+        "wer_words": 124
+      }
+    }
+  ]
+}

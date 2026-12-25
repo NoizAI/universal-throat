@@ -1,0 +1,40 @@
+{
+  "description": "Locked 32-utterance Route A pure-physics evaluation panel (dev16 for diagnosis/tuning, held16 strictly untouched for final generalization checks).",
+  "sample_rate": 48000,
+  "dev16": [
+    {"id": "d_m01_conv", "split": "dev16", "body": "male", "cat": "conversational", "text": "Every sound you hear right now comes directly from air moving through a simulated throat."},
+    {"id": "d_m02_sib", "split": "dev16", "body": "male", "cat": "sibilant_dense", "text": "Six shy swans slid swiftly past the misty shore while sea shells shimmered."},
+    {"id": "d_m03_stop", "split": "dev16", "body": "male", "cat": "stops_plosives", "text": "Bob packed two crisp red bags before taking the cold black cab back to camp."},
+    {"id": "d_m04_nas", "split": "dev16", "body": "male", "cat": "nasals_liquids", "text": "Morning rain murmured along the narrow lane, turning green lemons warm and mellow."},
+    {"id": "d_m05_q", "split": "dev16", "body": "male", "cat": "question", "text": "Did you really think a simple tube of moving air could sound this clear on a rainy Tuesday?"},
+    {"id": "d_m06_exc", "split": "dev16", "body": "male", "cat": "exclamation", "text": "Wait a second, look at how sharply that bridge lights up when the fog finally clears!"},
+    {"id": "d_m07_rhot", "split": "dev16", "body": "male", "cat": "rhotics_vowels", "text": "Early birds circle around the purple ridge before returning to their sturdy birch trees."},
+    {"id": "d_m08_prose", "split": "dev16", "body": "male", "cat": "multi_clause", "text": "When engineers model speech from physics, they trade black-box shortcuts for geometry, airflow, and honest acoustics."},
+    {"id": "d_f01_conv", "split": "dev16", "body": "female", "cat": "conversational", "text": "Please leave the silver kettle on the counter until the cedar smoke drifts out the window."},
+    {"id": "d_f02_sib", "split": "dev16", "body": "female", "cat": "sibilant_dense", "text": "She carefully sifted fresh flour through three thin sieves beside the buzzing stove."},
+    {"id": "d_f03_stop", "split": "dev16", "body": "female", "cat": "stops_plosives", "text": "Kate dropped a bright copper cup and quickly picked up both broken pieces from the tile."},
+    {"id": "d_f04_nas", "split": "dev16", "body": "female", "cat": "nasals_liquids", "text": "Long summer evenings calmly blend honey, vanilla, and warm cinnamon inside the quiet kitchen."},
+    {"id": "d_f05_q", "split": "dev16", "body": "female", "cat": "question", "text": "Could we reschedule the harbor meeting for Thursday afternoon so everyone can review the notes?"},
+    {"id": "d_f06_exc", "split": "dev16", "body": "female", "cat": "exclamation", "text": "What a brilliant melody, I honestly did not expect the violin to soar that effortlessly!"},
+    {"id": "d_f07_rhot", "split": "dev16", "body": "female", "cat": "rhotics_vowels", "text": "Her brother learned to carve curved wooden oars near the northern border of the lake."},
+    {"id": "d_f08_prose", "split": "dev16", "body": "female", "cat": "multi_clause", "text": "Even small changes in tongue height or lip rounding shift the resonant peaks that listeners use to recognize every vowel."}
+  ],
+  "held16": [
+    {"id": "h_m01_conv", "split": "held16", "body": "male", "cat": "conversational", "text": "The old brass lantern swung gently above the doorway while shadows crept across the stone wall."},
+    {"id": "h_m02_sib", "split": "held16", "body": "male", "cat": "sibilant_dense", "text": "Fresh snow settles softly across steep spruce slopes as silent foxes trace narrow paths."},
+    {"id": "h_m03_stop", "split": "held16", "body": "male", "cat": "stops_plosives", "text": "Peter kept a neat notebook detailing every dip, peak, and abrupt twist in the rugged track."},
+    {"id": "h_m04_nas", "split": "held16", "body": "male", "cat": "nasals_liquids", "text": "Autumn winds hummed among the tall elms, rattling golden almonds down onto the damp lawn."},
+    {"id": "h_m05_q", "split": "held16", "body": "male", "cat": "question", "text": "Why do the quietest rooms often make a whispered phrase feel so close and unmistakable?"},
+    {"id": "h_m06_exc", "split": "held16", "body": "male", "cat": "exclamation", "text": "Hold steady right there, the sailboat is catching the strongest gust we have seen all morning!"},
+    {"id": "h_m07_rhot", "split": "held16", "body": "male", "cat": "rhotics_vowels", "text": "Several clerks hurried through the murky courtyard carrying leather folders full of blurred charts."},
+    {"id": "h_m08_prose", "split": "held16", "body": "male", "cat": "multi_clause", "text": "Listening carefully to raw physical output reveals where simplified walls and periodic vocal folds still sound slightly stiff."},
+    {"id": "h_f01_conv", "split": "held16", "body": "female", "cat": "conversational", "text": "After the lecture ended, several students stayed by the window talking about music and glassblowing."},
+    {"id": "h_f02_sib", "split": "held16", "body": "female", "cat": "sibilant_dense", "text": "Smooth silk sashes rustled sharply when the guests rushed toward the sunlit conservatory doors."},
+    {"id": "h_f03_stop", "split": "held16", "body": "female", "cat": "stops_plosives", "text": "David tapped the cracked plastic lid twice, paused briefly, and tucked the bright ticket inside."},
+    {"id": "h_f04_nas", "split": "held16", "body": "female", "cat": "nasals_liquids", "text": "Warm moonlight lingered over the sleeping valley while lonely owls murmured beyond the mill."},
+    {"id": "h_f05_q", "split": "held16", "body": "female", "cat": "question", "text": "Have you noticed how effortlessly the voice drops when someone finishes an ordinary remark?"},
+    {"id": "h_f06_exc", "split": "held16", "body": "female", "cat": "exclamation", "text": "Stop everything and listen to those bells echoing straight down the narrow cobblestone street!"},
+    {"id": "h_f07_rhot", "split": "held16", "body": "female", "cat": "rhotics_vowels", "text": "Thirty-four turtles slowly turned toward the warmer shore as purple clouds gathered overhead."},
+    {"id": "h_f08_prose", "split": "held16", "body": "female", "cat": "multi_clause", "text": "True progress comes from testing each hypothesis honestly on fresh sentences that were never touched during tuning."}
+  ]
+}

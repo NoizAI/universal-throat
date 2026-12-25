@@ -1,0 +1,14 @@
+[
+  {"section": "v2", "key": "propHpHz", "values": [100.0, 145.0]},
+  {"section": "v2", "key": "propWet", "values": [0.0, 0.05]},
+  {"section": "v2", "key": "propMidDb", "values": [-1.0, 1.0]},
+  {"section": "profile", "key": "chestTilt", "values": [-0.25, 0.15, 0.45]},
+  {"section": "profile", "key": "directivityDb", "values": [-3.0, -1.8]},
+  {"section": "profile", "key": "mucosaR", "values": [0.95, 1.45]},
+  {"section": "profile", "key": "oralMucosa", "values": [0.0, 0.65]},
+  {"section": "profile", "key": "thermalLossScale", "values": [1.5, 2.2]},
+  {"section": "profile", "key": "zipperWedgeMs", "values": [0.34, 0.46]},
+  {"section": "profile", "key": "returnFilletMs", "values": [0.11, 0.17]},
+  {"section": "profile", "key": "oqDelta", "values": [-0.05, 0.06]},
+  {"section": "profile", "key": "teethNoiseScale", "values": [0.45, 0.70]}
+]

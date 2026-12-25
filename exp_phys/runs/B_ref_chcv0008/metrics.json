@@ -1,0 +1,1490 @@
+{
+  "run_id": "B_ref_chcv0008",
+  "bin": "/var/tmp/ut-target/release/chimera",
+  "disable_cavity": false,
+  "no_cavity_spans": false,
+  "config": {},
+  "splits": {
+    "dev16": {
+      "render_s": 160.12,
+      "score_s": 157.12,
+      "summary": {
+        "all": {
+          "n": 16,
+          "utmosv2": 3.6015,
+          "rms_db": -27.32,
+          "crest_db": 18.22,
+          "tilt_db": -18.78,
+          "sfm_0k5_4k": 0.0979,
+          "band_db": {
+            "0_300": -3.92,
+            "300_1k": -3.66,
+            "1k_3k5": -10.84,
+            "3k5_8k": -14.64,
+            "8k_16k": -21.73,
+            "16k_24k": -42.61
+          },
+          "wer_corpus": 0.02041,
+          "wer_mean": 0.02186,
+          "wer_errs": 5,
+          "wer_words": 245
+        },
+        "male": {
+          "n": 8,
+          "utmosv2": 3.5941,
+          "rms_db": -25.68,
+          "crest_db": 18.81,
+          "tilt_db": -18.01,
+          "sfm_0k5_4k": 0.0852,
+          "band_db": {
+            "0_300": -4.44,
+            "300_1k": -3.19,
+            "1k_3k5": -11.07,
+            "3k5_8k": -13.19,
+            "8k_16k": -26.57,
+            "16k_24k": -45.51
+          },
+          "wer_corpus": 0.02479,
+          "wer_mean": 0.02756,
+          "wer_errs": 3,
+          "wer_words": 121
+        },
+        "female": {
+          "n": 8,
+          "utmosv2": 3.609,
+          "rms_db": -28.96,
+          "crest_db": 17.64,
+          "tilt_db": -19.55,
+          "sfm_0k5_4k": 0.1106,
+          "band_db": {
+            "0_300": -3.4,
+            "300_1k": -4.12,
+            "1k_3k5": -10.61,
+            "3k5_8k": -16.09,
+            "8k_16k": -16.89,
+            "16k_24k": -39.72
+          },
+          "wer_corpus": 0.01613,
+          "wer_mean": 0.01615,
+          "wer_errs": 2,
+          "wer_words": 124
+        }
+      },
+      "items": [
+        {
+          "id": "d_m01_conv",
+          "body": "male",
+          "cat": "conversational",
+          "utmosv2": 3.7139,
+          "acoustics": {
+            "dur_s": 5.517,
+            "rms_db": -25.95,
+            "peak": 0.546,
+            "crest_db": 20.7,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -18.0,
+            "sfm_0k5_4k": 0.0782,
+            "band_db": {
+              "0_300": -3.92,
+              "300_1k": -3.37,
+              "1k_3k5": -11.79,
+              "3k5_8k": -11.79,
+              "8k_16k": -26.86,
+              "16k_24k": -45.97
+            },
+            "band_share": {
+              "0_300": 0.40538,
+              "300_1k": 0.46008,
+              "1k_3k5": 0.06622,
+              "3k5_8k": 0.06624,
+              "8k_16k": 0.00206,
+              "16k_24k": 3e-05
+            }
+          },
+          "whisper": {
+            "ref": "Every sound you hear right now comes directly from air moving through a simulated throat.",
+            "hyp": "Every sound you hear right now comes directly from air moving through a simulated throw.",
+            "n_words": 15,
+            "sub": 1,
+            "del": 0,
+            "ins": 0,
+            "errs": 1,
+            "wer": 0.06667
+          }
+        },
+        {
+          "id": "d_m02_sib",
+          "body": "male",
+          "cat": "sibilant_dense",
+          "utmosv2": 3.5573,
+          "acoustics": {
+            "dur_s": 5.192,
+            "rms_db": -25.32,
+            "peak": 0.5175,
+            "crest_db": 19.59,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -14.29,
+            "sfm_0k5_4k": 0.0803,
+            "band_db": {
+              "0_300": -5.84,
+              "300_1k": -2.97,
+              "1k_3k5": -9.89,
+              "3k5_8k": -8.96,
+              "8k_16k": -23.26,
+              "16k_24k": -40.63
+            },
+            "band_share": {
+              "0_300": 0.26088,
+              "300_1k": 0.50463,
+              "1k_3k5": 0.10263,
+              "3k5_8k": 0.12704,
+              "8k_16k": 0.00472,
+              "16k_24k": 9e-05
+            }
+          },
+          "whisper": {
+            "ref": "Six shy swans slid swiftly past the misty shore while sea shells shimmered.",
+            "hyp": "Six shy swans slid swiftly past the misty shore while seashells shimmered.",
+            "n_words": 13,
+            "sub": 1,
+            "del": 1,
+            "ins": 0,
+            "errs": 2,
+            "wer": 0.15385
+          }
+        },
+        {
+          "id": "d_m03_stop",
+          "body": "male",
+          "cat": "stops_plosives",
+          "utmosv2": 3.8894,
+          "acoustics": {
+            "dur_s": 5.044,
+            "rms_db": -25.56,
+            "peak": 0.4539,
+            "crest_db": 18.7,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -18.3,
+            "sfm_0k5_4k": 0.0921,
+            "band_db": {
+              "0_300": -5.78,
+              "300_1k": -2.26,
+              "1k_3k5": -9.7,
+              "3k5_8k": -14.81,
+              "8k_16k": -27.63,
+              "16k_24k": -50.97
+            },
+            "band_share": {
+              "0_300": 0.26402,
+              "300_1k": 0.59416,
+              "1k_3k5": 0.10709,
+              "3k5_8k": 0.033,
+              "8k_16k": 0.00172,
+              "16k_24k": 1e-05
+            }
+          },
+          "whisper": {
+            "ref": "Bob packed two crisp red bags before taking the cold black cab back to camp.",
+            "hyp": "Bob packed two crisp red bags before taking the cold black cab back to camp.",
+            "n_words": 15,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "d_m04_nas",
+          "body": "male",
+          "cat": "nasals_liquids",
+          "utmosv2": 3.4528,
+          "acoustics": {
+            "dur_s": 5.108,
+            "rms_db": -25.39,
+            "peak": 0.5001,
+            "crest_db": 19.37,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -22.4,
+            "sfm_0k5_4k": 0.0553,
+            "band_db": {
+              "0_300": -2.93,
+              "300_1k": -3.7,
+              "1k_3k5": -12.52,
+              "3k5_8k": -20.99,
+              "8k_16k": -31.56,
+              "16k_24k": -52.69
+            },
+            "band_share": {
+              "0_300": 0.50927,
+              "300_1k": 0.42612,
+              "1k_3k5": 0.05595,
+              "3k5_8k": 0.00796,
+              "8k_16k": 0.0007,
+              "16k_24k": 1e-05
+            }
+          },
+          "whisper": {
+            "ref": "Morning rain murmured along the narrow lane, turning green lemons warm and mellow.",
+            "hyp": "morning rain murmured along the narrow lane, turning green lemons warm and mellow.",
+            "n_words": 13,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "d_m05_q",
+          "body": "male",
+          "cat": "question",
+          "utmosv2": 3.2357,
+          "acoustics": {
+            "dur_s": 5.142,
+            "rms_db": -27.14,
+            "peak": 0.3855,
+            "crest_db": 18.86,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -17.47,
+            "sfm_0k5_4k": 0.1078,
+            "band_db": {
+              "0_300": -3.29,
+              "300_1k": -4.05,
+              "1k_3k5": -13.13,
+              "3k5_8k": -10.68,
+              "8k_16k": -24.76,
+              "16k_24k": -43.08
+            },
+            "band_share": {
+              "0_300": 0.46867,
+              "300_1k": 0.39377,
+              "1k_3k5": 0.04866,
+              "3k5_8k": 0.0855,
+              "8k_16k": 0.00334,
+              "16k_24k": 5e-05
+            }
+          },
+          "whisper": {
+            "ref": "Did you really think a simple tube of moving air could sound this clear on a rainy Tuesday?",
+            "hyp": "Did you really think a simple tube of moving air could sound this clear on a rainy Tuesday?",
+            "n_words": 18,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "d_m06_exc",
+          "body": "male",
+          "cat": "exclamation",
+          "utmosv2": 3.2176,
+          "acoustics": {
+            "dur_s": 5.215,
+            "rms_db": -24.49,
+            "peak": 0.4658,
+            "crest_db": 17.86,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -17.92,
+            "sfm_0k5_4k": 0.0965,
+            "band_db": {
+              "0_300": -5.49,
+              "300_1k": -2.33,
+              "1k_3k5": -11.4,
+              "3k5_8k": -12.39,
+              "8k_16k": -26.46,
+              "16k_24k": -44.23
+            },
+            "band_share": {
+              "0_300": 0.2827,
+              "300_1k": 0.58489,
+              "1k_3k5": 0.07246,
+              "3k5_8k": 0.05765,
+              "8k_16k": 0.00226,
+              "16k_24k": 4e-05
+            }
+          },
+          "whisper": {
+            "ref": "Wait a second, look at how sharply that bridge lights up when the fog finally clears!",
+            "hyp": "Wait a second, look at how sharply that bridge lights up when the fog finally clears.",
+            "n_words": 16,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "d_m07_rhot",
+          "body": "male",
+          "cat": "rhotics_vowels",
+          "utmosv2": 3.7718,
+          "acoustics": {
+            "dur_s": 5.091,
+            "rms_db": -25.29,
+            "peak": 0.3937,
+            "crest_db": 17.2,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -19.19,
+            "sfm_0k5_4k": 0.0787,
+            "band_db": {
+              "0_300": -4.37,
+              "300_1k": -2.95,
+              "1k_3k5": -10.98,
+              "3k5_8k": -13.41,
+              "8k_16k": -27.0,
+              "16k_24k": -43.65
+            },
+            "band_share": {
+              "0_300": 0.36573,
+              "300_1k": 0.50675,
+              "1k_3k5": 0.07983,
+              "3k5_8k": 0.04565,
+              "8k_16k": 0.00199,
+              "16k_24k": 4e-05
+            }
+          },
+          "whisper": {
+            "ref": "Early birds circle around the purple ridge before returning to their sturdy birch trees.",
+            "hyp": "early birds circle around the purple ridge before returning to their sturdy birch trees.",
+            "n_words": 14,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "d_m08_prose",
+          "body": "male",
+          "cat": "multi_clause",
+          "utmosv2": 3.9141,
+          "acoustics": {
+            "dur_s": 7.731,
+            "rms_db": -26.31,
+            "peak": 0.3929,
+            "crest_db": 18.19,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -16.53,
+            "sfm_0k5_4k": 0.0926,
+            "band_db": {
+              "0_300": -3.92,
+              "300_1k": -3.85,
+              "1k_3k5": -9.12,
+              "3k5_8k": -12.52,
+              "8k_16k": -25.01,
+              "16k_24k": -42.85
+            },
+            "band_share": {
+              "0_300": 0.40581,
+              "300_1k": 0.41249,
+              "1k_3k5": 0.12252,
+              "3k5_8k": 0.05598,
+              "8k_16k": 0.00316,
+              "16k_24k": 5e-05
+            }
+          },
+          "whisper": {
+            "ref": "When engineers model speech from physics, they trade black-box shortcuts for geometry, airflow, and honest acoustics.",
+            "hyp": "When engineers model speech from physics, they trade black box shortcuts for geometry, airflow, and honest acoustics.",
+            "n_words": 17,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "d_f01_conv",
+          "body": "female",
+          "cat": "conversational",
+          "utmosv2": 3.9168,
+          "acoustics": {
+            "dur_s": 5.065,
+            "rms_db": -29.85,
+            "peak": 0.1956,
+            "crest_db": 15.68,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -20.29,
+            "sfm_0k5_4k": 0.1372,
+            "band_db": {
+              "0_300": -2.98,
+              "300_1k": -4.72,
+              "1k_3k5": -12.85,
+              "3k5_8k": -14.01,
+              "8k_16k": -11.78,
+              "16k_24k": -33.56
+            },
+            "band_share": {
+              "0_300": 0.50397,
+              "300_1k": 0.33763,
+              "1k_3k5": 0.05188,
+              "3k5_8k": 0.03971,
+              "8k_16k": 0.06637,
+              "16k_24k": 0.00044
+            }
+          },
+          "whisper": {
+            "ref": "Please leave the silver kettle on the counter until the cedar smoke drifts out the window.",
+            "hyp": "Please leave the silver kettle on the counter till the cedar smoke drifts out the window.",
+            "n_words": 16,
+            "sub": 1,
+            "del": 0,
+            "ins": 0,
+            "errs": 1,
+            "wer": 0.0625
+          }
+        },
+        {
+          "id": "d_f02_sib",
+          "body": "female",
+          "cat": "sibilant_dense",
+          "utmosv2": 3.7602,
+          "acoustics": {
+            "dur_s": 4.799,
+            "rms_db": -29.35,
+            "peak": 0.3425,
+            "crest_db": 20.04,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -16.86,
+            "sfm_0k5_4k": 0.1184,
+            "band_db": {
+              "0_300": -4.54,
+              "300_1k": -3.34,
+              "1k_3k5": -9.65,
+              "3k5_8k": -13.87,
+              "8k_16k": -14.52,
+              "16k_24k": -35.4
+            },
+            "band_share": {
+              "0_300": 0.35159,
+              "300_1k": 0.46344,
+              "1k_3k5": 0.10834,
+              "3k5_8k": 0.04102,
+              "8k_16k": 0.03534,
+              "16k_24k": 0.00029
+            }
+          },
+          "whisper": {
+            "ref": "She carefully sifted fresh flour through three thin sieves beside the buzzing stove.",
+            "hyp": "She carefully sifted fresh flour through three thin sieves beside the buzzing stove.",
+            "n_words": 13,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "d_f03_stop",
+          "body": "female",
+          "cat": "stops_plosives",
+          "utmosv2": 3.884,
+          "acoustics": {
+            "dur_s": 5.279,
+            "rms_db": -30.51,
+            "peak": 0.209,
+            "crest_db": 16.91,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -19.07,
+            "sfm_0k5_4k": 0.1202,
+            "band_db": {
+              "0_300": -3.44,
+              "300_1k": -4.2,
+              "1k_3k5": -8.74,
+              "3k5_8k": -17.0,
+              "8k_16k": -18.59,
+              "16k_24k": -38.51
+            },
+            "band_share": {
+              "0_300": 0.45255,
+              "300_1k": 0.37997,
+              "1k_3k5": 0.13355,
+              "3k5_8k": 0.01997,
+              "8k_16k": 0.01383,
+              "16k_24k": 0.00014
+            }
+          },
+          "whisper": {
+            "ref": "Kate dropped a bright copper cup and quickly picked up both broken pieces from the tile.",
+            "hyp": "Kate dropped a bright copper cup and quickly picked up both broken pieces from the tile.",
+            "n_words": 16,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "d_f04_nas",
+          "body": "female",
+          "cat": "nasals_liquids",
+          "utmosv2": 3.1883,
+          "acoustics": {
+            "dur_s": 5.633,
+            "rms_db": -28.23,
+            "peak": 0.2896,
+            "crest_db": 17.46,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -21.9,
+            "sfm_0k5_4k": 0.101,
+            "band_db": {
+              "0_300": -2.61,
+              "300_1k": -5.26,
+              "1k_3k5": -10.26,
+              "3k5_8k": -16.85,
+              "8k_16k": -14.05,
+              "16k_24k": -39.04
+            },
+            "band_share": {
+              "0_300": 0.54776,
+              "300_1k": 0.29795,
+              "1k_3k5": 0.0941,
+              "3k5_8k": 0.02068,
+              "8k_16k": 0.03938,
+              "16k_24k": 0.00012
+            }
+          },
+          "whisper": {
+            "ref": "Long summer evenings calmly blend honey, vanilla, and warm cinnamon inside the quiet kitchen.",
+            "hyp": "Long summer evenings calmly blend honey, vanilla, and warm cinnamon inside the quiet kitchen.",
+            "n_words": 14,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "d_f05_q",
+          "body": "female",
+          "cat": "question",
+          "utmosv2": 3.7216,
+          "acoustics": {
+            "dur_s": 5.306,
+            "rms_db": -28.26,
+            "peak": 0.2982,
+            "crest_db": 17.75,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -19.74,
+            "sfm_0k5_4k": 0.1165,
+            "band_db": {
+              "0_300": -3.74,
+              "300_1k": -3.46,
+              "1k_3k5": -11.5,
+              "3k5_8k": -15.32,
+              "8k_16k": -15.83,
+              "16k_24k": -38.5
+            },
+            "band_share": {
+              "0_300": 0.42295,
+              "300_1k": 0.45059,
+              "1k_3k5": 0.07083,
+              "3k5_8k": 0.0294,
+              "8k_16k": 0.02609,
+              "16k_24k": 0.00014
+            }
+          },
+          "whisper": {
+            "ref": "Could we reschedule the harbor meeting for Thursday afternoon so everyone can review the notes?",
+            "hyp": "Could we reschedule the harbor meeting for Thursday afternoon so everyone can review the notes?",
+            "n_words": 15,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "d_f06_exc",
+          "body": "female",
+          "cat": "exclamation",
+          "utmosv2": 4.0462,
+          "acoustics": {
+            "dur_s": 5.034,
+            "rms_db": -28.12,
+            "peak": 0.3409,
+            "crest_db": 18.77,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -19.84,
+            "sfm_0k5_4k": 0.1163,
+            "band_db": {
+              "0_300": -3.77,
+              "300_1k": -3.77,
+              "1k_3k5": -10.0,
+              "3k5_8k": -15.79,
+              "8k_16k": -14.63,
+              "16k_24k": -37.02
+            },
+            "band_share": {
+              "0_300": 0.41963,
+              "300_1k": 0.41944,
+              "1k_3k5": 0.09997,
+              "3k5_8k": 0.02635,
+              "8k_16k": 0.03441,
+              "16k_24k": 0.0002
+            }
+          },
+          "whisper": {
+            "ref": "What a brilliant melody, I honestly did not expect the violin to soar that effortlessly!",
+            "hyp": "What a brilliant melody. I honestly did not expect the violin to soar that effortlessly.",
+            "n_words": 15,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "d_f07_rhot",
+          "body": "female",
+          "cat": "rhotics_vowels",
+          "utmosv2": 3.4673,
+          "acoustics": {
+            "dur_s": 4.538,
+            "rms_db": -28.35,
+            "peak": 0.247,
+            "crest_db": 16.2,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -20.26,
+            "sfm_0k5_4k": 0.0607,
+            "band_db": {
+              "0_300": -3.11,
+              "300_1k": -3.71,
+              "1k_3k5": -11.05,
+              "3k5_8k": -22.09,
+              "8k_16k": -29.82,
+              "16k_24k": -57.36
+            },
+            "band_share": {
+              "0_300": 0.48853,
+              "300_1k": 0.42575,
+              "1k_3k5": 0.07851,
+              "3k5_8k": 0.00618,
+              "8k_16k": 0.00104,
+              "16k_24k": 0.0
+            }
+          },
+          "whisper": {
+            "ref": "Her brother learned to carve curved wooden oars near the northern border of the lake.",
+            "hyp": "Her brother learned to carve curved wooden ores near the northern border of the lake.",
+            "n_words": 15,
+            "sub": 1,
+            "del": 0,
+            "ins": 0,
+            "errs": 1,
+            "wer": 0.06667
+          }
+        },
+        {
+          "id": "d_f08_prose",
+          "body": "female",
+          "cat": "multi_clause",
+          "utmosv2": 2.8872,
+          "acoustics": {
+            "dur_s": 7.392,
+            "rms_db": -29.01,
+            "peak": 0.2918,
+            "crest_db": 18.32,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -18.43,
+            "sfm_0k5_4k": 0.1148,
+            "band_db": {
+              "0_300": -3.02,
+              "300_1k": -4.54,
+              "1k_3k5": -10.84,
+              "3k5_8k": -13.81,
+              "8k_16k": -15.93,
+              "16k_24k": -38.37
+            },
+            "band_share": {
+              "0_300": 0.4987,
+              "300_1k": 0.35165,
+              "1k_3k5": 0.08243,
+              "3k5_8k": 0.04155,
+              "8k_16k": 0.02552,
+              "16k_24k": 0.00015
+            }
+          },
+          "whisper": {
+            "ref": "Even small changes in tongue height or lip rounding shift the resonant peaks that listeners use to recognize every vowel.",
+            "hyp": "Even small changes in tongue height or lip rounding shift the resonant peaks that listeners use to recognize every vowel.",
+            "n_words": 20,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        }
+      ]
+    },
+    "held16": {
+      "render_s": 193.44,
+      "score_s": 61.91,
+      "summary": {
+        "all": {
+          "n": 16,
+          "utmosv2": 3.4947,
+          "rms_db": -26.78,
+          "crest_db": 19.32,
+          "tilt_db": -18.95,
+          "sfm_0k5_4k": 0.0972,
+          "band_db": {
+            "0_300": -4.46,
+            "300_1k": -3.35,
+            "1k_3k5": -11.11,
+            "3k5_8k": -14.1,
+            "8k_16k": -21.61,
+            "16k_24k": -41.71
+          },
+          "wer_corpus": 0.00417,
+          "wer_mean": 0.00446,
+          "wer_errs": 1,
+          "wer_words": 240
+        },
+        "male": {
+          "n": 8,
+          "utmosv2": 3.3938,
+          "rms_db": -24.79,
+          "crest_db": 20.14,
+          "tilt_db": -18.91,
+          "sfm_0k5_4k": 0.0835,
+          "band_db": {
+            "0_300": -5.39,
+            "300_1k": -2.32,
+            "1k_3k5": -12.46,
+            "3k5_8k": -13.25,
+            "8k_16k": -27.19,
+            "16k_24k": -45.17
+          },
+          "wer_corpus": 0.0,
+          "wer_mean": 0.0,
+          "wer_errs": 0,
+          "wer_words": 124
+        },
+        "female": {
+          "n": 8,
+          "utmosv2": 3.5956,
+          "rms_db": -28.76,
+          "crest_db": 18.5,
+          "tilt_db": -18.99,
+          "sfm_0k5_4k": 0.1109,
+          "band_db": {
+            "0_300": -3.53,
+            "300_1k": -4.39,
+            "1k_3k5": -9.76,
+            "3k5_8k": -14.96,
+            "8k_16k": -16.02,
+            "16k_24k": -38.26
+          },
+          "wer_corpus": 0.00862,
+          "wer_mean": 0.00893,
+          "wer_errs": 1,
+          "wer_words": 116
+        }
+      },
+      "items": [
+        {
+          "id": "h_m01_conv",
+          "body": "male",
+          "cat": "conversational",
+          "utmosv2": 3.7569,
+          "acoustics": {
+            "dur_s": 6.184,
+            "rms_db": -24.24,
+            "peak": 0.5023,
+            "crest_db": 18.26,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -17.72,
+            "sfm_0k5_4k": 0.0706,
+            "band_db": {
+              "0_300": -5.5,
+              "300_1k": -2.3,
+              "1k_3k5": -11.7,
+              "3k5_8k": -12.21,
+              "8k_16k": -27.02,
+              "16k_24k": -45.56
+            },
+            "band_share": {
+              "0_300": 0.28163,
+              "300_1k": 0.5887,
+              "1k_3k5": 0.06757,
+              "3k5_8k": 0.06008,
+              "8k_16k": 0.00198,
+              "16k_24k": 3e-05
+            }
+          },
+          "whisper": {
+            "ref": "The old brass lantern swung gently above the doorway while shadows crept across the stone wall.",
+            "hyp": "The old brass lantern swung gently above the doorway, while shadows crept across the stone wall.",
+            "n_words": 16,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "h_m02_sib",
+          "body": "male",
+          "cat": "sibilant_dense",
+          "utmosv2": 2.6868,
+          "acoustics": {
+            "dur_s": 5.826,
+            "rms_db": -25.0,
+            "peak": 0.5587,
+            "crest_db": 19.94,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -15.93,
+            "sfm_0k5_4k": 0.0808,
+            "band_db": {
+              "0_300": -5.59,
+              "300_1k": -2.63,
+              "1k_3k5": -11.2,
+              "3k5_8k": -10.07,
+              "8k_16k": -24.35,
+              "16k_24k": -39.66
+            },
+            "band_share": {
+              "0_300": 0.27626,
+              "300_1k": 0.54562,
+              "1k_3k5": 0.07585,
+              "3k5_8k": 0.09849,
+              "8k_16k": 0.00367,
+              "16k_24k": 0.00011
+            }
+          },
+          "whisper": {
+            "ref": "Fresh snow settles softly across steep spruce slopes as silent foxes trace narrow paths.",
+            "hyp": "Fresh snow settles softly across steep spruce slopes as silent foxes trace narrow paths.",
+            "n_words": 14,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "h_m03_stop",
+          "body": "male",
+          "cat": "stops_plosives",
+          "utmosv2": 2.9376,
+          "acoustics": {
+            "dur_s": 5.711,
+            "rms_db": -26.65,
+            "peak": 0.4838,
+            "crest_db": 20.34,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -20.42,
+            "sfm_0k5_4k": 0.1104,
+            "band_db": {
+              "0_300": -4.02,
+              "300_1k": -2.83,
+              "1k_3k5": -12.64,
+              "3k5_8k": -15.59,
+              "8k_16k": -29.2,
+              "16k_24k": -48.31
+            },
+            "band_share": {
+              "0_300": 0.39595,
+              "300_1k": 0.52073,
+              "1k_3k5": 0.05451,
+              "3k5_8k": 0.02759,
+              "8k_16k": 0.0012,
+              "16k_24k": 1e-05
+            }
+          },
+          "whisper": {
+            "ref": "Peter kept a neat notebook detailing every dip, peak, and abrupt twist in the rugged track.",
+            "hyp": "Peter kept a neat notebook detailing every dip, peak, and abrupt twist in the rugged track.",
+            "n_words": 16,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "h_m04_nas",
+          "body": "male",
+          "cat": "nasals_liquids",
+          "utmosv2": 3.3145,
+          "acoustics": {
+            "dur_s": 5.705,
+            "rms_db": -23.2,
+            "peak": 0.7754,
+            "crest_db": 20.99,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -22.38,
+            "sfm_0k5_4k": 0.0683,
+            "band_db": {
+              "0_300": -6.1,
+              "300_1k": -1.58,
+              "1k_3k5": -13.34,
+              "3k5_8k": -19.05,
+              "8k_16k": -32.22,
+              "16k_24k": -50.86
+            },
+            "band_share": {
+              "0_300": 0.24556,
+              "300_1k": 0.695,
+              "1k_3k5": 0.04639,
+              "3k5_8k": 0.01244,
+              "8k_16k": 0.0006,
+              "16k_24k": 1e-05
+            }
+          },
+          "whisper": {
+            "ref": "Autumn winds hummed among the tall elms, rattling golden almonds down onto the damp lawn.",
+            "hyp": "Autumn winds hummed among the tall elms, rattling golden almonds down onto the damp lawn.",
+            "n_words": 15,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "h_m05_q",
+          "body": "male",
+          "cat": "question",
+          "utmosv2": 3.8964,
+          "acoustics": {
+            "dur_s": 5.695,
+            "rms_db": -25.53,
+            "peak": 0.6532,
+            "crest_db": 21.83,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -18.56,
+            "sfm_0k5_4k": 0.0835,
+            "band_db": {
+              "0_300": -5.15,
+              "300_1k": -2.48,
+              "1k_3k5": -11.45,
+              "3k5_8k": -12.59,
+              "8k_16k": -25.82,
+              "16k_24k": -44.4
+            },
+            "band_share": {
+              "0_300": 0.30537,
+              "300_1k": 0.56535,
+              "1k_3k5": 0.07156,
+              "3k5_8k": 0.05507,
+              "8k_16k": 0.00262,
+              "16k_24k": 4e-05
+            }
+          },
+          "whisper": {
+            "ref": "Why do the quietest rooms often make a whispered phrase feel so close and unmistakable?",
+            "hyp": "Why do the quietest rooms often make a whispered phrase feel so close and unmistakable?",
+            "n_words": 15,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "h_m06_exc",
+          "body": "male",
+          "cat": "exclamation",
+          "utmosv2": 3.6454,
+          "acoustics": {
+            "dur_s": 5.457,
+            "rms_db": -23.46,
+            "peak": 0.636,
+            "crest_db": 19.53,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -18.42,
+            "sfm_0k5_4k": 0.0852,
+            "band_db": {
+              "0_300": -5.51,
+              "300_1k": -2.19,
+              "1k_3k5": -14.87,
+              "3k5_8k": -11.03,
+              "8k_16k": -25.89,
+              "16k_24k": -43.69
+            },
+            "band_share": {
+              "0_300": 0.28148,
+              "300_1k": 0.60446,
+              "1k_3k5": 0.03262,
+              "3k5_8k": 0.07882,
+              "8k_16k": 0.00258,
+              "16k_24k": 4e-05
+            }
+          },
+          "whisper": {
+            "ref": "Hold steady right there, the sailboat is catching the strongest gust we have seen all morning!",
+            "hyp": "Hold steady right there, the sailboat is catching the strongest gust we have seen all morning.",
+            "n_words": 16,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "h_m07_rhot",
+          "body": "male",
+          "cat": "rhotics_vowels",
+          "utmosv2": 3.3045,
+          "acoustics": {
+            "dur_s": 5.765,
+            "rms_db": -24.16,
+            "peak": 0.7141,
+            "crest_db": 21.23,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -19.98,
+            "sfm_0k5_4k": 0.0654,
+            "band_db": {
+              "0_300": -6.31,
+              "300_1k": -1.79,
+              "1k_3k5": -11.45,
+              "3k5_8k": -15.02,
+              "8k_16k": -28.4,
+              "16k_24k": -44.63
+            },
+            "band_share": {
+              "0_300": 0.23393,
+              "300_1k": 0.66146,
+              "1k_3k5": 0.07164,
+              "3k5_8k": 0.03149,
+              "8k_16k": 0.00145,
+              "16k_24k": 3e-05
+            }
+          },
+          "whisper": {
+            "ref": "Several clerks hurried through the murky courtyard carrying leather folders full of blurred charts.",
+            "hyp": "Several clerks hurried through the murky courtyard carrying leather folders full of blurred charts.",
+            "n_words": 14,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "h_m08_prose",
+          "body": "male",
+          "cat": "multi_clause",
+          "utmosv2": 3.6085,
+          "acoustics": {
+            "dur_s": 7.916,
+            "rms_db": -26.09,
+            "peak": 0.4417,
+            "crest_db": 19.0,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -17.89,
+            "sfm_0k5_4k": 0.1041,
+            "band_db": {
+              "0_300": -4.91,
+              "300_1k": -2.73,
+              "1k_3k5": -13.05,
+              "3k5_8k": -10.4,
+              "8k_16k": -24.63,
+              "16k_24k": -44.24
+            },
+            "band_share": {
+              "0_300": 0.32271,
+              "300_1k": 0.53309,
+              "1k_3k5": 0.04953,
+              "3k5_8k": 0.09119,
+              "8k_16k": 0.00345,
+              "16k_24k": 4e-05
+            }
+          },
+          "whisper": {
+            "ref": "Listening carefully to raw physical output reveals where simplified walls and periodic vocal folds still sound slightly stiff.",
+            "hyp": "listening carefully to raw physical output reveals where simplified walls and periodic vocal folds still sound slightly stiff.",
+            "n_words": 18,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "h_f01_conv",
+          "body": "female",
+          "cat": "conversational",
+          "utmosv2": 3.5742,
+          "acoustics": {
+            "dur_s": 5.871,
+            "rms_db": -29.06,
+            "peak": 0.3629,
+            "crest_db": 20.26,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -19.6,
+            "sfm_0k5_4k": 0.1183,
+            "band_db": {
+              "0_300": -3.99,
+              "300_1k": -3.54,
+              "1k_3k5": -9.93,
+              "3k5_8k": -15.1,
+              "8k_16k": -15.96,
+              "16k_24k": -36.95
+            },
+            "band_share": {
+              "0_300": 0.39939,
+              "300_1k": 0.44258,
+              "1k_3k5": 0.10152,
+              "3k5_8k": 0.03094,
+              "8k_16k": 0.02538,
+              "16k_24k": 0.0002
+            }
+          },
+          "whisper": {
+            "ref": "After the lecture ended, several students stayed by the window talking about music and glassblowing.",
+            "hyp": "After the lecture ended, several students stayed by the window talking about music and glassblowing.",
+            "n_words": 15,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "h_f02_sib",
+          "body": "female",
+          "cat": "sibilant_dense",
+          "utmosv2": 3.7529,
+          "acoustics": {
+            "dur_s": 5.653,
+            "rms_db": -28.35,
+            "peak": 0.2532,
+            "crest_db": 16.42,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -18.02,
+            "sfm_0k5_4k": 0.1218,
+            "band_db": {
+              "0_300": -3.53,
+              "300_1k": -4.19,
+              "1k_3k5": -10.64,
+              "3k5_8k": -13.03,
+              "8k_16k": -14.02,
+              "16k_24k": -34.9
+            },
+            "band_share": {
+              "0_300": 0.44315,
+              "300_1k": 0.38092,
+              "1k_3k5": 0.08623,
+              "3k5_8k": 0.04972,
+              "8k_16k": 0.03965,
+              "16k_24k": 0.00032
+            }
+          },
+          "whisper": {
+            "ref": "Smooth silk sashes rustled sharply when the guests rushed toward the sunlit conservatory doors.",
+            "hyp": "Smooth silk sashes rustled sharply when the guests rushed toward the sunlit conservatory doors.",
+            "n_words": 14,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "h_f03_stop",
+          "body": "female",
+          "cat": "stops_plosives",
+          "utmosv2": 3.4178,
+          "acoustics": {
+            "dur_s": 5.592,
+            "rms_db": -30.41,
+            "peak": 0.2942,
+            "crest_db": 19.78,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -16.33,
+            "sfm_0k5_4k": 0.1329,
+            "band_db": {
+              "0_300": -5.04,
+              "300_1k": -3.88,
+              "1k_3k5": -7.06,
+              "3k5_8k": -12.79,
+              "8k_16k": -15.6,
+              "16k_24k": -37.33
+            },
+            "band_share": {
+              "0_300": 0.31314,
+              "300_1k": 0.40969,
+              "1k_3k5": 0.19688,
+              "3k5_8k": 0.05258,
+              "8k_16k": 0.02753,
+              "16k_24k": 0.00018
+            }
+          },
+          "whisper": {
+            "ref": "David tapped the cracked plastic lid twice, paused briefly, and tucked the bright ticket inside.",
+            "hyp": "David tapped the cracked plastic lid twice, paused briefly, and tucked the bright ticket inside.",
+            "n_words": 15,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "h_f04_nas",
+          "body": "female",
+          "cat": "nasals_liquids",
+          "utmosv2": 3.6564,
+          "acoustics": {
+            "dur_s": 5.444,
+            "rms_db": -27.3,
+            "peak": 0.3362,
+            "crest_db": 17.83,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -23.0,
+            "sfm_0k5_4k": 0.071,
+            "band_db": {
+              "0_300": -1.83,
+              "300_1k": -5.68,
+              "1k_3k5": -12.69,
+              "3k5_8k": -21.06,
+              "8k_16k": -19.35,
+              "16k_24k": -45.31
+            },
+            "band_share": {
+              "0_300": 0.656,
+              "300_1k": 0.27068,
+              "1k_3k5": 0.05385,
+              "3k5_8k": 0.00784,
+              "8k_16k": 0.01161,
+              "16k_24k": 3e-05
+            }
+          },
+          "whisper": {
+            "ref": "Warm moonlight lingered over the sleeping valley while lonely owls murmured beyond the mill.",
+            "hyp": "warm moonlight lingered over the sleeping valley while lonely owls murmured beyond the mail.",
+            "n_words": 14,
+            "sub": 1,
+            "del": 0,
+            "ins": 0,
+            "errs": 1,
+            "wer": 0.07143
+          }
+        },
+        {
+          "id": "h_f05_q",
+          "body": "female",
+          "cat": "question",
+          "utmosv2": 3.489,
+          "acoustics": {
+            "dur_s": 5.277,
+            "rms_db": -28.17,
+            "peak": 0.3647,
+            "crest_db": 19.41,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -20.37,
+            "sfm_0k5_4k": 0.1115,
+            "band_db": {
+              "0_300": -2.76,
+              "300_1k": -4.72,
+              "1k_3k5": -11.21,
+              "3k5_8k": -15.24,
+              "8k_16k": -15.64,
+              "16k_24k": -37.59
+            },
+            "band_share": {
+              "0_300": 0.52959,
+              "300_1k": 0.33729,
+              "1k_3k5": 0.07572,
+              "3k5_8k": 0.02995,
+              "8k_16k": 0.02729,
+              "16k_24k": 0.00017
+            }
+          },
+          "whisper": {
+            "ref": "Have you noticed how effortlessly the voice drops when someone finishes an ordinary remark?",
+            "hyp": "Have you noticed how effortlessly the voice drops when someone finishes an ordinary remark?",
+            "n_words": 14,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "h_f06_exc",
+          "body": "female",
+          "cat": "exclamation",
+          "utmosv2": 3.5711,
+          "acoustics": {
+            "dur_s": 5.274,
+            "rms_db": -28.08,
+            "peak": 0.3708,
+            "crest_db": 19.47,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -18.54,
+            "sfm_0k5_4k": 0.1081,
+            "band_db": {
+              "0_300": -3.91,
+              "300_1k": -3.9,
+              "1k_3k5": -9.0,
+              "3k5_8k": -14.59,
+              "8k_16k": -15.95,
+              "16k_24k": -38.42
+            },
+            "band_share": {
+              "0_300": 0.40628,
+              "300_1k": 0.40768,
+              "1k_3k5": 0.12577,
+              "3k5_8k": 0.03474,
+              "8k_16k": 0.02539,
+              "16k_24k": 0.00014
+            }
+          },
+          "whisper": {
+            "ref": "Stop everything and listen to those bells echoing straight down the narrow cobblestone street!",
+            "hyp": "Stop everything and listen to those bells echoing straight down the narrow cobblestone street.",
+            "n_words": 14,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "h_f07_rhot",
+          "body": "female",
+          "cat": "rhotics_vowels",
+          "utmosv2": 3.7002,
+          "acoustics": {
+            "dur_s": 5.39,
+            "rms_db": -28.97,
+            "peak": 0.2437,
+            "crest_db": 16.71,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -18.91,
+            "sfm_0k5_4k": 0.0863,
+            "band_db": {
+              "0_300": -3.64,
+              "300_1k": -3.74,
+              "1k_3k5": -10.25,
+              "3k5_8k": -14.98,
+              "8k_16k": -17.25,
+              "16k_24k": -41.42
+            },
+            "band_share": {
+              "0_300": 0.43241,
+              "300_1k": 0.42248,
+              "1k_3k5": 0.09445,
+              "3k5_8k": 0.03174,
+              "8k_16k": 0.01885,
+              "16k_24k": 7e-05
+            }
+          },
+          "whisper": {
+            "ref": "Thirty-four turtles slowly turned toward the warmer shore as purple clouds gathered overhead.",
+            "hyp": "Thirty-four turtles slowly turned toward the warmer shore as purple clouds gathered overhead.",
+            "n_words": 13,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        },
+        {
+          "id": "h_f08_prose",
+          "body": "female",
+          "cat": "multi_clause",
+          "utmosv2": 3.6031,
+          "acoustics": {
+            "dur_s": 7.058,
+            "rms_db": -29.75,
+            "peak": 0.2621,
+            "crest_db": 18.12,
+            "clip_frac": 0.0,
+            "n_nan": 0,
+            "tilt_1k5_6k_vs_100_800_db": -17.18,
+            "sfm_0k5_4k": 0.1377,
+            "band_db": {
+              "0_300": -3.56,
+              "300_1k": -5.46,
+              "1k_3k5": -7.28,
+              "3k5_8k": -12.87,
+              "8k_16k": -14.38,
+              "16k_24k": -34.14
+            },
+            "band_share": {
+              "0_300": 0.44019,
+              "300_1k": 0.28414,
+              "1k_3k5": 0.18716,
+              "3k5_8k": 0.05164,
+              "8k_16k": 0.03648,
+              "16k_24k": 0.00039
+            }
+          },
+          "whisper": {
+            "ref": "True progress comes from testing each hypothesis honestly on fresh sentences that were never touched during tuning.",
+            "hyp": "True progress comes from testing each hypothesis honestly on fresh sentences that were never touched during tuning.",
+            "n_words": 17,
+            "sub": 0,
+            "del": 0,
+            "ins": 0,
+            "errs": 0,
+            "wer": 0.0
+          }
+        }
+      ]
+    }
+  },
+  "utmosv2_mode": "deterministic_center_crop"
+}

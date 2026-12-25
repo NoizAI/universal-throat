@@ -1,0 +1,20 @@
+[
+  {"section": "v2", "key": "propHpHz", "values": [0.0, 95.0, 140.0]},
+  {"section": "v2", "key": "propWet", "values": [0.0, 0.04, 0.09]},
+  {"section": "v2", "key": "propMidDb", "values": [-1.5, 0.5, 2.5]},
+  {"section": "v2", "key": "propMidHz", "values": [600.0, 850.0, 1200.0]},
+  {"section": "profile", "key": "chestTilt", "values": [-0.30, 0.0, 0.35]},
+  {"section": "profile", "key": "directivityDb", "values": [-3.0, -1.5, 0.5]},
+  {"section": "profile", "key": "mucosaR", "values": [0.40, 1.0, 1.50]},
+  {"section": "profile", "key": "oralMucosa", "values": [0.0, 0.55, 0.90]},
+  {"section": "profile", "key": "pharynxWallR", "values": [0.70, 1.35, 1.85]},
+  {"section": "profile", "key": "oralWallR", "values": [0.70, 1.35, 1.85]},
+  {"section": "profile", "key": "thermalLossScale", "values": [0.5, 1.45, 2.1]},
+  {"section": "profile", "key": "lipBaffle", "values": [0.48, 1.0, 1.40]},
+  {"section": "profile", "key": "zipperWedgeMs", "values": [0.18, 0.36, 0.48]},
+  {"section": "profile", "key": "returnFilletMs", "values": [0.055, 0.12, 0.18]},
+  {"section": "profile", "key": "oqDelta", "values": [-0.06, 0.04, 0.10]},
+  {"section": "profile", "key": "posteriorGap", "values": [0.0, 0.02, 0.08]},
+  {"section": "profile", "key": "openAspLow", "values": [0.0, 0.12, 0.55]},
+  {"section": "profile", "key": "teethNoiseScale", "values": [0.45, 0.70, 1.25]}
+]

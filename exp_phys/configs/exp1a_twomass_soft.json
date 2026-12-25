@@ -1,0 +1,4 @@
+{
+  "two_mass_male":   {"enabled": true, "return_ms": 0.14, "zipper_ms": 0.34, "damp": 1.12, "mucosal_flutter": 0.014, "turb_jitter": 0.004, "area_scale": 1.05, "a0_rest": 0.025},
+  "two_mass_female": {"enabled": true, "return_ms": 0.12, "zipper_ms": 0.30, "damp": 1.08, "mucosal_flutter": 0.012, "turb_jitter": 0.004, "area_scale": 1.05, "a0_rest": 0.026}
+}
