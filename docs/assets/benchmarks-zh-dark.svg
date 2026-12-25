@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="484" viewBox="0 0 1160 484" role="img" aria-label="Universal Throat Benchmarks Dashboard">
+<text x="2" y="18" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" letter-spacing="1.2" fill="#34D399">48 kHz 生产环境 RUST 管线 · 训练 0.00 MOS 损失 · 零评测集泄漏</text>
+<text x="2" y="46" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="24" font-weight="700" letter-spacing="-0.4" fill="#F3F5F9">核心基准评测一览</text>
+<rect x="0" y="66" width="612" height="412" rx="16" fill="#11151D" stroke="#262F40" stroke-width="1"/><line x1="16" y1="66.8" x2="596" y2="66.8" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="1"/>
+<text x="24" y="98" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="16" font-weight="700" fill="#F3F5F9">口语自然度（确定性 UTMOSv2）</text>
+<text x="24" y="116" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.5" fill="#677287">量程 3.00 → 4.00 · 越高越好</text>
+<line x1="490.4" y1="134" x2="490.4" y2="380" stroke="#354158" stroke-width="1" stroke-dasharray="3 3"/>
+<text x="24" y="148" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.3" font-weight="600" fill="#F3F5F9">真实录音棚（ORACLE_24）</text>
+<text x="588" y="148" text-anchor="end" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="12.8" font-weight="700" fill="#9AA4B8">3.827</text>
+<text x="534" y="148" text-anchor="end" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="10.8" fill="#677287">真人棚录参考上限</text>
+<rect x="24" y="156" width="564" height="10" rx="5" fill="#1C2331"/>
+<rect x="24" y="156" width="466.4" height="10" rx="5" fill="#3A455B"/>
+<text x="24" y="196" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.3" font-weight="700" fill="#F3F5F9">80 句英文（ALL80）</text>
+<text x="588" y="196" text-anchor="end" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="12.8" font-weight="700" fill="#FF6B7A">3.693</text>
+<text x="534" y="196" text-anchor="end" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="10.8" fill="#677287">较冲刺前 +0.060 · WER 1.66%</text>
+<rect x="24" y="204" width="564" height="10" rx="5" fill="#1C2331"/>
+<rect x="24" y="204" width="390.9" height="10" rx="5" fill="#FF6B7A"/>
+<text x="24" y="244" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.3" font-weight="600" fill="#F3F5F9">未见表现力（expr40）</text>
+<text x="588" y="244" text-anchor="end" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="12.8" font-weight="700" fill="#34D399">3.639</text>
+<text x="534" y="244" text-anchor="end" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="10.8" fill="#677287">WER 0.62%（下降 25%）</text>
+<rect x="24" y="252" width="564" height="10" rx="5" fill="#1C2331"/>
+<rect x="24" y="252" width="360.4" height="10" rx="5" fill="#34D399"/>
+<text x="24" y="292" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.3" font-weight="700" fill="#F3F5F9">官方 Seed-TTS EN（1,088）</text>
+<text x="588" y="292" text-anchor="end" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="12.8" font-weight="700" fill="#34D399">3.636</text>
+<text x="534" y="292" text-anchor="end" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="10.8" fill="#677287">2.09% norm WER · 81.4% 零错</text>
+<rect x="24" y="300" width="564" height="10" rx="5" fill="#1C2331"/>
+<rect x="24" y="300" width="358.7" height="10" rx="5" fill="#34D399"/>
+<text x="24" y="340" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.3" font-weight="600" fill="#F3F5F9">6 克隆预设（未见 VAL12）</text>
+<text x="588" y="340" text-anchor="end" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="12.8" font-weight="700" fill="#7C9BFF">3.532</text>
+<text x="534" y="340" text-anchor="end" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="10.8" fill="#677287">UTMOST 3.868 · WER 1.07%</text>
+<rect x="24" y="348" width="564" height="10" rx="5" fill="#1C2331"/>
+<rect x="24" y="348" width="300.0" height="10" rx="5" fill="#7C9BFF"/>
+<rect x="20" y="398" width="572" height="62" rx="11" fill="#102922" stroke="#262F40" stroke-width="1"/>
+<text x="34" y="422" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="700" letter-spacing="0.6" fill="#34D399">CHCL0003 中日 LoRA 盲测</text>
+<text x="578" y="424" text-anchor="end" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="16" font-weight="700" fill="#34D399">16–0–0 全胜</text>
+<text x="34" y="444" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.5" fill="#9AA4B8">中文 8–0–0（1.30% CER）· 日文 8–0–0 · 英文 SHA-256 比特一致</text>
+<rect x="630" y="66" width="530" height="260" rx="16" fill="#11151D" stroke="#6E313B" stroke-width="1"/><line x1="646" y1="66.8" x2="1144" y2="66.8" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="1"/>
+<text x="654" y="98" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="16" font-weight="700" fill="#F3F5F9">零样本纯物理声音克隆</text>
+<text x="654" y="116" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.5" fill="#677287">6 位录音棚说话人 · 严格未见句（~700 B .voice.json）</text>
+<g><rect x="1017" y="84" width="121" height="24" rx="12.0" fill="#2C161D"/><text x="1077.5" y="100.3" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="600" fill="#FF6B7A">+66.6% Top-1 识别率</text></g>
+<text x="654" y="154" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" fill="#9AA4B8">默认未克隆声道</text>
+<text x="1136" y="154" text-anchor="end" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="600" fill="#677287">30.6%</text>
+<rect x="654" y="164" width="482" height="16" rx="8" fill="#1C2331"/>
+<rect x="654" y="164" width="147.5" height="16" rx="8" fill="#3A455B"/>
+<text x="654" y="216" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13" font-weight="700" fill="#F3F5F9">87 维物理克隆声道</text>
+<text x="1136" y="216" text-anchor="end" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="18" font-weight="700" fill="#FF6B7A">97.2%</text>
+<rect x="654" y="226" width="482" height="20" rx="10" fill="#1C2331"/>
+<rect x="654" y="226" width="468.5" height="20" rx="10" fill="#FF6B7A"/>
+<g><rect x="654" y="282" width="112" height="24" rx="12.0" fill="#1C2331" stroke="#262F40" stroke-width="1"/><text x="710.0" y="298.3" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#F3F5F9">0.8103 WavLM-SV</text></g>
+<g><rect x="776" y="282" width="91" height="24" rx="12.0" fill="#1C2331" stroke="#262F40" stroke-width="1"/><text x="821.5" y="298.3" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#F3F5F9">100% 性别准确</text></g>
+<g><rect x="877" y="282" width="89" height="24" rx="12.0" fill="#1C2331" stroke="#262F40" stroke-width="1"/><text x="921.5" y="298.3" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#F3F5F9">3.571 UTMOS</text></g>
+<rect x="630.0" y="342" width="168.66666666666666" height="136" rx="14" fill="#11151D" stroke="#262F40" stroke-width="1"/><line x1="644.0" y1="342.8" x2="784.6666666666666" y2="342.8" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="1"/>
+<text x="645.0" y="368" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="9.5" font-weight="700" letter-spacing="0.4" fill="#677287">CSD 50 首唱歌</text>
+<text x="645.0" y="416" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="25" font-weight="700" letter-spacing="-0.5" fill="#7C9BFF">0.557</text>
+<text x="645.0" y="450" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#9AA4B8">纯 FDTD · 0 漏音</text>
+<rect x="810.6666666666666" y="342" width="168.66666666666666" height="136" rx="14" fill="#11151D" stroke="#262F40" stroke-width="1"/><line x1="824.6666666666666" y1="342.8" x2="965.3333333333333" y2="342.8" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="1"/>
+<text x="825.7" y="368" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="9.5" font-weight="700" letter-spacing="0.4" fill="#677287">实时引擎开销</text>
+<text x="825.7" y="416" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="25" font-weight="700" letter-spacing="-0.5" fill="#34D399">0 B 分配</text>
+<text x="825.7" y="450" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#9AA4B8">单核 ~34% @ 96 kHz</text>
+<rect x="991.3333333333333" y="342" width="168.66666666666666" height="136" rx="14" fill="#11151D" stroke="#262F40" stroke-width="1"/><line x1="1005.3333333333333" y1="342.8" x2="1146.0" y2="342.8" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="1"/>
+<text x="1006.3" y="368" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="9.5" font-weight="700" letter-spacing="0.4" fill="#677287">评测纯净保证</text>
+<text x="1006.3" y="416" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="25" font-weight="700" letter-spacing="-0.5" fill="#FF6B7A">0.00 损失</text>
+<text x="1006.3" y="450" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#9AA4B8">零 MOS/UTMOSv2 训练</text>
+</svg>

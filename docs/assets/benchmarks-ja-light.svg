@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="484" viewBox="0 0 1160 484" role="img" aria-label="Universal Throat Benchmarks Dashboard">
+<text x="2" y="18" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" letter-spacing="1.2" fill="#0E7C66">48 kHz 本番 RUST パイプライン · 学習時 MOS 損失 0.00 · 評価リークゼロ</text>
+<text x="2" y="46" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="24" font-weight="700" letter-spacing="-0.4" fill="#181715">ベンチマーク概要</text>
+<rect x="0" y="66" width="612" height="412" rx="16" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/><line x1="16" y1="66.8" x2="596" y2="66.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<text x="24" y="98" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="16" font-weight="700" fill="#181715">発話品質（決定論的 UTMOSv2）</text>
+<text x="24" y="116" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.5" fill="#877F74">スケール 3.00 → 4.00 · 高いほど良好</text>
+<line x1="490.4" y1="134" x2="490.4" y2="380" stroke="#D2C8B8" stroke-width="1" stroke-dasharray="3 3"/>
+<text x="24" y="148" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.3" font-weight="600" fill="#181715">実スタジオ（ORACLE_24）</text>
+<text x="588" y="148" text-anchor="end" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="12.8" font-weight="700" fill="#57524B">3.827</text>
+<text x="534" y="148" text-anchor="end" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="10.8" fill="#877F74">実録音リファレンス上限</text>
+<rect x="24" y="156" width="564" height="10" rx="5" fill="#ECE5D9"/>
+<rect x="24" y="156" width="466.4" height="10" rx="5" fill="#CFC7B8"/>
+<text x="24" y="196" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.3" font-weight="700" fill="#181715">英語 80 文（ALL80）</text>
+<text x="588" y="196" text-anchor="end" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="12.8" font-weight="700" fill="#C4452D">3.693</text>
+<text x="534" y="196" text-anchor="end" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="10.8" fill="#877F74">前比 +0.060 · WER 1.66%</text>
+<rect x="24" y="204" width="564" height="10" rx="5" fill="#ECE5D9"/>
+<rect x="24" y="204" width="390.9" height="10" rx="5" fill="#C4452D"/>
+<text x="24" y="244" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.3" font-weight="600" fill="#181715">未知表現（expr40）</text>
+<text x="588" y="244" text-anchor="end" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="12.8" font-weight="700" fill="#0E7C66">3.639</text>
+<text x="534" y="244" text-anchor="end" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="10.8" fill="#877F74">WER 0.62%（-25%）</text>
+<rect x="24" y="252" width="564" height="10" rx="5" fill="#ECE5D9"/>
+<rect x="24" y="252" width="360.4" height="10" rx="5" fill="#0E7C66"/>
+<text x="24" y="292" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.3" font-weight="700" fill="#181715">公式 Seed-TTS EN（1,088）</text>
+<text x="588" y="292" text-anchor="end" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="12.8" font-weight="700" fill="#0E7C66">3.636</text>
+<text x="534" y="292" text-anchor="end" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="10.8" fill="#877F74">2.09% norm WER · 81.4% 一致</text>
+<rect x="24" y="300" width="564" height="10" rx="5" fill="#ECE5D9"/>
+<rect x="24" y="300" width="358.7" height="10" rx="5" fill="#0E7C66"/>
+<text x="24" y="340" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.3" font-weight="600" fill="#181715">クローン 6 種（VAL12）</text>
+<text x="588" y="340" text-anchor="end" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="12.8" font-weight="700" fill="#3A5BC7">3.532</text>
+<text x="534" y="340" text-anchor="end" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="10.8" fill="#877F74">UTMOST 3.868 · WER 1.07%</text>
+<rect x="24" y="348" width="564" height="10" rx="5" fill="#ECE5D9"/>
+<rect x="24" y="348" width="300.0" height="10" rx="5" fill="#3A5BC7"/>
+<rect x="20" y="398" width="572" height="62" rx="11" fill="#E1F3EE" stroke="#E3DCD0" stroke-width="1"/>
+<text x="34" y="422" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="700" letter-spacing="0.6" fill="#0E7C66">CHCL0003 中日 LoRA ブラインド</text>
+<text x="578" y="424" text-anchor="end" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="16" font-weight="700" fill="#0E7C66">16–0–0 全勝</text>
+<text x="34" y="444" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.5" fill="#57524B">中国語 8–0–0（1.30% CER）· 日本語 8–0–0 · 英語ビット一致</text>
+<rect x="630" y="66" width="530" height="260" rx="16" fill="#FAF7F2" stroke="#DF9B8E" stroke-width="1"/><line x1="646" y1="66.8" x2="1144" y2="66.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<text x="654" y="98" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="16" font-weight="700" fill="#181715">ゼロショット純物理音声クローン</text>
+<text x="654" y="116" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.5" fill="#877F74">スタジオ 6 話者 · 未知文（約 700 B .voice.json）</text>
+<g><rect x="1027" y="84" width="111" height="24" rx="12.0" fill="#F8E6E1"/><text x="1082.5" y="100.3" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="600" fill="#C4452D">+66.6 pt Top-1 ID</text></g>
+<text x="654" y="154" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" fill="#57524B">デフォルト声道</text>
+<text x="1136" y="154" text-anchor="end" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="600" fill="#877F74">30.6%</text>
+<rect x="654" y="164" width="482" height="16" rx="8" fill="#ECE5D9"/>
+<rect x="654" y="164" width="147.5" height="16" rx="8" fill="#CFC7B8"/>
+<text x="654" y="216" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13" font-weight="700" fill="#181715">87 次元物理クローン</text>
+<text x="1136" y="216" text-anchor="end" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="18" font-weight="700" fill="#C4452D">97.2%</text>
+<rect x="654" y="226" width="482" height="20" rx="10" fill="#ECE5D9"/>
+<rect x="654" y="226" width="468.5" height="20" rx="10" fill="#C4452D"/>
+<g><rect x="654" y="282" width="112" height="24" rx="12.0" fill="#ECE5D9" stroke="#E3DCD0" stroke-width="1"/><text x="710.0" y="298.3" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#181715">0.8103 WavLM-SV</text></g>
+<g><rect x="776" y="282" width="91" height="24" rx="12.0" fill="#ECE5D9" stroke="#E3DCD0" stroke-width="1"/><text x="821.5" y="298.3" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#181715">性別精度 100%</text></g>
+<g><rect x="877" y="282" width="89" height="24" rx="12.0" fill="#ECE5D9" stroke="#E3DCD0" stroke-width="1"/><text x="921.5" y="298.3" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#181715">3.571 UTMOS</text></g>
+<rect x="630.0" y="342" width="168.66666666666666" height="136" rx="14" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/><line x1="644.0" y1="342.8" x2="784.6666666666666" y2="342.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<text x="645.0" y="368" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="9.5" font-weight="700" letter-spacing="0.4" fill="#877F74">CSD 50 曲歌唱</text>
+<text x="645.0" y="416" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="25" font-weight="700" letter-spacing="-0.5" fill="#3A5BC7">0.557</text>
+<text x="645.0" y="450" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#57524B">純 FDTD · 音抜け 0</text>
+<rect x="810.6666666666666" y="342" width="168.66666666666666" height="136" rx="14" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/><line x1="824.6666666666666" y1="342.8" x2="965.3333333333333" y2="342.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<text x="825.7" y="368" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="9.5" font-weight="700" letter-spacing="0.4" fill="#877F74">リアルタイム性能</text>
+<text x="825.7" y="416" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="25" font-weight="700" letter-spacing="-0.5" fill="#0E7C66">0 B 確保</text>
+<text x="825.7" y="450" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#57524B">1 コア ~34% @ 96 kHz</text>
+<rect x="991.3333333333333" y="342" width="168.66666666666666" height="136" rx="14" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/><line x1="1005.3333333333333" y1="342.8" x2="1146.0" y2="342.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<text x="1006.3" y="368" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="9.5" font-weight="700" letter-spacing="0.4" fill="#877F74">学習クリーン性</text>
+<text x="1006.3" y="416" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="25" font-weight="700" letter-spacing="-0.5" fill="#C4452D">0.00 損失</text>
+<text x="1006.3" y="450" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#57524B">MOS/UTMOSv2 学習なし</text>
+</svg>

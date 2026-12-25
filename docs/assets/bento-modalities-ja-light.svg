@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="474" viewBox="0 0 1160 474" role="img" aria-label="Universal Throat 6 Modalities">
+<text x="2" y="20" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" letter-spacing="1.2" fill="#C4452D">ひとつの物理器官 · 6 つのモダリティ</text>
+<text x="2" y="48" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="24" font-weight="700" letter-spacing="-0.4" fill="#181715">空気と幾何学が生み出すあらゆる声</text>
+<rect x="0.0" y="70" width="376.0" height="192" rx="15" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/><line x1="15.0" y1="70.8" x2="361.0" y2="70.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<text x="22.0" y="100.0" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="700" letter-spacing="0.8" fill="#C4452D">SPEECH · 発話</text>
+<rect x="248.0" y="88" width="108" height="42" rx="9" fill="#ECE5D9" stroke="#E3DCD0" stroke-width="0.8"/>
+<line x1="258.0" y1="109" x2="346.0" y2="109" stroke="#E3DCD0" stroke-width="0.8"/>
+<polyline points="258.0,109.0 260.1,109.8 262.1,110.9 264.1,110.8 266.2,110.1 268.2,109.4 270.3,106.8 272.4,102.6 274.4,101.3 276.4,106.0 278.5,113.0 280.6,116.3 282.6,115.8 284.6,115.4 286.7,114.3 288.8,108.2 290.8,98.6 292.9,94.4 294.9,100.4 296.9,109.9 299.0,115.0 301.1,116.4 303.1,118.8 305.1,119.7 307.2,113.1 309.2,101.6 311.3,95.3 313.4,98.7 315.4,105.7 317.4,109.7 319.5,112.3 321.6,116.4 323.6,118.9 325.6,115.0 327.7,107.2 329.8,102.6 331.8,103.4 333.9,106.0 335.9,107.5 337.9,108.8 340.0,110.6 342.1,111.1 344.1,109.9 346.1,109.0" fill="none" stroke="#C4452D" stroke-width="1.8" stroke-linecap="round"/>
+<text x="22.0" y="154.0" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="17" font-weight="700" letter-spacing="-0.2" fill="#181715">多言語・感情表現スピーチ</text>
+<text x="22.0" y="181.0" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" fill="#57524B">英・中・日・任意 IPA と 5 感情（0–150% 強度）。</text>
+<text x="22.0" y="201.0" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" fill="#57524B">48 kHz WebGPU / WASM で完全オフライン実行。</text>
+<g><rect x="22.0" y="226" width="104" height="22" rx="11.0" fill="#F8E6E1"/><text x="74.0" y="241.0" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="600" fill="#C4452D">48 kHz · 5 感情</text></g>
+<rect x="392.0" y="70" width="376.0" height="192" rx="15" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/><line x1="407.0" y1="70.8" x2="753.0" y2="70.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<text x="414.0" y="100.0" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="700" letter-spacing="0.8" fill="#0E7C66">VOICE CLONING · クローン</text>
+<rect x="640.0" y="88" width="108" height="42" rx="9" fill="#ECE5D9" stroke="#E3DCD0" stroke-width="0.8"/>
+<rect x="652.0" y="104.5" width="3.8" height="9" rx="1.9" fill="#0E7C66" fill-opacity="0.45"/>
+<rect x="658.6" y="100.0" width="3.8" height="18" rx="1.9" fill="#0E7C66" fill-opacity="0.45"/>
+<rect x="665.2" y="96.5" width="3.8" height="25" rx="1.9" fill="#0E7C66" fill-opacity="0.95"/>
+<rect x="671.8" y="102.0" width="3.8" height="14" rx="1.9" fill="#0E7C66" fill-opacity="0.45"/>
+<rect x="678.4" y="95.0" width="3.8" height="28" rx="1.9" fill="#0E7C66" fill-opacity="0.95"/>
+<rect x="685.0" y="98.5" width="3.8" height="21" rx="1.9" fill="#0E7C66" fill-opacity="0.45"/>
+<rect x="691.6" y="103.0" width="3.8" height="12" rx="1.9" fill="#0E7C66" fill-opacity="0.45"/>
+<rect x="698.2" y="96.0" width="3.8" height="26" rx="1.9" fill="#0E7C66" fill-opacity="0.95"/>
+<rect x="704.8" y="100.5" width="3.8" height="17" rx="1.9" fill="#0E7C66" fill-opacity="0.45"/>
+<rect x="711.4" y="97.5" width="3.8" height="23" rx="1.9" fill="#0E7C66" fill-opacity="0.95"/>
+<rect x="718.0" y="104.0" width="3.8" height="10" rx="1.9" fill="#0E7C66" fill-opacity="0.45"/>
+<rect x="724.6" y="99.5" width="3.8" height="19" rx="1.9" fill="#0E7C66" fill-opacity="0.45"/>
+<rect x="731.2" y="101.5" width="3.8" height="15" rx="1.9" fill="#0E7C66" fill-opacity="0.45"/>
+<text x="414.0" y="154.0" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="17" font-weight="700" letter-spacing="-0.2" fill="#181715">700 バイトの編集可能な声道</text>
+<text x="414.0" y="181.0" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" fill="#57524B">5〜15 秒の音声から 87 次元 .voice.json を逆算。</text>
+<text x="414.0" y="201.0" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" fill="#57524B">ブラウザ内 WebGPU 100% 完結（サーバー不要）。</text>
+<g><rect x="414.0" y="226" width="135" height="22" rx="11.0" fill="#E1F3EE"/><text x="481.5" y="241.0" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="600" fill="#0E7C66">~700 B · ブラウザ完結</text></g>
+<rect x="784.0" y="70" width="376.0" height="192" rx="15" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/><line x1="799.0" y1="70.8" x2="1145.0" y2="70.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<text x="806.0" y="100.0" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="700" letter-spacing="0.8" fill="#3A5BC7">SINGING · 歌唱</text>
+<rect x="1032.0" y="88" width="108" height="42" rx="9" fill="#ECE5D9" stroke="#E3DCD0" stroke-width="0.8"/>
+<line x1="1042.0" y1="98.0" x2="1130.0" y2="98.0" stroke="#E3DCD0" stroke-width="0.8"/>
+<line x1="1042.0" y1="105.5" x2="1130.0" y2="105.5" stroke="#E3DCD0" stroke-width="0.8"/>
+<line x1="1042.0" y1="113.0" x2="1130.0" y2="113.0" stroke="#E3DCD0" stroke-width="0.8"/>
+<line x1="1042.0" y1="120.5" x2="1130.0" y2="120.5" stroke="#E3DCD0" stroke-width="0.8"/>
+<path d="M 1044.0 119 C 1060.0 119, 1064.0 103, 1084.0 103 S 1106.0 114, 1127.0 100" fill="none" stroke="#3A5BC7" stroke-width="2" stroke-linecap="round"/>
+<circle cx="1084.0" cy="103" r="3" fill="#3A5BC7"/>
+<circle cx="1127.0" cy="100" r="3" fill="#3A5BC7"/>
+<text x="806.0" y="154.0" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="17" font-weight="700" letter-spacing="-0.2" fill="#181715">純物理 FDTD 歌唱シンセ</text>
+<text x="806.0" y="181.0" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" fill="#57524B">歌詞 + MIDI で EN / JA / KO / RU を自在に歌唱。</text>
+<text x="806.0" y="201.0" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" fill="#57524B">音響キャビティ完全バイパスの 100% 純 FDTD。</text>
+<g><rect x="806.0" y="226" width="88" height="22" rx="11.0" fill="#E7EEFC"/><text x="850.0" y="241.0" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="600" fill="#3A5BC7">100% 純 FDTD</text></g>
+<rect x="0.0" y="278" width="376.0" height="192" rx="15" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/><line x1="15.0" y1="278.8" x2="361.0" y2="278.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<text x="22.0" y="308.0" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="700" letter-spacing="0.8" fill="#C4452D">BEATBOX · ビートボックス</text>
+<rect x="248.0" y="296" width="108" height="42" rx="9" fill="#ECE5D9" stroke="#E3DCD0" stroke-width="0.8"/>
+<line x1="259.0" y1="315.5" x2="259.0" y2="318.5" stroke="#C4452D" stroke-width="2.6" stroke-linecap="round" stroke-opacity="0.55"/>
+<line x1="265.4" y1="303.0" x2="265.4" y2="331.0" stroke="#C4452D" stroke-width="2.6" stroke-linecap="round" stroke-opacity="1.0"/>
+<line x1="271.8" y1="308.0" x2="271.8" y2="326.0" stroke="#C4452D" stroke-width="2.6" stroke-linecap="round" stroke-opacity="0.55"/>
+<line x1="278.2" y1="313.5" x2="278.2" y2="320.5" stroke="#C4452D" stroke-width="2.6" stroke-linecap="round" stroke-opacity="0.55"/>
+<line x1="284.6" y1="315.0" x2="284.6" y2="319.0" stroke="#C4452D" stroke-width="2.6" stroke-linecap="round" stroke-opacity="0.55"/>
+<line x1="291.0" y1="309.5" x2="291.0" y2="324.5" stroke="#C4452D" stroke-width="2.6" stroke-linecap="round" stroke-opacity="0.55"/>
+<line x1="297.4" y1="312.5" x2="297.4" y2="321.5" stroke="#C4452D" stroke-width="2.6" stroke-linecap="round" stroke-opacity="0.55"/>
+<line x1="303.8" y1="315.0" x2="303.8" y2="319.0" stroke="#C4452D" stroke-width="2.6" stroke-linecap="round" stroke-opacity="0.55"/>
+<line x1="310.2" y1="305.0" x2="310.2" y2="329.0" stroke="#C4452D" stroke-width="2.6" stroke-linecap="round" stroke-opacity="1.0"/>
+<line x1="316.6" y1="310.0" x2="316.6" y2="324.0" stroke="#C4452D" stroke-width="2.6" stroke-linecap="round" stroke-opacity="0.55"/>
+<line x1="323.0" y1="314.5" x2="323.0" y2="319.5" stroke="#C4452D" stroke-width="2.6" stroke-linecap="round" stroke-opacity="0.55"/>
+<line x1="329.4" y1="311.0" x2="329.4" y2="323.0" stroke="#C4452D" stroke-width="2.6" stroke-linecap="round" stroke-opacity="0.55"/>
+<line x1="335.8" y1="314.0" x2="335.8" y2="320.0" stroke="#C4452D" stroke-width="2.6" stroke-linecap="round" stroke-opacity="0.55"/>
+<line x1="342.2" y1="315.5" x2="342.2" y2="318.5" stroke="#C4452D" stroke-width="2.6" stroke-linecap="round" stroke-opacity="0.55"/>
+<text x="22.0" y="362.0" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="17" font-weight="700" letter-spacing="-0.2" fill="#181715">調音パーカッション物理</text>
+<text x="22.0" y="389.0" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" fill="#57524B">キック、スネア、ハイハット、リップベースを</text>
+<text x="22.0" y="409.0" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" fill="#57524B">気流の閉鎖破裂と唇リード振動のみで生成。</text>
+<g><rect x="22.0" y="434" width="114" height="22" rx="11.0" fill="#F8E6E1"/><text x="79.0" y="449.0" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="600" fill="#C4452D">閉鎖破裂・唇リード</text></g>
+<rect x="392.0" y="278" width="376.0" height="192" rx="15" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/><line x1="407.0" y1="278.8" x2="753.0" y2="278.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<text x="414.0" y="308.0" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="700" letter-spacing="0.8" fill="#3A5BC7">3D STUDIO &amp; DAW</text>
+<rect x="640.0" y="296" width="108" height="42" rx="9" fill="#ECE5D9" stroke="#E3DCD0" stroke-width="0.8"/>
+<ellipse cx="654.0" cy="317" rx="3.2" ry="5" fill="none" stroke="#3A5BC7" stroke-width="1.2" stroke-opacity="0.56"/>
+<ellipse cx="661.3" cy="317" rx="3.2" ry="7" fill="none" stroke="#3A5BC7" stroke-width="1.2" stroke-opacity="0.65"/>
+<ellipse cx="668.6" cy="317" rx="3.2" ry="9" fill="none" stroke="#3A5BC7" stroke-width="1.2" stroke-opacity="0.73"/>
+<ellipse cx="675.9" cy="317" rx="3.2" ry="11" fill="none" stroke="#3A5BC7" stroke-width="1.2" stroke-opacity="0.82"/>
+<ellipse cx="683.2" cy="317" rx="3.2" ry="13" fill="none" stroke="#3A5BC7" stroke-width="1.2" stroke-opacity="0.90"/>
+<ellipse cx="690.5" cy="317" rx="3.2" ry="11" fill="none" stroke="#3A5BC7" stroke-width="1.2" stroke-opacity="0.82"/>
+<ellipse cx="697.8" cy="317" rx="3.2" ry="8" fill="none" stroke="#3A5BC7" stroke-width="1.2" stroke-opacity="0.69"/>
+<ellipse cx="705.1" cy="317" rx="3.2" ry="6" fill="none" stroke="#3A5BC7" stroke-width="1.2" stroke-opacity="0.60"/>
+<ellipse cx="712.4" cy="317" rx="3.2" ry="9" fill="none" stroke="#3A5BC7" stroke-width="1.2" stroke-opacity="0.73"/>
+<ellipse cx="719.7" cy="317" rx="3.2" ry="12" fill="none" stroke="#3A5BC7" stroke-width="1.2" stroke-opacity="0.86"/>
+<ellipse cx="727.0" cy="317" rx="3.2" ry="10" fill="none" stroke="#3A5BC7" stroke-width="1.2" stroke-opacity="0.77"/>
+<ellipse cx="734.3" cy="317" rx="3.2" ry="7" fill="none" stroke="#3A5BC7" stroke-width="1.2" stroke-opacity="0.65"/>
+<text x="414.0" y="362.0" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="17" font-weight="700" letter-spacing="-0.2" fill="#181715">3D CT スタジオ &amp; DAW プラグイン</text>
+<text x="414.0" y="389.0" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" fill="#57524B">3 言語対応 3D CT 半透明声道、声齢スライダー、</text>
+<text x="414.0" y="409.0" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" fill="#57524B">Web MIDI、CLAP / VST3 / AU プラグイン対応。</text>
+<g><rect x="414.0" y="434" width="126" height="22" rx="11.0" fill="#E7EEFC"/><text x="477.0" y="449.0" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="600" fill="#3A5BC7">CLAP · VST3 · AU</text></g>
+<rect x="784.0" y="278" width="376.0" height="192" rx="15" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/><line x1="799.0" y1="278.8" x2="1145.0" y2="278.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<text x="806.0" y="308.0" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="700" letter-spacing="0.8" fill="#0E7C66">CROSS-SPECIES · 異種生物</text>
+<rect x="1032.0" y="296" width="108" height="42" rx="9" fill="#ECE5D9" stroke="#E3DCD0" stroke-width="0.8"/>
+<line x1="1046.0" y1="332" x2="1046.0" y2="308.0" stroke="#0E7C66" stroke-width="1" stroke-opacity="0.35"/>
+<circle cx="1046.0" cy="308.0" r="2.7" fill="#0E7C66"/>
+<line x1="1057.4" y1="332" x2="1057.4" y2="316.0" stroke="#0E7C66" stroke-width="1" stroke-opacity="0.35"/>
+<circle cx="1057.4" cy="316.0" r="2.7" fill="#0E7C66"/>
+<line x1="1068.8" y1="332" x2="1068.8" y2="328.0" stroke="#0E7C66" stroke-width="1" stroke-opacity="0.35"/>
+<circle cx="1068.8" cy="328.0" r="2.7" fill="#0E7C66"/>
+<line x1="1080.2" y1="332" x2="1080.2" y2="330.0" stroke="#0E7C66" stroke-width="1" stroke-opacity="0.35"/>
+<circle cx="1080.2" cy="330.0" r="2.7" fill="#0E7C66"/>
+<line x1="1091.6" y1="332" x2="1091.6" y2="320.0" stroke="#0E7C66" stroke-width="1" stroke-opacity="0.35"/>
+<circle cx="1091.6" cy="320.0" r="2.7" fill="#0E7C66"/>
+<line x1="1103.0" y1="332" x2="1103.0" y2="325.0" stroke="#0E7C66" stroke-width="1" stroke-opacity="0.35"/>
+<circle cx="1103.0" cy="325.0" r="2.7" fill="#0E7C66"/>
+<line x1="1114.4" y1="332" x2="1114.4" y2="313.0" stroke="#0E7C66" stroke-width="1" stroke-opacity="0.35"/>
+<circle cx="1114.4" cy="313.0" r="2.7" fill="#0E7C66"/>
+<line x1="1125.8" y1="332" x2="1125.8" y2="310.0" stroke="#0E7C66" stroke-width="1" stroke-opacity="0.35"/>
+<circle cx="1125.8" cy="310.0" r="2.7" fill="#0E7C66"/>
+<polyline points="1046.0,308.0 1057.4,316.0 1068.8,328.0 1080.2,330.0 1091.6,320.0 1103.0,325.0 1114.4,313.0 1125.8,310.0" fill="none" stroke="#877F74" stroke-width="1" stroke-dasharray="2 2"/>
+<text x="806.0" y="362.0" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="17" font-weight="700" letter-spacing="-0.2" fill="#181715">8 種の生き物 &amp; BodyMix</text>
+<text x="806.0" y="389.0" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" fill="#57524B">鳴禽シリンックス、猫、アリゲーター、象、狼、</text>
+<text x="806.0" y="409.0" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" fill="#57524B">ウシガエル、ヘラジカ、アザラシを純物理合成。</text>
+<g><rect x="806.0" y="434" width="102" height="22" rx="11.0" fill="#E1F3EE"/><text x="857.0" y="449.0" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="600" fill="#0E7C66">8 種 · 純 FDTD</text></g>
+</svg>

@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="492" viewBox="0 0 1160 492" role="img" aria-label="Universal Throat Architecture Blueprint">
+<text x="2" y="18" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" letter-spacing="1.2" fill="#3A5BC7">确定性 CGS 流体力学求解 · 音频线程严格零堆分配</text>
+<text x="2" y="46" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="24" font-weight="700" letter-spacing="-0.4" fill="#181715">端到端系统架构</text>
+<rect x="0" y="66" width="266" height="420" rx="16" fill="#F4EFE6" stroke="#E3DCD0" stroke-width="1"/><line x1="16" y1="66.8" x2="250" y2="66.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<text x="18" y="94" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="0.7" fill="#3A5BC7">01 · 控制与构音前端</text>
+<text x="18" y="110" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#877F74">音频线程外运行</text>
+<rect x="14" y="126" width="238" height="68" rx="11" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/>
+<text x="26" y="150" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.8" font-weight="700" fill="#181715">文本 / IPA / 歌词</text>
+<text x="26" y="170" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#57524B">EN · ZH · JA · KO · RU</text>
+<rect x="14" y="204" width="238" height="92" rx="11" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/>
+<text x="26" y="228" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.8" font-weight="700" fill="#181715">纯 Rust 韵律前端</text>
+<text x="26" y="248" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#57524B">CHCF0002 + BrainV6 + CHSM0001</text>
+<text x="26" y="265" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#57524B">SemGate + CHGP0001 G2P</text>
+<rect x="14" y="306" width="238" height="92" rx="11" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/>
+<text x="26" y="330" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.8" font-weight="700" fill="#181715">浏览器端声音克隆</text>
+<text x="26" y="350" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#57524B">5–15 s → 87 维 .voice.json (~700 B)</text>
+<text x="26" y="367" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#57524B">WebGPU INT8 ECAPA2</text>
+<rect x="14" y="408" width="238" height="68" rx="11" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/>
+<text x="26" y="432" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.8" font-weight="700" fill="#181715">实时交互输入</text>
+<text x="26" y="452" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#57524B">3D CT 剖面 · MIDI · Beatbox</text>
+<line x1="269" y1="201" x2="287" y2="201" stroke="#D2C8B8" stroke-width="1.6"/><path d="M 283 197 L 291 201 L 283 205" fill="none" stroke="#D2C8B8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="269" y1="311" x2="287" y2="311" stroke="#D2C8B8" stroke-width="1.6"/><path d="M 283 307 L 291 311 L 283 315" fill="none" stroke="#D2C8B8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="269" y1="416" x2="287" y2="416" stroke="#D2C8B8" stroke-width="1.6"/><path d="M 283 412 L 291 416 L 283 420" fill="none" stroke="#D2C8B8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="294" y="66" width="572" height="420" rx="16" fill="#FAF7F2" stroke="#DF9B8E" stroke-width="1"/><line x1="310" y1="66.8" x2="850" y2="66.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<text x="314" y="94" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="0.7" fill="#C4452D">02 · UNIVERSAL THROAT 核心 · RUST / WASM SIMD128 / WEBGPU</text>
+<rect x="312.0" y="112" width="256.0" height="62" rx="11" fill="#F4EFE6" stroke="#E3DCD0" stroke-width="1"/>
+<text x="326.0" y="137" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.8" font-weight="700" fill="#181715">手势乐谱与构音动力学</text>
+<text x="326.0" y="157" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#57524B">协同构音 · 相位时序 · 肌肉 EMG</text>
+<rect x="592.0" y="112" width="256.0" height="62" rx="11" fill="#F4EFE6" stroke="#E3DCD0" stroke-width="1"/>
+<text x="606.0" y="137" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.8" font-weight="700" fill="#181715">2D/3D 解剖几何建模</text>
+<text x="606.0" y="157" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#57524B">13 层耦合器官 → 声道截面积函数</text>
+<line x1="571.0" y1="143" x2="585.0" y2="143" stroke="#C4452D" stroke-width="1.6"/><path d="M 581.0 139 L 589.0 143 L 581.0 147" fill="none" stroke="#C4452D" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="580.0" y1="174" x2="580.0" y2="187" stroke="#D2C8B8" stroke-width="1.5"/><path d="M 576.0 183 L 580.0 190 L 584.0 183" fill="none" stroke="#D2C8B8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="312" y="190" width="536" height="58" rx="11" fill="#F4EFE6" stroke="#E3DCD0" stroke-width="1"/>
+<text x="328" y="213" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.8" font-weight="700" fill="#181715">物理发声声源</text>
+<text x="328" y="233" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#57524B">Plan-A Velvet · 动态拉链声门 · 四质量喉部 · 鸣禽双声鸣管 · 气流阀</text>
+<line x1="580.0" y1="248" x2="580.0" y2="261" stroke="#C4452D" stroke-width="1.5"/><path d="M 576.0 257 L 580.0 264 L 584.0 257" fill="none" stroke="#C4452D" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="312" y="264" width="536" height="72" rx="12" fill="#F8E6E1" stroke="#C4452D" stroke-width="1.3"/>
+<text x="328" y="292" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="14" font-weight="700" fill="#C4452D">96–192 kHz 分支交错网格 FDTD 气道求解器</text>
+<text x="328" y="314" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.3" fill="#181715">Borda–Carnot 损耗 · Kolmogorov 射流 · 软组织壁 · 650 Hz 黏膜 · 梨状窝与鼻腔</text>
+<line x1="580.0" y1="336" x2="580.0" y2="349" stroke="#C4452D" stroke-width="1.5"/><path d="M 576.0 345 L 580.0 352 L 584.0 345" fill="none" stroke="#C4452D" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="312" y="352" width="536" height="34" rx="9" fill="#ECE5D9" stroke="#E3DCD0" stroke-width="1"/>
+<text x="580.0" y="373" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.6" font-weight="600" fill="#181715">Flanagan 唇辐射 + 3D 有限头部障板 + 气管/躯干早期反射</text>
+<rect x="312" y="396" width="338" height="46" rx="10" fill="#E7EEFC" stroke="#E3DCD0" stroke-width="1"/>
+<text x="324" y="414" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="9.5" font-weight="700" fill="#3A5BC7">48 kHz 说话模式</text>
+<text x="324" y="431" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="10.2" fill="#57524B">无损 49-tap Kaiser 48↔24k · CHCV0008 · EMOF0001 · CHCL0003</text>
+<rect x="660" y="396" width="188" height="46" rx="10" fill="#E1F3EE" stroke="#E3DCD0" stroke-width="1"/>
+<text x="672" y="414" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="9.5" font-weight="700" fill="#0E7C66">歌唱 / 口技 / 8 物种</text>
+<text x="672" y="431" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="10.2" fill="#57524B">100% 纯物理 FDTD（旁路腔体）</text>
+<line x1="869" y1="201" x2="887" y2="201" stroke="#D2C8B8" stroke-width="1.6"/><path d="M 883 197 L 891 201 L 883 205" fill="none" stroke="#D2C8B8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="869" y1="311" x2="887" y2="311" stroke="#D2C8B8" stroke-width="1.6"/><path d="M 883 307 L 891 311 L 883 315" fill="none" stroke="#D2C8B8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="869" y1="416" x2="887" y2="416" stroke="#D2C8B8" stroke-width="1.6"/><path d="M 883 412 L 891 416 L 883 420" fill="none" stroke="#D2C8B8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="894" y="66" width="266" height="420" rx="16" fill="#F4EFE6" stroke="#E3DCD0" stroke-width="1"/><line x1="910" y1="66.8" x2="1144" y2="66.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<text x="912" y="94" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="0.7" fill="#0E7C66">03 · 交互与输出表面</text>
+<text x="912" y="110" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#877F74">实时遥测 ~60 Hz</text>
+<rect x="908" y="134" width="238" height="102" rx="12" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/>
+<circle cx="922" cy="158" r="3.5" fill="#0E7C66"/>
+<text x="932" y="162" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.2" font-weight="700" fill="#181715">浏览器 3D CT 工作室</text>
+<text x="920" y="188" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.3" fill="#57524B">三语界面 中文 / EN / 日本語</text>
+<text x="920" y="207" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.3" fill="#57524B">48 kHz Web Worker + WebGPU</text>
+<rect x="908" y="250" width="238" height="102" rx="12" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/>
+<circle cx="922" cy="274" r="3.5" fill="#0E7C66"/>
+<text x="932" y="278" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.2" font-weight="700" fill="#181715">DAW 跨平台插件</text>
+<text x="920" y="304" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.3" fill="#57524B">原生 CLAP · VST3 · AU 乐器插件</text>
+<rect x="908" y="366" width="238" height="102" rx="12" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/>
+<circle cx="922" cy="390" r="3.5" fill="#0E7C66"/>
+<text x="932" y="394" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.2" font-weight="700" fill="#181715">CLI 与 OpenAI API</text>
+<text x="920" y="420" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.3" fill="#57524B">原生 Rust CLI · 批处理守护进程</text>
+<text x="920" y="439" font-family="'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.3" fill="#57524B">FastAPI /v1/audio/speech</text>
+</svg>

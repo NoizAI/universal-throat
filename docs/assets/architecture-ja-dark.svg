@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="492" viewBox="0 0 1160 492" role="img" aria-label="Universal Throat Architecture Blueprint">
+<text x="2" y="18" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" letter-spacing="1.2" fill="#7C9BFF">決定論的 CGS 流体力学ソルバー · オーディオスレッド確保ゼロ</text>
+<text x="2" y="46" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="24" font-weight="700" letter-spacing="-0.4" fill="#F3F5F9">エンドツーエンド・アーキテクチャ</text>
+<rect x="0" y="66" width="266" height="420" rx="16" fill="#161B26" stroke="#262F40" stroke-width="1"/><line x1="16" y1="66.8" x2="250" y2="66.8" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="1"/>
+<text x="18" y="94" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="0.7" fill="#7C9BFF">01 · フロントエンド</text>
+<text x="18" y="110" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#677287">オーディオスレッド外</text>
+<rect x="14" y="126" width="238" height="68" rx="11" fill="#11151D" stroke="#262F40" stroke-width="1"/>
+<text x="26" y="150" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.8" font-weight="700" fill="#F3F5F9">テキスト / IPA / 歌詞</text>
+<text x="26" y="170" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#9AA4B8">EN · ZH · JA · KO · RU</text>
+<rect x="14" y="204" width="238" height="92" rx="11" fill="#11151D" stroke="#262F40" stroke-width="1"/>
+<text x="26" y="228" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.8" font-weight="700" fill="#F3F5F9">Pure-Rust 韻律エンジン</text>
+<text x="26" y="248" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#9AA4B8">CHCF0002 + BrainV6 + CHSM0001</text>
+<text x="26" y="265" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#9AA4B8">SemGate + CHGP0001 G2P</text>
+<rect x="14" y="306" width="238" height="92" rx="11" fill="#11151D" stroke="#262F40" stroke-width="1"/>
+<text x="26" y="330" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.8" font-weight="700" fill="#F3F5F9">ブラウザ音声クローン</text>
+<text x="26" y="350" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#9AA4B8">5–15 s → 87 次元 .voice.json (~700 B)</text>
+<text x="26" y="367" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#9AA4B8">WebGPU INT8 ECAPA2</text>
+<rect x="14" y="408" width="238" height="68" rx="11" fill="#11151D" stroke="#262F40" stroke-width="1"/>
+<text x="26" y="432" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.8" font-weight="700" fill="#F3F5F9">ライブ制御入力</text>
+<text x="26" y="452" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#9AA4B8">3D CT 断面 · MIDI · ビートボックス</text>
+<line x1="269" y1="201" x2="287" y2="201" stroke="#354158" stroke-width="1.6"/><path d="M 283 197 L 291 201 L 283 205" fill="none" stroke="#354158" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="269" y1="311" x2="287" y2="311" stroke="#354158" stroke-width="1.6"/><path d="M 283 307 L 291 311 L 283 315" fill="none" stroke="#354158" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="269" y1="416" x2="287" y2="416" stroke="#354158" stroke-width="1.6"/><path d="M 283 412 L 291 416 L 283 420" fill="none" stroke="#354158" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="294" y="66" width="572" height="420" rx="16" fill="#11151D" stroke="#6E313B" stroke-width="1"/><line x1="310" y1="66.8" x2="850" y2="66.8" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="1"/>
+<text x="314" y="94" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="0.7" fill="#FF6B7A">02 · UNIVERSAL THROAT コア · RUST / WASM SIMD128 / WEBGPU</text>
+<rect x="312.0" y="112" width="256.0" height="62" rx="11" fill="#161B26" stroke="#262F40" stroke-width="1"/>
+<text x="326.0" y="137" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.8" font-weight="700" fill="#F3F5F9">調音ジェスチャー &amp; 力学</text>
+<text x="326.0" y="157" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#9AA4B8">調音結合 · 位相タイミング · EMG</text>
+<rect x="592.0" y="112" width="256.0" height="62" rx="11" fill="#161B26" stroke="#262F40" stroke-width="1"/>
+<text x="606.0" y="137" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.8" font-weight="700" fill="#F3F5F9">2D/3D 解剖ジオメトリ</text>
+<text x="606.0" y="157" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#9AA4B8">13 構造連成 → 声道断面積関数</text>
+<line x1="571.0" y1="143" x2="585.0" y2="143" stroke="#FF6B7A" stroke-width="1.6"/><path d="M 581.0 139 L 589.0 143 L 581.0 147" fill="none" stroke="#FF6B7A" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="580.0" y1="174" x2="580.0" y2="187" stroke="#354158" stroke-width="1.5"/><path d="M 576.0 183 L 580.0 190 L 584.0 183" fill="none" stroke="#354158" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="312" y="190" width="536" height="58" rx="11" fill="#161B26" stroke="#262F40" stroke-width="1"/>
+<text x="328" y="213" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.8" font-weight="700" fill="#F3F5F9">物理音源モデル</text>
+<text x="328" y="233" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#9AA4B8">Plan-A Velvet · 動的ジッパー声門 · 4 質量喉頭 · 双声鳴管 · 気流弁</text>
+<line x1="580.0" y1="248" x2="580.0" y2="261" stroke="#FF6B7A" stroke-width="1.5"/><path d="M 576.0 257 L 580.0 264 L 584.0 257" fill="none" stroke="#FF6B7A" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="312" y="264" width="536" height="72" rx="12" fill="#2C161D" stroke="#FF6B7A" stroke-width="1.3"/>
+<text x="328" y="292" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="14" font-weight="700" fill="#FF6B7A">96–192 kHz 分岐スタガードグリッド FDTD 気道</text>
+<text x="328" y="314" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.3" fill="#F3F5F9">Borda–Carnot · Kolmogorov 噴流 · 軟組織壁 · 650 Hz 粘膜 · 側腔</text>
+<line x1="580.0" y1="336" x2="580.0" y2="349" stroke="#FF6B7A" stroke-width="1.5"/><path d="M 576.0 345 L 580.0 352 L 584.0 345" fill="none" stroke="#FF6B7A" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="312" y="352" width="536" height="34" rx="9" fill="#1C2331" stroke="#262F40" stroke-width="1"/>
+<text x="580.0" y="373" text-anchor="middle" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.6" font-weight="600" fill="#F3F5F9">Flanagan 口唇放射 + 3D 頭部バッフル + 気管/胴体反射</text>
+<rect x="312" y="396" width="338" height="46" rx="10" fill="#172038" stroke="#262F40" stroke-width="1"/>
+<text x="324" y="414" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="9.5" font-weight="700" fill="#7C9BFF">発話 48 kHz モード</text>
+<text x="324" y="431" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="10.2" fill="#9AA4B8">49-tap Kaiser 48↔24k · CHCV0008 · EMOF0001 · CHCL0003</text>
+<rect x="660" y="396" width="188" height="46" rx="10" fill="#102922" stroke="#262F40" stroke-width="1"/>
+<text x="672" y="414" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="9.5" font-weight="700" fill="#34D399">歌唱 / 口技 / 8 種生物</text>
+<text x="672" y="431" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="10.2" fill="#9AA4B8">100% 純 FDTD（キャビティバイパス）</text>
+<line x1="869" y1="201" x2="887" y2="201" stroke="#354158" stroke-width="1.6"/><path d="M 883 197 L 891 201 L 883 205" fill="none" stroke="#354158" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="869" y1="311" x2="887" y2="311" stroke="#354158" stroke-width="1.6"/><path d="M 883 307 L 891 311 L 883 315" fill="none" stroke="#354158" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="869" y1="416" x2="887" y2="416" stroke="#354158" stroke-width="1.6"/><path d="M 883 412 L 891 416 L 883 420" fill="none" stroke="#354158" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="894" y="66" width="266" height="420" rx="16" fill="#161B26" stroke="#262F40" stroke-width="1"/><line x1="910" y1="66.8" x2="1144" y2="66.8" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="1"/>
+<text x="912" y="94" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="0.7" fill="#34D399">03 · 出力サーフェス</text>
+<text x="912" y="110" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="#677287">テレメトリ ~60 Hz</text>
+<rect x="908" y="134" width="238" height="102" rx="12" fill="#11151D" stroke="#262F40" stroke-width="1"/>
+<circle cx="922" cy="158" r="3.5" fill="#34D399"/>
+<text x="932" y="162" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.2" font-weight="700" fill="#F3F5F9">3D CT Speak Studio</text>
+<text x="920" y="188" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.3" fill="#9AA4B8">3 言語ブラウザ（中文 / EN / 日本語）</text>
+<text x="920" y="207" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.3" fill="#9AA4B8">48 kHz Web Worker + WebGPU</text>
+<rect x="908" y="250" width="238" height="102" rx="12" fill="#11151D" stroke="#262F40" stroke-width="1"/>
+<circle cx="922" cy="274" r="3.5" fill="#34D399"/>
+<text x="932" y="278" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.2" font-weight="700" fill="#F3F5F9">DAW プラグイン</text>
+<text x="920" y="304" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.3" fill="#9AA4B8">クロスプラットフォーム CLAP · VST3 · AU</text>
+<rect x="908" y="366" width="238" height="102" rx="12" fill="#11151D" stroke="#262F40" stroke-width="1"/>
+<circle cx="922" cy="390" r="3.5" fill="#34D399"/>
+<text x="932" y="394" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="13.2" font-weight="700" fill="#F3F5F9">CLI &amp; OpenAI REST API</text>
+<text x="920" y="420" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.3" fill="#9AA4B8">ネイティブ Rust CLI · デーモン</text>
+<text x="920" y="439" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.3" fill="#9AA4B8">FastAPI /v1/audio/speech</text>
+</svg>

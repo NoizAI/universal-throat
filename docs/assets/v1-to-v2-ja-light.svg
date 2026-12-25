@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="336" viewBox="0 0 1160 336" role="img" aria-label="Universal Throat v1 to v2 Evolution">
+<text x="2" y="18" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" letter-spacing="1.2" fill="#877F74">5 年越しの全面再設計 · 2021 → 2026</text>
+<rect x="0" y="32" width="528" height="298" rx="15" fill="#F4EFE6" stroke="#E3DCD0" stroke-width="1"/><line x1="15" y1="32.8" x2="513" y2="32.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<g><rect x="22" y="50" width="114" height="22" rx="11.0" fill="#ECE5D9"/><text x="79.0" y="65.0" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10" font-weight="600" fill="#877F74">v1 · 2021 レガシー</text></g>
+<text x="22" y="98" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="18" font-weight="700" fill="#57524B">ブラックボックスによる声の模倣</text>
+<text x="22" y="118" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.8" fill="#877F74">v1-legacy ブランチにそのまま保存</text>
+<line x1="22" y1="134" x2="506" y2="134" stroke="#E3DCD0" stroke-width="1"/>
+<text x="22" y="160" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.8" font-weight="600" fill="#877F74">構造</text>
+<text x="128" y="160" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.2" fill="#A8A095">PyTorch SV2TTS（GE2E + Tacotron2 + WaveRNN）</text>
+<line x1="22" y1="172" x2="506" y2="172" stroke="#E9E3D8" stroke-width="0.8"/>
+<text x="22" y="194" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.8" font-weight="600" fill="#877F74">クローン</text>
+<text x="128" y="194" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.2" fill="#A8A095">解釈不能な 256 次元話者埋め込み</text>
+<line x1="22" y1="206" x2="506" y2="206" stroke="#E9E3D8" stroke-width="0.8"/>
+<text x="22" y="228" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.8" font-weight="600" fill="#877F74">動作環境</text>
+<text x="128" y="228" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.2" fill="#A8A095">旧 Python / PyTorch 1.9 / CUDA 環境構築</text>
+<line x1="22" y1="240" x2="506" y2="240" stroke="#E9E3D8" stroke-width="0.8"/>
+<text x="22" y="262" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.8" font-weight="600" fill="#877F74">対応範囲</text>
+<text x="128" y="262" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.2" fill="#A8A095">中国語 TTS / 音声クローンのみ</text>
+<line x1="22" y1="274" x2="506" y2="274" stroke="#E9E3D8" stroke-width="0.8"/>
+<text x="22" y="296" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.8" font-weight="600" fill="#877F74">品質容量</text>
+<text x="128" y="296" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.2" fill="#A8A095">16–22 kHz 旧ボコーダ · 巨大な重み</text>
+<circle cx="561.0" cy="181.0" r="20" fill="#F8E6E1" stroke="#DF9B8E" stroke-width="1.2"/>
+<path d="M 554.0 181.0 L 567.0 181.0 M 562.0 176.0 L 568.0 181.0 L 562.0 186.0" fill="none" stroke="#C4452D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="594" y="32" width="566" height="298" rx="15" fill="#FAF7F2" stroke="#DF9B8E" stroke-width="1"/><line x1="609" y1="32.8" x2="1145" y2="32.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<g><rect x="616" y="50" width="180" height="22" rx="11.0" fill="#F8E6E1"/><text x="706.0" y="65.0" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10" font-weight="600" fill="#C4452D">v2 · 2026 UNIVERSAL THROAT</text></g>
+<text x="616" y="98" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="18.5" font-weight="700" fill="#181715">リアルタイムに呼吸する本物の喉</text>
+<text x="616" y="118" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.8" fill="#57524B">肺・声帯・舌・鳥類の双声鳴管がブラウザ内で直接駆動</text>
+<line x1="616" y1="134" x2="1138" y2="134" stroke="#E3DCD0" stroke-width="1"/>
+<circle cx="620" cy="156" r="2.6" fill="#0E7C66"/>
+<text x="630" y="160" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.8" font-weight="600" fill="#877F74">構造</text>
+<text x="734" y="160" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.2" font-weight="600" fill="#181715">第一原理 96–192 kHz FDTD 物理声道 + WebGPU キャビティ</text>
+<line x1="616" y1="172" x2="1138" y2="172" stroke="#E9E3D8" stroke-width="0.8"/>
+<circle cx="620" cy="190" r="2.6" fill="#0E7C66"/>
+<text x="630" y="194" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.8" font-weight="600" fill="#877F74">クローン</text>
+<text x="734" y="194" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.2" font-weight="600" fill="#181715">87 次元 .voice.json（約 700 B）· ブラウザ WebGPU 完結</text>
+<line x1="616" y1="206" x2="1138" y2="206" stroke="#E9E3D8" stroke-width="0.8"/>
+<circle cx="620" cy="224" r="2.6" fill="#0E7C66"/>
+<text x="630" y="228" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.8" font-weight="600" fill="#877F74">動作環境</text>
+<text x="734" y="228" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.2" font-weight="600" fill="#181715">インストール不要ブラウザ · Rust CLI · FastAPI · DAW</text>
+<line x1="616" y1="240" x2="1138" y2="240" stroke="#E9E3D8" stroke-width="0.8"/>
+<circle cx="620" cy="258" r="2.6" fill="#0E7C66"/>
+<text x="630" y="262" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.8" font-weight="600" fill="#877F74">対応範囲</text>
+<text x="734" y="262" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.2" font-weight="600" fill="#181715">EN/ZH/JA/IPA · 5 感情 · 歌唱 · ビートボックス · 8 種生物</text>
+<line x1="616" y1="274" x2="1138" y2="274" stroke="#E9E3D8" stroke-width="0.8"/>
+<circle cx="620" cy="292" r="2.6" fill="#0E7C66"/>
+<text x="630" y="296" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.8" font-weight="600" fill="#877F74">品質容量</text>
+<text x="734" y="296" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.2" font-weight="600" fill="#181715">48 kHz スタジオ空気感 · 0 B 確保 · 英語 54.6 MB 完結</text>
+</svg>

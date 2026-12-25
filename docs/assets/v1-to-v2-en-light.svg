@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="336" viewBox="0 0 1160 336" role="img" aria-label="Universal Throat v1 to v2 Evolution">
+<text x="2" y="18" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" letter-spacing="1.2" fill="#877F74">FIVE-YEAR ARCHITECTURAL REWRITE · 2021 → 2026</text>
+<rect x="0" y="32" width="528" height="298" rx="15" fill="#F4EFE6" stroke="#E3DCD0" stroke-width="1"/><line x1="15" y1="32.8" x2="513" y2="32.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<g><rect x="22" y="50" width="114" height="22" rx="11.0" fill="#ECE5D9"/><text x="79.0" y="65.0" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10" font-weight="600" fill="#877F74">v1 · 2021 LEGACY</text></g>
+<text x="22" y="98" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#57524B">Black-Box Shadow of Speech</text>
+<text x="22" y="118" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" fill="#877F74">Preserved untouched on branch v1-legacy</text>
+<line x1="22" y1="134" x2="506" y2="134" stroke="#E3DCD0" stroke-width="1"/>
+<text x="22" y="160" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.8" font-weight="600" fill="#877F74">Architecture</text>
+<text x="128" y="160" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.2" fill="#A8A095">PyTorch SV2TTS · GE2E + Tacotron2 + WaveRNN</text>
+<line x1="22" y1="172" x2="506" y2="172" stroke="#E9E3D8" stroke-width="0.8"/>
+<text x="22" y="194" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.8" font-weight="600" fill="#877F74">Voice Cloning</text>
+<text x="128" y="194" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.2" fill="#A8A095">Opaque 256-dim speaker embedding</text>
+<line x1="22" y1="206" x2="506" y2="206" stroke="#E9E3D8" stroke-width="0.8"/>
+<text x="22" y="228" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.8" font-weight="600" fill="#877F74">Runtime</text>
+<text x="128" y="228" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.2" fill="#A8A095">Legacy Python 3 / PyTorch 1.9 / CUDA setup</text>
+<line x1="22" y1="240" x2="506" y2="240" stroke="#E9E3D8" stroke-width="0.8"/>
+<text x="22" y="262" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.8" font-weight="600" fill="#877F74">Modalities</text>
+<text x="128" y="262" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.2" fill="#A8A095">Mandarin TTS &amp; voice cloning only</text>
+<line x1="22" y1="274" x2="506" y2="274" stroke="#E9E3D8" stroke-width="0.8"/>
+<text x="22" y="296" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.8" font-weight="600" fill="#877F74">Footprint</text>
+<text x="128" y="296" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.2" fill="#A8A095">16–22 kHz vocoder · multi-GB checkpoints</text>
+<circle cx="561.0" cy="181.0" r="20" fill="#F8E6E1" stroke="#DF9B8E" stroke-width="1.2"/>
+<path d="M 554.0 181.0 L 567.0 181.0 M 562.0 176.0 L 568.0 181.0 L 562.0 186.0" fill="none" stroke="#C4452D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="594" y="32" width="566" height="298" rx="15" fill="#FAF7F2" stroke="#DF9B8E" stroke-width="1"/><line x1="609" y1="32.8" x2="1145" y2="32.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<g><rect x="616" y="50" width="180" height="22" rx="11.0" fill="#F8E6E1"/><text x="706.0" y="65.0" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10" font-weight="600" fill="#C4452D">v2 · 2026 UNIVERSAL THROAT</text></g>
+<text x="616" y="98" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18.5" font-weight="700" fill="#181715">A Real Living Physical Throat</text>
+<text x="616" y="118" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" fill="#57524B">Lungs, vocal folds, tongue &amp; dual-voice syrinx in browser</text>
+<line x1="616" y1="134" x2="1138" y2="134" stroke="#E3DCD0" stroke-width="1"/>
+<circle cx="620" cy="156" r="2.6" fill="#0E7C66"/>
+<text x="630" y="160" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.8" font-weight="600" fill="#877F74">Architecture</text>
+<text x="734" y="160" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.2" font-weight="600" fill="#181715">96–192 kHz FDTD physical airway + WebGPU cavity</text>
+<line x1="616" y1="172" x2="1138" y2="172" stroke="#E9E3D8" stroke-width="0.8"/>
+<circle cx="620" cy="190" r="2.6" fill="#0E7C66"/>
+<text x="630" y="194" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.8" font-weight="600" fill="#877F74">Voice Cloning</text>
+<text x="734" y="194" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.2" font-weight="600" fill="#181715">87-param .voice.json (~700 B) · 100% Browser WebGPU</text>
+<line x1="616" y1="206" x2="1138" y2="206" stroke="#E9E3D8" stroke-width="0.8"/>
+<circle cx="620" cy="224" r="2.6" fill="#0E7C66"/>
+<text x="630" y="228" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.8" font-weight="600" fill="#877F74">Runtime</text>
+<text x="734" y="228" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.2" font-weight="600" fill="#181715">Zero-install browser · Rust CLI · FastAPI · CLAP/VST3/AU</text>
+<line x1="616" y1="240" x2="1138" y2="240" stroke="#E9E3D8" stroke-width="0.8"/>
+<circle cx="620" cy="258" r="2.6" fill="#0E7C66"/>
+<text x="630" y="262" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.8" font-weight="600" fill="#877F74">Modalities</text>
+<text x="734" y="262" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.2" font-weight="600" fill="#181715">EN / ZH / JA &amp; IPA · 5 emotions · Singing · Beatbox · 8 species</text>
+<line x1="616" y1="274" x2="1138" y2="274" stroke="#E9E3D8" stroke-width="0.8"/>
+<circle cx="620" cy="292" r="2.6" fill="#0E7C66"/>
+<text x="630" y="296" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.8" font-weight="600" fill="#877F74">Footprint</text>
+<text x="734" y="296" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.2" font-weight="600" fill="#181715">48 kHz studio air · 0 B audio alloc · 54.6 MB total EN</text>
+</svg>

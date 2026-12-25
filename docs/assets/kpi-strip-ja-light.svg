@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="122" viewBox="0 0 1160 122" role="img" aria-label="Universal Throat Key Telemetry">
+<rect x="0.0" y="4" width="220.8" height="114" rx="13" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/><line x1="13.0" y1="4.8" x2="207.8" y2="4.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<circle cx="18.0" cy="26" r="3.2" fill="#0E7C66"/>
+<text x="28.0" y="30" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="600" letter-spacing="0.6" fill="#877F74">UTMOSv2 音質</text>
+<text x="16.0" y="75" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="33" font-weight="700" letter-spacing="-0.8" fill="#181715">3.693</text>
+<text x="16.0" y="100" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.5" fill="#57524B">Seed 3.636 · スタジオ 3.827</text>
+<rect x="234.8" y="4" width="220.8" height="114" rx="13" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/><line x1="247.8" y1="4.8" x2="442.6" y2="4.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<circle cx="252.8" cy="26" r="3.2" fill="#0E7C66"/>
+<text x="262.8" y="30" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="600" letter-spacing="0.6" fill="#877F74">SEED-TTS 英語 WER</text>
+<text x="250.8" y="75" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="33" font-weight="700" letter-spacing="-0.8" fill="#181715">2.09%</text>
+<text x="250.8" y="100" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.5" fill="#57524B">原値 2.41% · 81.4% 完全一致</text>
+<rect x="469.6" y="4" width="220.8" height="114" rx="13" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/><line x1="482.6" y1="4.8" x2="677.4000000000001" y2="4.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<circle cx="487.6" cy="26" r="3.2" fill="#C4452D"/>
+<text x="497.6" y="30" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="600" letter-spacing="0.6" fill="#877F74">音声クローン容量</text>
+<text x="485.6" y="75" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="33" font-weight="700" letter-spacing="-0.8" fill="#181715">~700 B</text>
+<text x="485.6" y="100" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.5" fill="#57524B">87 次元解剖 · WebGPU 完結</text>
+<rect x="704.4000000000001" y="4" width="220.8" height="114" rx="13" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/><line x1="717.4000000000001" y1="4.8" x2="912.2" y2="4.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<circle cx="722.4" cy="26" r="3.2" fill="#3A5BC7"/>
+<text x="732.4" y="30" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="600" letter-spacing="0.6" fill="#877F74">オーディオスレッド</text>
+<text x="720.4" y="75" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="33" font-weight="700" letter-spacing="-0.8" fill="#181715">0 B</text>
+<text x="720.4" y="100" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.5" fill="#57524B">確保ゼロ · 16–96 kHz 安定</text>
+<rect x="939.2" y="4" width="220.8" height="114" rx="13" fill="#FAF7F2" stroke="#E3DCD0" stroke-width="1"/><line x1="952.2" y1="4.8" x2="1147.0" y2="4.8" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+<circle cx="957.2" cy="26" r="3.2" fill="#C4452D"/>
+<text x="967.2" y="30" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="10.2" font-weight="600" letter-spacing="0.6" fill="#877F74">英語オフライン資産</text>
+<text x="955.2" y="75" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="33" font-weight="700" letter-spacing="-0.8" fill="#181715">54.6 MB</text>
+<text x="955.2" y="100" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.5" fill="#57524B">Python 不要 · サーバー不要</text>
+</svg>
