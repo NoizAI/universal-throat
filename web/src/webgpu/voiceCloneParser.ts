@@ -1,10 +1,9 @@
 /**
- * Parser for the unified serverless `CHVC0002` WebGPU Voice Clone binary bundle
+ * Parser for the unified serverless `CHVC0002` / `CHVC0003` WebGPU Voice Clone binary bundle
  * (`public/data/voice-clone.chvc.gz`), packing:
- *   1. Pretrained `ECAPA2` speaker encoder (27M params, row-wise symmetric INT8 `q8`) + `ec->sv` Ridge bridge
- *   2. Pretrained `PerceiverRefEncoder` + `spk_net` + `global_tok` (FP16 `w16`)
- *   3. `VocosSTFTClone24k` inference backbone (11.15M, FP16 `w16`)
- *   4. `StudioPolish24k` transient/spectral polisher (4.09M, FP16 `w16`)
+ *   - `CHVC0002` (legacy Gen 13): ECAPA2 (`q8`) + Perceiver + VocosSTFTClone24k + StudioPolish24k (`w16`)
+ *   - `CHVC0003` (Gen 20 ApexV3): ECAPA2 (`q8`) + 1,259-spk Ridge (`ec->sv` + `feat260->R48`) +
+ *     VocosSTFTApexV3 (ComplexBandRefiner24k + HNAspirationHead24k + SpkWaveGlottalHead24k, `q8` + `gru.w_hh w16`)
  */
 
 export interface ChvcTensorDesc {
@@ -25,16 +24,21 @@ export interface Ecapa2BlockDesc {
 }
 
 export interface ChvcArchDesc {
-  encoderType?: "ecapa2" | "convnext";
+  encoderType?: "ecapa2" | "convnext" | "ecapa2_ridge_v20";
   ecapa2Blocks?: Ecapa2BlockDesc[];
   encDim?: number;
   encDils?: number[];
   dRef: number;
   spkD: number;
   mProtos: number;
+  nGlobalTok?: number;
   cloneDim: number;
   cloneBlocks: number;
   isCrownGen13: boolean;
+  isApexV3Gen20?: boolean;
+  ref2dBaseCh?: number;
+  waveTdC?: number;
+  waveDils?: number[];
   cpolDim: number;
   cpolBlocks: number;
   cpolMaxScale: number;
@@ -62,16 +66,16 @@ export function parseChvcForWebGpu(bytes: Uint8Array): ParsedChvcGpu {
   }
   let magic = "";
   for (let i = 0; i < 8; i++) magic += String.fromCharCode(bytes[i]);
-  if (magic !== "CHVC0001" && magic !== "CHVC0002") {
-    throw new Error(`Invalid CHVC magic "${magic}" (expected "CHVC0002")`);
+  if (magic !== "CHVC0001" && magic !== "CHVC0002" && magic !== "CHVC0003") {
+    throw new Error(`Invalid CHVC magic "${magic}" (expected "CHVC0002" or "CHVC0003")`);
   }
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const isV2 = magic === "CHVC0002";
-  const hdrSize = isV2 ? 24 : 20;
+  const hasQ8 = magic === "CHVC0002" || magic === "CHVC0003";
+  const hdrSize = hasQ8 ? 24 : 20;
   const metaLen = dv.getUint32(8, true);
   const w16Bytes = dv.getUint32(12, true);
-  const q8Bytes = isV2 ? dv.getUint32(16, true) : 0;
-  const p32Bytes = dv.getUint32(isV2 ? 20 : 16, true);
+  const q8Bytes = hasQ8 ? dv.getUint32(16, true) : 0;
+  const p32Bytes = dv.getUint32(hasQ8 ? 20 : 16, true);
 
   const metaEnd = hdrSize + metaLen;
   const w16End = metaEnd + w16Bytes;

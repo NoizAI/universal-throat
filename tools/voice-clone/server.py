@@ -86,6 +86,11 @@ CHCV8_TTA_ANCHORS = [
     "Glue the sheet to the dark blue background.",
     "These days a chicken leg is a rare dish.",
 ]
+CHCV8_TTA_ANCHORS_V20 = CHCV8_TTA_ANCHORS + [
+    "A large size in stockings is hard to sell.",
+    "Two blue fish swam in the tank.",
+    "Rice is often served in round bowls.",
+]
 
 
 def pick_existing(explicit: str, candidates: list[Path]) -> Path | None:
@@ -321,6 +326,7 @@ class VoiceCloneServerEngine:
         texts: list[str],
         sex: str,
         f0_hz: float | None = None,
+        f0_gain: float | None = None,
         rate: float | None = None,
         emotion: str | None = None,
         emotion_intensity: float = 1.0,
@@ -337,26 +343,41 @@ class VoiceCloneServerEngine:
         body_mix = {"female": 1.0, "child": 0.0} if sex == "female" else {"female": 0.0, "child": 0.0}
         emo_int = max(0.0, min(1.5, float(emotion_intensity)))
         emo_active = emotion is not None and emotion != "neutral" and emo_int > 1e-4
-        plans: list[dict[str, Any]] = []
-        jobs: list[dict[str, Any]] = []
-        for idx, txt in enumerate(texts):
-            pid = f"c8_{idx}"
-            plan_item: dict[str, Any] = {"id": pid, "text": txt, "body": body_mix}
-            if f0_hz is not None and f0_hz > 40.0:
-                plan_item["f0_hz"] = float(f0_hz)
-            if rate is not None and abs(float(rate) - 1.0) > 1e-3:
-                plan_item["rate"] = round(1.02 * max(0.5, min(1.8, float(rate))), 4)
-            if emo_active:
-                plan_item["emotion"] = emotion
-                plan_item["emotion_intensity"] = emo_int
-            job: dict[str, Any] = {"stem": f"carrier_{idx}", "plan_id": pid}
-            if emo_active:
-                job["emotion"] = emotion
-                job["emotion_intensity"] = emo_int
-            plans.append(plan_item)
-            jobs.append(job)
+        rate_base = 1.06 if (self.chcv8 is not None and getattr(self.chcv8, "is_apex_v2_gen16", False)) else 1.02
         with tempfile.TemporaryDirectory(prefix="chimera_chcv8_car_") as td:
             td_p = Path(td)
+            prof_str: str | None = None
+            if f0_gain is not None and abs(float(f0_gain) - 1.0) > 1e-3:
+                f0_prof = float(f0_hz) if (f0_hz is not None and f0_hz > 40.0) else (195.0 if sex == "female" else 118.0)
+                prof_p = td_p / "cal_profile.json"
+                prof_p.write_text(json.dumps({
+                    "base": body_mix,
+                    "f0Hz": round(f0_prof, 2),
+                    "f0Gain": round(max(0.70, min(1.30, float(f0_gain))), 3),
+                }))
+                prof_str = str(prof_p)
+            plans: list[dict[str, Any]] = []
+            jobs: list[dict[str, Any]] = []
+            for idx, txt in enumerate(texts):
+                pid = f"c8_{idx}"
+                plan_item: dict[str, Any] = {"id": pid, "text": txt, "body": body_mix}
+                if f0_hz is not None and f0_hz > 40.0:
+                    plan_item["f0_hz"] = float(f0_hz)
+                if rate is not None and abs(float(rate) - 1.0) > 1e-3:
+                    plan_item["rate"] = round(rate_base * max(0.5, min(1.8, float(rate))), 4)
+                if prof_str is not None:
+                    plan_item["profile"] = prof_str
+                if emo_active:
+                    plan_item["emotion"] = emotion
+                    plan_item["emotion_intensity"] = emo_int
+                job: dict[str, Any] = {"stem": f"carrier_{idx}", "plan_id": pid}
+                if prof_str is not None:
+                    job["profile"] = prof_str
+                if emo_active:
+                    job["emotion"] = emotion
+                    job["emotion_intensity"] = emo_int
+                plans.append(plan_item)
+                jobs.append(job)
             with dlock:
                 chcv_daemon.plan(plans)
                 chcv_daemon.render(td_p, jobs)
@@ -376,6 +397,7 @@ class VoiceCloneServerEngine:
         text: str,
         sex: str,
         f0_hz: float | None = None,
+        f0_gain: float | None = None,
         rate: float | None = None,
         emotion: str | None = None,
         emotion_intensity: float = 1.0,
@@ -385,6 +407,7 @@ class VoiceCloneServerEngine:
             [text],
             sex=sex,
             f0_hz=f0_hz,
+            f0_gain=f0_gain,
             rate=rate,
             emotion=emotion,
             emotion_intensity=emotion_intensity,
@@ -402,12 +425,14 @@ class VoiceCloneServerEngine:
     def _run_chcv8_tta(self, cid: str, pack: Any, yield_live: bool = True) -> Any:
         with self._gpu_lock:
             diff_ec2, w2v_ctc = self._ensure_tta_models()
-        # Batch all 3 anchors in parallel on the TTA daemon (never blocks live /speak-chcv8!)
+        # Batch all anchors in parallel on the TTA daemon (never blocks live /speak-chcv8!)
+        anc_texts = CHCV8_TTA_ANCHORS_V20 if getattr(self.chcv8, "is_apex_v3_gen20", False) else CHCV8_TTA_ANCHORS
         anchors = self._render_chcv8_carriers_batch_48k(
-            CHCV8_TTA_ANCHORS,
+            anc_texts,
             sex=pack.sex,
             f0_hz=pack.f0_prior_hz,
-            rate=1.0,
+            f0_gain=getattr(pack, "f0_gain", None),
+            rate=float(getattr(pack, "rate", 1.0)),
             use_live_daemon=False,
         )
         adapted = self.chcv8.adapt_speaker_latent_tta(
@@ -415,7 +440,7 @@ class VoiceCloneServerEngine:
             anchors,
             diff_ec2,
             w2v_ctc,
-            steps=20,
+            steps=None,
             step_lock=(self._gpu_lock if yield_live else None),
         )
         self._save_chcv8_pack(cid, adapted)
@@ -498,9 +523,9 @@ class VoiceCloneServerEngine:
                     pack.sex = sex_hint
                 det_sex = pack.sex
                 f0_out = float(pack.f0_prior_hz)
+                f0_gain_out = float(getattr(pack, "f0_gain", 1.0))
                 accent_out = 0.22
-                rate_out = 1.0
-                pack.rate = rate_out
+                rate_out = float(getattr(pack, "rate", 1.0))
                 if mode_norm == "refine" and not do_async_tta and chcv_daemon is not None:
                     pack = self._run_chcv8_tta(cid, pack, yield_live=True)
                 else:
@@ -509,12 +534,14 @@ class VoiceCloneServerEngine:
                 prof = {
                     "base": {"female": 1.0 if det_sex == "female" else 0.0, "child": 0.0},
                     "f0Hz": round(f0_out, 2),
+                    "f0Gain": round(f0_gain_out, 3),
                     "accent": accent_out,
                     "name": clean_stem,
                 }
                 diag = {
                     "sex": det_sex,
                     "f0Hz": round(f0_out, 2),
+                    "f0Gain": round(f0_gain_out, 3),
                     "method": "chcv8-direct",
                     "chcv8": True,
                     "chcvV7": True,
@@ -800,11 +827,14 @@ class VoiceCloneServerEngine:
         if self.chcv8 is not None and voice_id in self.chcv8_packs:
             pack = self.chcv8_packs[voice_id]
             t0 = time.perf_counter()
+            pack_rate = float(getattr(pack, "rate", 1.0))
+            eff_rate = (float(rate) * pack_rate) if (rate is not None and rate > 0.3) else pack_rate
             carrier48 = self._render_chcv8_carrier_48k(
                 clean_text,
                 sex=pack.sex,
                 f0_hz=f0_hz if (f0_hz is not None and f0_hz > 40.0) else pack.f0_prior_hz,
-                rate=rate if (rate is not None and rate > 0.3) else 1.0,
+                f0_gain=getattr(pack, "f0_gain", None),
+                rate=eff_rate,
                 emotion=emotion,
                 emotion_intensity=emotion_intensity,
                 use_live_daemon=True,
@@ -970,7 +1000,7 @@ def make_handler(engine: VoiceCloneServerEngine):
                         self.send_header("Content-Type", "audio/wav")
                         self.send_header("Content-Length", str(len(wav_out)))
                         self.send_header("Access-Control-Allow-Origin", "*")
-                        self.send_header("X-Voice-Clone-Engine", "chcv8-gen13b-gen14")
+                        self.send_header("X-Voice-Clone-Engine", "chcv8-gen16-apexv2" if getattr(engine.chcv8, "is_apex_v2_gen16", False) else "chcv8-gen15-apex")
                         self.send_header("X-Chcv8-Mode", str(meta.get("mode", "zs")))
                         self.end_headers()
                         self.wfile.write(wav_out)

@@ -118,10 +118,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 `;
 
-/** Multi-head attention (nHeads=8, headDim=32, dModel=256, Lkv <= 256). */
+/** Multi-head attention (nHeads=8, headDim <= 64, supports dModel=256/320, Lkv <= 256). */
 export const WGSL_VC_MHA = /* wgsl */ `
 struct U {
-  p0: vec4<u32>, // Lq, Lkv, nHeads, headDim
+  p0: vec4<u32>, // Lq, Lkv, nHeads, headDim (<= 64)
   p1: vec4<u32>, // qOff, kOff, vOff, outOff
   p2: vec4<u32>,
   p3: vec4<u32>,
@@ -133,9 +133,9 @@ struct U {
 @group(0) @binding(3) var<storage, read_write> OUT: array<f32>;
 
 var<workgroup> scores: array<f32, 256>;
-var<workgroup> red: array<f32, 32>;
+var<workgroup> red: array<f32, 64>;
 
-@compute @workgroup_size(32, 1, 1)
+@compute @workgroup_size(64, 1, 1)
 fn main(
   @builtin(workgroup_id) wg: vec3<u32>,
   @builtin(local_invocation_id) lid: vec3<u32>,
@@ -143,7 +143,7 @@ fn main(
   let Lq = u.p0.x;
   let Lkv = u.p0.y;
   let nHeads = u.p0.z;
-  let headDim = u.p0.w; // 32
+  let headDim = u.p0.w; // 32 or 40 (<= 64)
   let qOff = u.p1.x;
   let kOff = u.p1.y;
   let vOff = u.p1.z;
@@ -155,12 +155,15 @@ fn main(
   if (qi >= Lq || h >= nHeads) { return; }
 
   let dModel = nHeads * headDim;
-  let qVal = Q[qOff + qi * dModel + h * headDim + d];
+  let inHead = d < headDim;
+  let qVal = select(0.0, Q[qOff + qi * dModel + h * headDim + d], inHead);
   let scale = inverseSqrt(f32(headDim));
 
   for (var ki = 0u; ki < Lkv; ki = ki + 1u) {
-    let kVal = KV[kOff + ki * dModel + h * headDim + d];
+    let kVal = select(0.0, KV[kOff + ki * dModel + h * headDim + d], inHead);
     red[d] = qVal * kVal;
+    workgroupBarrier();
+    if (d < 32u) { red[d] = red[d] + red[d + 32u]; }
     workgroupBarrier();
     if (d < 16u) { red[d] = red[d] + red[d + 16u]; }
     workgroupBarrier();
@@ -178,10 +181,12 @@ fn main(
 
   // Softmax over scores[0..Lkv]
   var maxS = -1e30;
-  for (var ki = d; ki < Lkv; ki = ki + 32u) {
+  for (var ki = d; ki < Lkv; ki = ki + 64u) {
     maxS = max(maxS, scores[ki]);
   }
   red[d] = maxS;
+  workgroupBarrier();
+  if (d < 32u) { red[d] = max(red[d], red[d + 32u]); }
   workgroupBarrier();
   if (d < 16u) { red[d] = max(red[d], red[d + 16u]); }
   workgroupBarrier();
@@ -195,12 +200,14 @@ fn main(
   workgroupBarrier();
 
   var sumE = 0.0;
-  for (var ki = d; ki < Lkv; ki = ki + 32u) {
+  for (var ki = d; ki < Lkv; ki = ki + 64u) {
     let e = exp(scores[ki] - mVal);
     scores[ki] = e;
     sumE = sumE + e;
   }
   red[d] = sumE;
+  workgroupBarrier();
+  if (d < 32u) { red[d] = red[d] + red[d + 32u]; }
   workgroupBarrier();
   if (d < 16u) { red[d] = red[d] + red[d + 16u]; }
   workgroupBarrier();
@@ -213,12 +220,14 @@ fn main(
   let invSum = 1.0 / max(red[0] + red[1], 1e-12);
   workgroupBarrier();
 
-  var acc = 0.0;
-  for (var ki = 0u; ki < Lkv; ki = ki + 1u) {
-    let w = scores[ki] * invSum;
-    acc = fma(w, KV[vOff + ki * dModel + h * headDim + d], acc);
+  if (inHead) {
+    var acc = 0.0;
+    for (var ki = 0u; ki < Lkv; ki = ki + 1u) {
+      let w = scores[ki] * invSum;
+      acc = fma(w, KV[vOff + ki * dModel + h * headDim + d], acc);
+    }
+    OUT[outOff + qi * dModel + h * headDim + d] = acc;
   }
-  OUT[outOff + qi * dModel + h * headDim + d] = acc;
 }
 `;
 
@@ -665,6 +674,248 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     } else {
       OUT[offOut + t * 1024u + chunkOff + c] = A[offA + t * W + c];
     }
+  }
+}
+`;
+
+/** Rectangular 2D im2col over a frequency strip [f0 .. f0 + fStrip) on `[Fin, T, Cin]` for ComplexBandRefiner24k. */
+export const WGSL_VC_IM2COL_2D_RECT = /* wgsl */ `
+struct U {
+  p0: vec4<u32>, // Fin, T, Cin, f0
+  p1: vec4<u32>, // fStrip, sF, kF, kT
+  p2: vec4<u32>, // pF, pT, xOff, outOff
+  p3: vec4<u32>,
+};
+
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read> X: array<f32>;
+@group(0) @binding(2) var<storage, read_write> OUT: array<f32>;
+
+@compute @workgroup_size(256, 1, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let Fin = u.p0.x;
+  let T = u.p0.y;
+  let Cin = u.p0.z;
+  let f0 = u.p0.w;
+  let fStrip = u.p1.x;
+  let sF = u.p1.y;
+  let kF = u.p1.z;
+  let kT = u.p1.w;
+  let pF = i32(u.p2.x);
+  let pT = i32(u.p2.y);
+  let xOff = u.p2.z;
+  let outOff = u.p2.w;
+
+  let colDim = kF * kT * Cin;
+  let total = fStrip * T * colDim;
+  let idx = gid.x + gid.y * 65535u * 256u;
+  if (idx >= total) { return; }
+
+  let ft = idx / colDim;
+  let rem = idx - ft * colDim;
+  let df = ft / T;
+  let t = ft - df * T;
+  let ki = rem / Cin;
+  let c = rem - ki * Cin;
+  let kf = ki / kT;
+  let kt = ki - kf * kT;
+
+  let fOut = f0 + df;
+  let sf = i32(fOut * sF) + i32(kf) - pF;
+  let st = i32(t) + i32(kt) - pT;
+  var v = 0.0;
+  if (sf >= 0 && u32(sf) < Fin && st >= 0 && u32(st) < T) {
+    v = X[xOff + (u32(sf) * T + u32(st)) * Cin + c];
+  }
+  OUT[outOff + idx] = v;
+}
+`;
+
+/** Exact 2-pass per-group mean & invStd for GroupNorm on `[F, T, C]` (1 workgroup per group g). */
+export const WGSL_VC_GN_STATS = /* wgsl */ `
+struct U {
+  p0: vec4<u32>, // FT (=F*T), C, G, xOff
+  p1: vec4<u32>,
+  p2: vec4<u32>,
+  p3: vec4<u32>,
+};
+
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read> X: array<f32>;
+@group(0) @binding(2) var<storage, read_write> STATS: array<f32>;
+
+var<workgroup> red: array<f32, 256>;
+
+@compute @workgroup_size(256, 1, 1)
+fn main(
+  @builtin(workgroup_id) wg: vec3<u32>,
+  @builtin(local_invocation_id) lid: vec3<u32>,
+) {
+  let FT = u.p0.x;
+  let C = u.p0.y;
+  let G = u.p0.z;
+  let xOff = u.p0.w;
+  let g = wg.x;
+  let tx = lid.x;
+  if (g >= G) { return; }
+
+  let Cg = C / G;
+  let cStart = g * Cg;
+  let total = FT * Cg;
+
+  var s = 0.0;
+  for (var i = tx; i < total; i = i + 256u) {
+    let ft = i / Cg;
+    let c = cStart + (i - ft * Cg);
+    s = s + X[xOff + ft * C + c];
+  }
+  red[tx] = s;
+  workgroupBarrier();
+  for (var stride = 128u; stride > 0u; stride = stride >> 1u) {
+    if (tx < stride) { red[tx] = red[tx] + red[tx + stride]; }
+    workgroupBarrier();
+  }
+  let mean = red[0] / f32(total);
+  workgroupBarrier();
+
+  var v2 = 0.0;
+  for (var i = tx; i < total; i = i + 256u) {
+    let ft = i / Cg;
+    let c = cStart + (i - ft * Cg);
+    let d = X[xOff + ft * C + c] - mean;
+    v2 = fma(d, d, v2);
+  }
+  red[tx] = v2;
+  workgroupBarrier();
+  for (var stride = 128u; stride > 0u; stride = stride >> 1u) {
+    if (tx < stride) { red[tx] = red[tx] + red[tx + stride]; }
+    workgroupBarrier();
+  }
+  if (tx == 0u) {
+    STATS[g * 2u] = mean;
+    STATS[g * 2u + 1u] = inverseSqrt(red[0] / f32(total) + 1e-5);
+  }
+}
+`;
+
+/** Apply GroupNorm + optional FiLM + optional SiLU on `[F, T, C]` (binds P32, X, STATS, FILM, OUT). */
+export const WGSL_VC_GN_APPLY = /* wgsl */ `
+struct U {
+  p0: vec4<u32>, // FT, C, G, gnWOff
+  p1: vec4<u32>, // gnBOff, hasFilm (0/1), actSilu (0/1), xOff
+  p2: vec4<u32>, // outOff, 0, 0, 0
+  p3: vec4<u32>,
+};
+
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read> P32: array<f32>;
+@group(0) @binding(2) var<storage, read> X: array<f32>;
+@group(0) @binding(3) var<storage, read> STATS: array<f32>;
+@group(0) @binding(4) var<storage, read> FILM: array<f32>;
+@group(0) @binding(5) var<storage, read_write> OUT: array<f32>;
+
+fn silu(x: f32) -> f32 {
+  return x / (1.0 + exp(-clamp(x, -60.0, 60.0)));
+}
+
+@compute @workgroup_size(256, 1, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let FT = u.p0.x;
+  let C = u.p0.y;
+  let G = u.p0.z;
+  let gnWOff = u.p0.w;
+  let gnBOff = u.p1.x;
+  let hasFilm = u.p1.y;
+  let actSilu = u.p1.z;
+  let xOff = u.p1.w;
+  let outOff = u.p2.x;
+
+  let total = FT * C;
+  let idx = gid.x + gid.y * 65535u * 256u;
+  if (idx >= total) { return; }
+
+  let c = idx % C;
+  let Cg = C / G;
+  let g = c / Cg;
+  let mean = STATS[g * 2u];
+  let invStd = STATS[g * 2u + 1u];
+
+  var v = (X[xOff + idx] - mean) * invStd * P32[gnWOff + c] + P32[gnBOff + c];
+  if (hasFilm != 0u) {
+    let gam = FILM[c];
+    let bet = FILM[C + c];
+    v = v * (1.0 + 0.5 * tanh(clamp(gam, -20.0, 20.0))) + 0.5 * bet;
+  }
+  if (actSilu != 0u) {
+    v = silu(v);
+  }
+  OUT[outOff + idx] = v;
+}
+`;
+
+/** ComplexBandRefiner24k layout helpers on `[F, T, C]`: 0=F-bilinear upsample+concat, 1=F-mean-pool, 2=F-bcast-add. */
+export const WGSL_VC_REF2D_OPS = /* wgsl */ `
+struct U {
+  p0: vec4<u32>, // mode, Fin, Fout, T
+  p1: vec4<u32>, // Ca, Cb, 0, 0
+  p2: vec4<u32>,
+  p3: vec4<u32>,
+};
+
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read> A: array<f32>;
+@group(0) @binding(2) var<storage, read> B: array<f32>;
+@group(0) @binding(3) var<storage, read_write> OUT: array<f32>;
+
+@compute @workgroup_size(256, 1, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let mode = u.p0.x;
+  let Fin = u.p0.y;
+  let Fout = u.p0.z;
+  let T = u.p0.w;
+  let Ca = u.p1.x;
+  let Cb = u.p1.y;
+  let idx = gid.x + gid.y * 65535u * 256u;
+
+  if (mode == 0u) {
+    // Bilinear upsample A[Fin, T, Ca] -> [Fout, T, Ca] (align_corners=False) + concat B[Fout, T, Cb]
+    let Ctot = Ca + Cb;
+    let total = Fout * T * Ctot;
+    if (idx >= total) { return; }
+    let ft = idx / Ctot;
+    let c = idx - ft * Ctot;
+    let fOut = ft / T;
+    let t = ft - fOut * T;
+    if (c < Ca) {
+      let src = max(0.0, (f32(fOut) + 0.5) * f32(Fin) / f32(Fout) - 0.5);
+      let f0 = min(u32(floor(src)), Fin - 1u);
+      let f1 = min(f0 + 1u, Fin - 1u);
+      let frac = clamp(src - f32(f0), 0.0, 1.0);
+      let v0 = A[(f0 * T + t) * Ca + c];
+      let v1 = A[(f1 * T + t) * Ca + c];
+      OUT[idx] = mix(v0, v1, frac);
+    } else {
+      OUT[idx] = B[(fOut * T + t) * Cb + (c - Ca)];
+    }
+  } else if (mode == 1u) {
+    // Mean pool over F: A[Fin, T, Ca] -> OUT[T, Ca]
+    let total = T * Ca;
+    if (idx >= total) { return; }
+    let t = idx / Ca;
+    let c = idx - t * Ca;
+    var acc = 0.0;
+    for (var f = 0u; f < Fin; f = f + 1u) {
+      acc = acc + A[(f * T + t) * Ca + c];
+    }
+    OUT[idx] = acc / f32(Fin);
+  } else if (mode == 2u) {
+    // Broadcast add B[T, Ca] onto A[Fin, T, Ca] -> OUT[Fin, T, Ca]
+    let total = Fin * T * Ca;
+    if (idx >= total) { return; }
+    let ft = idx / Ca;
+    let c = idx - ft * Ca;
+    let t = ft % T;
+    OUT[idx] = A[idx] + B[t * Ca + c];
   }
 }
 `;

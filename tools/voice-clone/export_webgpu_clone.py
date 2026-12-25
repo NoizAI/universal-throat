@@ -31,11 +31,14 @@ from chcv8_clone_runtime import (
     DEFAULT_CKPT_PATH,
     DEFAULT_POLISH_PATH,
     SR48,
+    compute_ltas64_16k_np,
     estimate_median_f0_hz,
 )
 from distill_browser_encoder import extract_browser_spec64_50hz
 
-MAGIC = b"CHVC0002"
+MAGIC_V2 = b"CHVC0002"
+MAGIC_V3 = b"CHVC0003"
+MAGIC = MAGIC_V2
 
 ECAPA2_CONV_BLOCKS = [
     ("conv_1", 1, 164, 1, False, None),
@@ -122,12 +125,33 @@ class WebGpuPackerV2:
         self.p32_f32_off += int(flat.size)
         self.manifest[name] = {"buf": "p32", "off": off, "shape": [int(s) for s in a.shape]}
 
-    def add_linear(self, prefix: str, lin: torch.nn.Linear) -> None:
-        self.add_w16(f"{prefix}.w", lin.weight)
+    def add_linear(self, prefix: str, lin: torch.nn.Linear, use_q8: bool = False) -> None:
+        if use_q8:
+            self.add_q8(f"{prefix}.w", lin.weight)
+        else:
+            self.add_w16(f"{prefix}.w", lin.weight)
         if lin.bias is not None:
             self.add_p32(f"{prefix}.b", lin.bias)
         else:
             self.add_p32(f"{prefix}.b", np.zeros((lin.out_features,), dtype=np.float32))
+
+    def add_gn(self, prefix: str, gn: torch.nn.GroupNorm) -> None:
+        self.add_p32(f"{prefix}.w", gn.weight)
+        self.add_p32(f"{prefix}.b", gn.bias)
+
+    def add_conv2d_ft_q8(self, prefix: str, conv: torch.nn.Conv2d) -> None:
+        """Pack PyTorch Conv2d [Cout, Cin, kT, kF] -> [Cout, kF * kT * Cin] row-wise INT8 for [F, T, C] layout."""
+        w = conv.weight.detach().cpu().float().numpy()
+        w_t = np.transpose(w, (0, 3, 2, 1)).reshape(w.shape[0], -1).copy()
+        self.add_q8(f"{prefix}.w", w_t)
+        self.add_p32(f"{prefix}.b", conv.bias if conv.bias is not None else np.zeros((w.shape[0],), dtype=np.float32))
+
+    def add_res2d_q8(self, prefix: str, blk: torch.nn.Module) -> None:
+        self.add_gn(f"{prefix}.gn1", blk.gn1)
+        self.add_conv2d_ft_q8(f"{prefix}.c1", blk.c1)
+        self.add_gn(f"{prefix}.gn2", blk.gn2)
+        self.add_linear(f"{prefix}.film", blk.film, use_q8=True)
+        self.add_conv2d_ft_q8(f"{prefix}.c2", blk.c2)
 
     def add_q8_mat(
         self,
@@ -152,40 +176,43 @@ class WebGpuPackerV2:
         self.add_p32(f"{prefix}.w", w)
         self.add_p32(f"{prefix}.b", conv.bias if conv.bias is not None else np.zeros((w.shape[1],), dtype=np.float32))
 
-    def add_conv1d_as_linear(self, prefix: str, conv: torch.nn.Conv1d) -> None:
+    def add_conv1d_as_linear(self, prefix: str, conv: torch.nn.Conv1d, use_q8: bool = False) -> None:
         w = conv.weight.detach().cpu().float().numpy()
         w_t = np.transpose(w, (0, 2, 1)).reshape(w.shape[0], -1).copy()
-        self.add_w16(f"{prefix}.w", w_t)
+        if use_q8:
+            self.add_q8(f"{prefix}.w", w_t)
+        else:
+            self.add_w16(f"{prefix}.w", w_t)
         self.add_p32(f"{prefix}.b", conv.bias if conv.bias is not None else np.zeros((w.shape[0],), dtype=np.float32))
 
-    def add_mha_block(self, prefix: str, blk: torch.nn.Module) -> None:
+    def add_mha_block(self, prefix: str, blk: torch.nn.Module, use_q8: bool = False) -> None:
         self.add_ln(f"{prefix}.q_ln", blk.q_ln)
         self.add_ln(f"{prefix}.kv_ln", blk.kv_ln)
-        self.add_linear(f"{prefix}.q_proj", blk.q_proj)
-        self.add_linear(f"{prefix}.k_proj", blk.k_proj)
-        self.add_linear(f"{prefix}.v_proj", blk.v_proj)
-        self.add_linear(f"{prefix}.out_proj", blk.out_proj)
+        self.add_linear(f"{prefix}.q_proj", blk.q_proj, use_q8=use_q8)
+        self.add_linear(f"{prefix}.k_proj", blk.k_proj, use_q8=use_q8)
+        self.add_linear(f"{prefix}.v_proj", blk.v_proj, use_q8=use_q8)
+        self.add_linear(f"{prefix}.out_proj", blk.out_proj, use_q8=use_q8)
         self.add_ln(f"{prefix}.ffn_ln", blk.ffn_ln)
-        self.add_linear(f"{prefix}.ffn1", blk.ffn1)
-        self.add_linear(f"{prefix}.ffn2", blk.ffn2)
+        self.add_linear(f"{prefix}.ffn1", blk.ffn1, use_q8=use_q8)
+        self.add_linear(f"{prefix}.ffn2", blk.ffn2, use_q8=use_q8)
 
-    def add_xattn_res(self, prefix: str, blk: torch.nn.Module) -> None:
+    def add_xattn_res(self, prefix: str, blk: torch.nn.Module, use_q8: bool = False) -> None:
         self.add_ln(f"{prefix}.q_ln", blk.q_ln)
         self.add_ln(f"{prefix}.kv_ln", blk.kv_ln)
-        self.add_linear(f"{prefix}.q_proj", blk.q_proj)
-        self.add_linear(f"{prefix}.k_proj", blk.k_proj)
-        self.add_linear(f"{prefix}.v_proj", blk.v_proj)
-        self.add_linear(f"{prefix}.out_proj", blk.out_proj)
+        self.add_linear(f"{prefix}.q_proj", blk.q_proj, use_q8=use_q8)
+        self.add_linear(f"{prefix}.k_proj", blk.k_proj, use_q8=use_q8)
+        self.add_linear(f"{prefix}.v_proj", blk.v_proj, use_q8=use_q8)
+        self.add_linear(f"{prefix}.out_proj", blk.out_proj, use_q8=use_q8)
 
-    def add_convnext1d(self, prefix: str, blk: torch.nn.Module, has_film: bool = False) -> None:
+    def add_convnext1d(self, prefix: str, blk: torch.nn.Module, has_film: bool = False, use_q8: bool = False) -> None:
         self.add_dwconv1d(f"{prefix}.dw", blk.dw)
         self.add_ln(f"{prefix}.ln", blk.ln)
         if has_film:
-            self.add_linear(f"{prefix}.film", blk.film)
-        self.add_linear(f"{prefix}.pw1", blk.pw1)
-        self.add_linear(f"{prefix}.pw2", blk.pw2)
+            self.add_linear(f"{prefix}.film", blk.film, use_q8=use_q8)
+        self.add_linear(f"{prefix}.pw1", blk.pw1, use_q8=use_q8)
+        self.add_linear(f"{prefix}.pw2", blk.pw2, use_q8=use_q8)
 
-    def finalize(self, arch: dict[str, Any]) -> bytes:
+    def finalize(self, arch: dict[str, Any], magic: bytes = MAGIC_V2, version: int = 2) -> bytes:
         w16 = np.concatenate(self.w16_chunks) if self.w16_chunks else np.zeros((0,), dtype=np.uint32)
         q8 = np.concatenate(self.q8_chunks) if self.q8_chunks else np.zeros((0,), dtype=np.uint32)
         p32 = np.concatenate(self.p32_chunks) if self.p32_chunks else np.zeros((0,), dtype=np.float32)
@@ -193,12 +220,12 @@ class WebGpuPackerV2:
         q8_b = q8.tobytes()
         p32_b = p32.tobytes()
 
-        meta_obj = {"version": 2, "arch": arch, "tensors": self.manifest}
+        meta_obj = {"version": int(version), "arch": arch, "tensors": self.manifest}
         meta_b = json.dumps(meta_obj, separators=(",", ":")).encode("utf-8")
         pad_len = (-len(meta_b)) % 4
         meta_padded = meta_b + (b" " * pad_len)
 
-        header = MAGIC + struct.pack("<IIII", len(meta_padded), len(w16_b), len(q8_b), len(p32_b))
+        header = magic + struct.pack("<IIII", len(meta_padded), len(w16_b), len(q8_b), len(p32_b))
         return header + meta_padded + w16_b + q8_b + p32_b
 
 
@@ -275,6 +302,253 @@ def pack_ecapa2(pk: WebGpuPackerV2, ec2: Any, w_ec2sv: torch.Tensor) -> None:
     pk.add_q8_mat("ec2.dense2", d2_l.weight.detach().cpu().float().numpy(), d2_l.bias.detach().cpu().float().numpy(), None)
 
 
+def _det_hn_phi_np(T: int, Fb: int) -> np.ndarray:
+    """Bit-identical cross-platform (Python/TS/WebGPU) uniform [0, 2pi) phase hash for HNAspirationHead24k."""
+    t_idx = (np.arange(T, dtype=np.uint32)[:, None] + np.uint32(1))
+    f_idx = (np.arange(Fb, dtype=np.uint32)[None, :] + np.uint32(1))
+    u = (t_idx * np.uint32(73856093)) ^ (f_idx * np.uint32(19349663)) ^ np.uint32(0x9E3779B9)
+    u = (u ^ (u >> np.uint32(16))) * np.uint32(0x85EBCA6B)
+    u = (u ^ (u >> np.uint32(13))) * np.uint32(0xC2B2AE35)
+    u = u ^ (u >> np.uint32(16))
+    return ((u.astype(np.float64) / 4294967296.0) * (2.0 * math.pi)).astype(np.float32)
+
+
+def export_bundle_v3_gen20(
+    rt: CHCV8CloneRuntime,
+    ec2: Any,
+    br_sd: dict[str, Any],
+    out_gz: Path,
+    golden_json: Path | None = None,
+) -> None:
+    """Export Gen 20 VocosSTFTApexV3 + ECAPA2 + Ridge (W_ec2sv + W_feat2r48) into compact CHVC0003."""
+    mod = rt.mod
+    w_ec2sv = br_sd["W_ec2sv"].float()       # [256, 192]
+    w_feat2r48 = br_sd["W_feat2r48"].float() # [15360, 260]
+
+    pk = WebGpuPackerV2()
+
+    # ── Shared DSP bases / filterbanks ──
+    pk.add_p32("dsp.W_ana64_16", rt.W_ana64_16)
+    pk.add_p32("dsp.W_ana64_24", rt.W_ana64_24_t)
+    pk.add_p32("dsp.B128", mod.B128)
+    pk.add_p32("dsp.B64", mod.B64)
+    pk.add_p32("dsp.B32", mod.B32)
+    pk.add_p32("dsp.warp_taper_7k5", mod.warp_taper_7k5)
+    pk.add_p32("dsp.asp_hp", mod.hn_head.asp_hp)
+
+    # ── 1. Pretrained ECAPA2 (INT8) + Ridge ec->sv + Ridge feat260->R48 ──
+    pack_ecapa2(pk, ec2, w_ec2sv)
+    pk.add_q8_mat("enc.feat2r48", w_feat2r48.numpy(), None, None)
+
+    # ── 2. Gen 20 spk_net + global_tok (INT8) ──
+    pk.add_linear("enc.spk_net.l0", mod.spk_net[0], use_q8=True)
+    pk.add_ln("enc.spk_net.ln0", mod.spk_net[1])
+    pk.add_linear("enc.spk_net.l1", mod.spk_net[3], use_q8=True)
+    pk.add_ln("enc.spk_net.ln1", mod.spk_net[4])
+    pk.add_linear("enc.global_trunk.l", mod.global_tok.trunk[0], use_q8=True)
+    pk.add_ln("enc.global_trunk.ln", mod.global_tok.trunk[1])
+    pk.add_linear("enc.global_out", mod.global_tok.tok_out, use_q8=True)
+
+    # ── 3. VocosSTFTApexV3 inference backbone (row-wise INT8, gru.w_hh in FP16) ──
+    pk.add_linear("clone.spk_in", mod.spk_in, use_q8=True)
+    pk.add_linear("clone.inp", mod.inp, use_q8=True)
+    for i, blk in enumerate(mod.blocks):
+        pk.add_convnext1d(f"clone.blk.{i}", blk, has_film=True, use_q8=True)
+    pk.add_xattn_res("clone.xattn_b2", mod.xattn_b2, use_q8=True)
+    pk.add_xattn_res("clone.xattn_b5", mod.xattn_b5, use_q8=True)
+
+    pk.add_q8("clone.gru.w_ih_f", mod.gru.weight_ih_l0)
+    pk.add_p32("clone.gru.b_ih_f", mod.gru.bias_ih_l0)
+    pk.add_w16("clone.gru.w_hh_f", mod.gru.weight_hh_l0)
+    pk.add_p32("clone.gru.b_hh_f", mod.gru.bias_hh_l0)
+    pk.add_q8("clone.gru.w_ih_b", mod.gru.weight_ih_l0_reverse)
+    pk.add_p32("clone.gru.b_ih_b", mod.gru.bias_ih_l0_reverse)
+    pk.add_w16("clone.gru.w_hh_b", mod.gru.weight_hh_l0_reverse)
+    pk.add_p32("clone.gru.b_hh_b", mod.gru.bias_hh_l0_reverse)
+
+    pk.add_ln("clone.out_ln", mod.out_ln)
+    pk.add_linear("clone.spk_gate", mod.spk_gate, use_q8=True)
+    pk.add_linear("clone.spk_shift", mod.spk_shift, use_q8=True)
+    pk.add_linear("clone.phon_proj", mod.phon_proj, use_q8=True)
+    pk.add_xattn_res("clone.hc_xattn", mod.hc_xattn, use_q8=True)
+
+    pk.add_linear("clone.head_smooth", mod.head_smooth, use_q8=True)
+    pk.add_linear("clone.spk_lti", mod.spk_lti, use_q8=True)
+    pk.add_linear("clone.hg48_head", mod.hg48_head, use_q8=True)
+    pk.add_linear("clone.hg48_lti", mod.hg48_lti, use_q8=True)
+    pk.add_linear("clone.hp24_head", mod.hp24_head, use_q8=True)
+    pk.add_linear("clone.hp24_lti", mod.hp24_lti, use_q8=True)
+    pk.add_p32("clone.studio_eq", mod.studio_eq)
+    pk.add_p32("clone.phase_gate", mod.phase_gate)
+
+    # ComplexBandRefiner24k (2D UNet in [F, T, C] layout)
+    r2 = mod.refiner2d
+    pk.add_conv2d_ft_q8("clone.ref2d.stem", r2.stem)
+    pk.add_res2d_q8("clone.ref2d.enc1", r2.enc1)
+    pk.add_conv2d_ft_q8("clone.ref2d.down1", r2.down1)
+    pk.add_res2d_q8("clone.ref2d.enc2", r2.enc2)
+    pk.add_conv2d_ft_q8("clone.ref2d.down2", r2.down2)
+    pk.add_res2d_q8("clone.ref2d.enc3", r2.enc3)
+    pk.add_conv2d_ft_q8("clone.ref2d.down3", r2.down3)
+    pk.add_res2d_q8("clone.ref2d.mid1", r2.mid1)
+    pk.add_xattn_res("clone.ref2d.mid_xattn", r2.mid_xattn, use_q8=True)
+    pk.add_res2d_q8("clone.ref2d.mid2", r2.mid2)
+    pk.add_conv2d_ft_q8("clone.ref2d.dec3", r2.dec3[0])
+    pk.add_res2d_q8("clone.ref2d.dblk3", r2.dblk3)
+    pk.add_conv2d_ft_q8("clone.ref2d.dec2", r2.dec2[0])
+    pk.add_res2d_q8("clone.ref2d.dblk2", r2.dblk2)
+    pk.add_conv2d_ft_q8("clone.ref2d.dec1", r2.dec1[0])
+    pk.add_res2d_q8("clone.ref2d.dblk1", r2.dblk1)
+    pk.add_gn("clone.ref2d.out_gn", r2.out_gn)
+    pk.add_conv2d_ft_q8("clone.ref2d.out_conv", r2.out_conv)
+
+    # HNAspirationHead24k
+    pk.add_linear("clone.hn.fc_h", mod.hn_head.fc_h, use_q8=True)
+    pk.add_linear("clone.hn.fc_s", mod.hn_head.fc_s, use_q8=True)
+
+    # SpkWaveGlottalHead24k
+    wh = mod.wave_head
+    pk.add_conv1d_as_linear("clone.wave.td_in", wh.td_in, use_q8=True)
+    for i in range(len(wh.dils)):
+        pk.add_dwconv1d(f"clone.wave.td_dw.{i}", wh.td_dws[i])
+        pk.add_linear(f"clone.wave.td_film.{i}", wh.td_films[i], use_q8=True)
+        pk.add_conv1d_as_linear(f"clone.wave.td_fg.{i}", wh.td_fg[i], use_q8=True)
+        pk.add_conv1d_as_linear(f"clone.wave.td_res.{i}", wh.td_res[i], use_q8=True)
+        pk.add_conv1d_as_linear(f"clone.wave.td_sk.{i}", wh.td_sk[i], use_q8=True)
+    pk.add_conv1d_as_linear("clone.wave.td_o1", wh.td_o1, use_q8=True)
+    pk.add_conv1d_as_linear("clone.wave.td_o2", wh.td_o2, use_q8=True)
+
+    arch = {
+        "encoderType": "ecapa2_ridge_v20",
+        "ecapa2Blocks": [
+            {"name": b, "cin": ci, "cout": co, "sF": sf, "res": res, "ds": ds}
+            for b, ci, co, sf, res, ds in ECAPA2_CONV_BLOCKS
+        ],
+        "dRef": 320,
+        "spkD": 256,
+        "mProtos": 48,
+        "nGlobalTok": 12,
+        "cloneDim": 512,
+        "cloneBlocks": len(mod.blocks),
+        "isCrownGen13": False,
+        "isApexV3Gen20": True,
+        "ref2dBaseCh": 24,
+        "waveTdC": 80,
+        "waveDils": [int(d) for d in wh.dils],
+        "cpolDim": 0,
+        "cpolBlocks": 0,
+        "cpolMaxScale": 0.0,
+        "hasPolish": False,
+        "polDim": 0,
+        "polBlocks": 0,
+        "polTdC": 0,
+        "polDils": [],
+        "bassCap": float(rt.bass_cap),
+        "sub260RatioCap": float(rt.sub260_ratio_cap) if rt.sub260_ratio_cap is not None else 0.0,
+    }
+
+    raw = pk.finalize(arch, magic=MAGIC_V3, version=3)
+    out_gz.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(str(out_gz), "wb", compresslevel=6) as f:
+        f.write(raw)
+    print(
+        f"[Export CHVC0003] Wrote {out_gz} | raw={len(raw)/1e6:.2f} MB | gz={out_gz.stat().st_size/1e6:.2f} MB "
+        f"(w16={pk.w16_u32_off*4/1e6:.2f} MB, q8={pk.q8_u32_off*4/1e6:.2f} MB, p32={pk.p32_f32_off*4/1e6:.2f} MB, tensors={len(pk.manifest)})",
+        flush=True,
+    )
+
+    if golden_json is not None:
+        from chcv_v7_runtime import active_rms_normalize, SR as SR16
+        t_ref = np.arange(8000, dtype=np.float32) / 16000.0
+        ref16_raw = (
+            0.12 * np.sin(2.0 * np.pi * 185.0 * t_ref)
+            + 0.06 * np.sin(2.0 * np.pi * 370.0 * t_ref + 0.4)
+            + 0.03 * np.sin(2.0 * np.pi * 740.0 * t_ref + 1.1)
+        ).astype(np.float32)
+        ref16 = np.asarray(active_rms_normalize(ref16_raw, SR16), dtype=np.float32)
+
+        # Monkeypatch hn_head.forward ONLY for golden fixture generation to use cross-platform Murmur3 hash phi
+        orig_hn_fwd = mod.hn_head.forward
+
+        def _det_hash_hn_fwd(S_in_btf, hc, c_spk, f0_hz, voic_w, d_hn=None, det_seed=None):
+            B, T, Fb = S_in_btf.shape
+            mag = torch.sqrt(S_in_btf.real.pow(2) + S_in_btf.imag.pow(2) + 1e-10)
+            fr_rms = torch.sqrt(mag.pow(2).mean(dim=-1, keepdim=True) + 1e-10)
+            env_gate = (fr_rms / 0.015).clamp(0.0, 1.0)
+            raw_hn = mod.hn_head.fc_h(hc) + mod.hn_head.fc_s(c_spk).unsqueeze(1)
+            if d_hn is not None:
+                raw_hn = raw_hn + d_hn.unsqueeze(1)
+            asp_b = 0.28 * torch.tanh(raw_hn[:, :, :64] / 0.28) * env_gate
+            damp_b = 0.35 * torch.tanh(raw_hn[:, :, 64:] / 0.35) * env_gate
+            asp_f = torch.matmul(asp_b, mod.hn_head.B64) * mod.hn_head.asp_hp.view(1, 1, Fb)
+            damp_f = torch.matmul(damp_b, mod.hn_head.B64) * mod.hn_head.asp_hp.view(1, 1, Fb)
+            f0_safe = f0_hz.clamp(55.0, 460.0).unsqueeze(-1)
+            h_cos = torch.cos(2.0 * math.pi * mod.hn_head.freqs_24.view(1, 1, Fb) / f0_safe)
+            m_harm = torch.sigmoid(5.5 * (h_cos - 0.30))
+            valley_w = (1.0 - 0.70 * m_harm) * voic_w + 0.35 * (1.0 - voic_w)
+            env_smooth = F.avg_pool1d(
+                F.pad(mag.reshape(B * T, 1, Fb), (4, 4), mode="reflect"), kernel_size=9, stride=1
+            ).reshape(B, T, Fb)
+            phi = torch.from_numpy(_det_hn_phi_np(T, Fb)).to(S_in_btf.device).unsqueeze(0).expand(B, -1, -1)
+            S_damped = S_in_btf * (1.0 - damp_f * (1.0 - m_harm) * voic_w)
+            asp_mag = env_smooth * asp_f * valley_w
+            return S_damped + torch.complex(asp_mag * torch.cos(phi), asp_mag * torch.sin(phi))
+
+        mod.hn_head.forward = _det_hash_hn_fwd
+        try:
+            with torch.no_grad():
+                f0_med = estimate_median_f0_hz(ref16)
+                ec_v = F.normalize(ec2(torch.from_numpy(ref16).unsqueeze(0)).float(), dim=-1)[0]
+                ltas_c, r260, tilt = compute_ltas64_16k_np(ref16, rt.W_ana64_16, rt.win16_np)
+                ltas_t = torch.from_numpy(ltas_c)
+                pvec = torch.tensor([math.log2(max(f0_med, 50.0) / 150.0), (r260 - 0.25) * 2.0, tilt], dtype=torch.float32)
+                x260 = torch.cat([ec_v, ltas_t, pvec, torch.ones(1, dtype=torch.float32)], dim=0)
+                sv_v = F.normalize(w_ec2sv @ ec_v, dim=-1)
+                R_48 = (w_feat2r48 @ x260).view(1, 48, 320)
+                spk_raw = torch.cat([sv_v * 16.0, ec_v * 14.0, ltas_t * 2.5, pvec], dim=0).unsqueeze(0)
+                c_spk = mod.encode_spk(spk_raw)
+                R_12 = mod.global_tok(spk_raw)
+                R_tot = torch.cat([R_48, R_12], dim=1)
+                pack = CHCV8SpeakerPack(
+                    name="golden",
+                    f0_prior_hz=f0_med,
+                    sv=sv_v,
+                    ec=ec_v,
+                    c_spk=c_spk,
+                    R_tot=R_tot,
+                    sex=("male" if f0_med < 155.0 else "female"),
+                    arch_ver="v20",
+                )
+
+                t_car = np.arange(SR48 // 2, dtype=np.float32) / SR48
+                car48 = (
+                    0.08 * np.sin(2.0 * np.pi * 180.0 * t_car)
+                    + 0.04 * np.sin(2.0 * np.pi * 540.0 * t_car + 0.2)
+                    + 0.02 * np.sin(2.0 * np.pi * 1620.0 * t_car + 0.9)
+                ).astype(np.float32)
+                out48 = rt.apply_wav48(car48, pack, enabled=True)
+        finally:
+            mod.hn_head.forward = orig_hn_fwd
+
+        fixture = {
+            "version": 3,
+            "refLen16k": int(len(ref16_raw)),
+            "f0PriorHz": float(pack.f0_prior_hz),
+            "sex": pack.sex,
+            "ec192": [round(float(x), 5) for x in ec_v.numpy()],
+            "sv256First16": [round(float(x), 5) for x in sv_v[:16].numpy()],
+            "cSpk": [round(float(x), 5) for x in c_spk[0].numpy()],
+            "rTotFirst16": [round(float(x), 5) for x in R_tot[0, 0, :16].numpy()],
+            "rTotNorm": round(float(R_tot.norm().item()), 5),
+            "out48Len": int(len(out48)),
+            "out48Rms": round(float(np.sqrt(np.mean(out48 ** 2))), 6),
+            "out48SampleSlice": [round(float(x), 6) for x in out48[4000:4064]],
+        }
+        golden_json.parent.mkdir(parents=True, exist_ok=True)
+        golden_json.write_text(json.dumps(fixture, indent=2))
+        print(f"[Export CHVC0003] Wrote parity fixture to {golden_json}", flush=True)
+
+
 def export_bundle(
     bridge_ckpt: Path,
     clone_ckpt: Path,
@@ -285,14 +559,17 @@ def export_bundle(
     ec2_path = hf_hub_download("Jenthe/ECAPA2", "ecapa2.pt", local_files_only=True)
     ec2 = torch.jit.load(ec2_path, map_location="cpu").eval()
 
-    br_sd = torch.load(str(bridge_ckpt), map_location="cpu", weights_only=False)
-    w_ec2sv = br_sd["W_ec2sv"].float()  # [256, 192]
-
     rt = CHCV8CloneRuntime(
         ckpt_path=clone_ckpt,
         polish_path=polish_ckpt if (polish_ckpt is not None and polish_ckpt.exists()) else None,
         device="cpu",
     )
+    br_sd = torch.load(str(bridge_ckpt), map_location="cpu", weights_only=False)
+    if rt.is_apex_v3_gen20:
+        export_bundle_v3_gen20(rt, ec2, br_sd, out_gz, golden_json)
+        return
+
+    w_ec2sv = br_sd["W_ec2sv"].float()  # [256, 192]
     mod = rt.mod
     pol = rt.polisher
 
@@ -483,14 +760,19 @@ def export_bundle(
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--bridge", default=str(REPO_ROOT / "out/hill/voice-clone-chcv8/ecapa2_sv_bridge.pt"))
+    ap.add_argument("--bridge", default="")
     ap.add_argument("--clone", default=str(DEFAULT_CKPT_PATH))
     ap.add_argument("--polish", default=str(DEFAULT_POLISH_PATH))
     ap.add_argument("--out", default=str(REPO_ROOT / "web/public/data/voice-clone.chvc.gz"))
     ap.add_argument("--golden", default=str(REPO_ROOT / "web/tests/fixtures/voice_clone_golden.json"))
     args = ap.parse_args()
+    bridge_path = Path(args.bridge) if args.bridge else (
+        REPO_ROOT / "out/hill/voice-clone-chcv8/gen20_browser_bridge.pt"
+        if (REPO_ROOT / "out/hill/voice-clone-chcv8/gen20_browser_bridge.pt").exists()
+        else REPO_ROOT / "out/hill/voice-clone-chcv8/ecapa2_sv_bridge.pt"
+    )
     export_bundle(
-        Path(args.bridge),
+        bridge_path,
         Path(args.clone),
         Path(args.polish) if args.polish else None,
         Path(args.out),

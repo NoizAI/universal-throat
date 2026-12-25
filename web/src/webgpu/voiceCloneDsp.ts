@@ -15,6 +15,7 @@ export const SR24 = 24000;
 export const SR48 = 48000;
 export const N_FFT16 = 1024;
 export const WIN16 = 512;
+export const HOP16 = 128;
 export const HOP_ENC16 = 320;
 export const N_FFT24 = 1024;
 export const WIN24_VOC = 1024;
@@ -1059,5 +1060,370 @@ export function ecapa2Preprocess16k(
     for (let t = 0; t < tLen; t++) spec[off + t] -= m;
   }
   return { spec, tLen };
+}
+
+// ── Gen 20 VocosSTFTApexV3 (`CHVC0003`) DSP helpers ───────────────────────────
+
+/** Exact mirror of `compute_ltas64_16k_np`: mean-centered 64-ERB LTAS + sub-260 ratio + spectral tilt. */
+export function computeLtas64_16k(
+  x16In: Float32Array,
+  wAna64_16: Float32Array, // [64, 513]
+): { ltas64: Float32Array; r260: number; tilt: number } {
+  let x16 = activeRmsNormalize(x16In, SR16);
+  if (x16.length < WIN16) {
+    const pad = new Float32Array(WIN16);
+    pad.set(x16);
+    x16 = pad;
+  }
+  const win = getSinWin16();
+  const nF = Math.floor((x16.length - WIN16) / HOP16) + 1;
+  const bins = (N_FFT16 >>> 1) + 1; // 513
+  const frame = new Float32Array(WIN16);
+  const re = new Float32Array(bins);
+  const im = new Float32Array(bins);
+  const tmpRe = new Float32Array(N_FFT16);
+  const tmpIm = new Float32Array(N_FFT16);
+
+  const pwrAll = new Float32Array(nF * bins);
+  const leAll = new Float32Array(nF * NB_FEAT);
+  const fe = new Float32Array(nF);
+  let feMax = -1e30;
+
+  for (let t = 0; t < nF; t++) {
+    const base = t * HOP16;
+    for (let i = 0; i < WIN16; i++) frame[i] = x16[base + i] * win[i];
+    rfft(frame, N_FFT16, re, im, tmpRe, tmpIm);
+    const pOff = t * bins;
+    for (let k = 0; k < bins; k++) pwrAll[pOff + k] = re[k] * re[k] + im[k] * im[k];
+
+    let sumDb = 0;
+    const lOff = t * NB_FEAT;
+    for (let b = 0; b < NB_FEAT; b++) {
+      const wOff = b * bins;
+      let acc = 0;
+      for (let k = 0; k < bins; k++) acc += pwrAll[pOff + k] * wAna64_16[wOff + k];
+      const db = 10.0 * Math.log10(acc > 1e-8 ? acc : 1e-8);
+      leAll[lOff + b] = db;
+      sumDb += db;
+    }
+    const fm = sumDb / NB_FEAT;
+    fe[t] = fm;
+    if (fm > feMax) feMax = fm;
+  }
+
+  const actIdx: number[] = [];
+  for (let t = 0; t < nF; t++) if (fe[t] > feMax - 25.0) actIdx.push(t);
+  if (actIdx.length === 0) for (let t = 0; t < nF; t++) actIdx.push(t);
+
+  const m = new Float32Array(NB_FEAT);
+  const pAct = new Float32Array(bins);
+  const invAct = 1.0 / actIdx.length;
+  for (const t of actIdx) {
+    const lOff = t * NB_FEAT;
+    for (let b = 0; b < NB_FEAT; b++) m[b] += leAll[lOff + b] * invAct;
+    const pOff = t * bins;
+    for (let k = 0; k < bins; k++) pAct[k] += pwrAll[pOff + k] * invAct;
+  }
+  let mMean = 0;
+  for (let b = 0; b < NB_FEAT; b++) mMean += m[b];
+  mMean /= NB_FEAT;
+
+  const ltas64 = new Float32Array(NB_FEAT);
+  for (let b = 0; b < NB_FEAT; b++) ltas64[b] = (m[b] - mMean) / 10.0;
+
+  let pLo = 0;
+  let pHi = 0;
+  const df = SR16 / N_FFT16;
+  for (let k = 0; k < bins; k++) {
+    const f = k * df;
+    if (f >= 40.0 && f < 260.0) pLo += pAct[k];
+    else if (f >= 260.0 && f < 7500.0) pHi += pAct[k];
+  }
+  const r260 = pLo / (pHi + 1e-12);
+
+  let hiM = 0;
+  for (let b = 40; b < 64; b++) hiM += ltas64[b];
+  hiM /= 24;
+  let loM = 0;
+  for (let b = 0; b < 20; b++) loM += ltas64[b];
+  loM /= 20;
+  return { ltas64, r260, tilt: hiM - loM };
+}
+
+/** Exact mirror of `apply_diffeo_formant_warp_24k` (strictly monotonic diffeomorphic formant warp). */
+export function applyDiffeoFormantWarp24k(
+  logEnv: Float32Array,     // [T, 513]
+  wp32: Float32Array,       // [T, 32]
+  b32: Float32Array,        // [32, 513]
+  warpTaper7k5: Float32Array, // [513]
+  tLen: number,
+  maxLogSlope = 0.62,
+): Float32Array {
+  const Fb = 513;
+  const out = new Float32Array(tLen * Fb);
+  const cdf = new Float32Array(Fb);
+  const invMax = 1.0 / maxLogSlope;
+  for (let t = 0; t < tLen; t++) {
+    const eOff = t * Fb;
+    const wOff = t * 32;
+    let run = 0;
+    for (let f = 0; f < Fb; f++) {
+      let s = 0;
+      for (let b = 0; b < 32; b++) s += wp32[wOff + b] * b32[b * Fb + f];
+      const logS = maxLogSlope * Math.tanh(s * invMax) * warpTaper7k5[f];
+      run += Math.exp(logS);
+      cdf[f] = run;
+    }
+    const cdf0 = cdf[0];
+    const span = Math.max(cdf[Fb - 1] - cdf0, 1e-6);
+    const scale = (Fb - 1) / span;
+    for (let f = 0; f < Fb; f++) {
+      const src = (cdf[f] - cdf0) * scale;
+      let i0 = Math.floor(src);
+      if (i0 < 0) i0 = 0;
+      else if (i0 > Fb - 2) i0 = Fb - 2;
+      const frac = src - i0;
+      let delta = logEnv[eOff + i0] + frac * (logEnv[eOff + i0 + 1] - logEnv[eOff + i0]) - logEnv[eOff + f];
+      if (delta < -1.35) delta = -1.35;
+      else if (delta > 1.35) delta = 1.35;
+      out[eOff + f] = delta;
+    }
+  }
+  return out;
+}
+
+/** Build [F=513, T, C=7] input tensor for `ComplexBandRefiner24k` (exact mirror of Python `x_in`). */
+export function buildRefiner2DFeat(
+  sMidRe: Float32Array, // [T, 513]
+  sMidIm: Float32Array, // [T, 513]
+  f0Hz: Float32Array,   // [T]
+  voicW: Float32Array,  // [T]
+  freqs24: Float32Array, // [513]
+  tLen: number,
+): { featFT7: Float32Array; envGate: Float32Array; frRms: Float32Array } {
+  const Fb = 513;
+  const lmN = new Float32Array(tLen * Fb);
+  const uRe = new Float32Array(tLen * Fb);
+  const uIm = new Float32Array(tLen * Fb);
+  const frRms = new Float32Array(tLen);
+  const envGate = new Float32Array(tLen);
+
+  for (let t = 0; t < tLen; t++) {
+    const off = t * Fb;
+    let sqSum = 0;
+    for (let f = 0; f < Fb; f++) {
+      const r = sMidRe[off + f];
+      const im = sMidIm[off + f];
+      const p2 = r * r + im * im;
+      sqSum += p2;
+      const mag = Math.sqrt(p2 + 1e-10);
+      let l = (Math.log(mag) + 4.5) * 0.4;
+      if (l < -3.5) l = -3.5;
+      else if (l > 3.0) l = 3.0;
+      lmN[off + f] = l;
+      uRe[off + f] = r / mag;
+      uIm[off + f] = im / mag;
+    }
+    const rms = Math.sqrt(sqSum / Fb + 1e-10);
+    frRms[t] = rms;
+    const g = rms / 0.015;
+    envGate[t] = g > 1.0 ? 1.0 : g;
+  }
+
+  const featFT7 = new Float32Array(Fb * tLen * 7);
+  for (let t = 0; t < tLen; t++) {
+    const off = t * Fb;
+    const prevOff = (t - 1) * Fb;
+    const f0Safe = Math.max(55.0, Math.min(460.0, f0Hz[t]));
+    const twoPiInvF0 = (2.0 * Math.PI) / f0Safe;
+    const vw = voicW[t];
+    for (let f = 0; f < Fb; f++) {
+      const l = lmN[off + f];
+      let dt = 0;
+      let dCos = 0;
+      let dSin = 0;
+      if (t > 0) {
+        dt = l - lmN[prevOff + f];
+        if (dt < -2.5) dt = -2.5;
+        else if (dt > 2.5) dt = 2.5;
+        const r1 = uRe[off + f], i1 = uIm[off + f];
+        const r0 = uRe[prevOff + f], i0 = uIm[prevOff + f];
+        dCos = r1 * r0 + i1 * i0;
+        dSin = i1 * r0 - r1 * i0;
+      }
+      let df = 0;
+      if (f > 0) {
+        df = l - lmN[off + f - 1];
+        if (df < -2.5) df = -2.5;
+        else if (df > 2.5) df = 2.5;
+      }
+      const hCos = Math.cos(twoPiInvF0 * freqs24[f]) * vw;
+      const dst = (f * tLen + t) * 7;
+      featFT7[dst] = l;
+      featFT7[dst + 1] = dt;
+      featFT7[dst + 2] = df;
+      featFT7[dst + 3] = dCos;
+      featFT7[dst + 4] = dSin;
+      featFT7[dst + 5] = hCos;
+      featFT7[dst + 6] = vw;
+    }
+  }
+  return { featFT7, envGate, frRms };
+}
+
+/** Apply `ComplexBandRefiner24k` (`unit_phase` mode) output `[F=513, T, 5]` to `S_mid`. */
+export function applyRefiner2DOut(
+  sMidRe: Float32Array,   // [T, 513]
+  sMidIm: Float32Array,   // [T, 513]
+  rawFT5: Float32Array,   // [513, T, 5]
+  envGate: Float32Array,  // [T]
+  frRms: Float32Array,    // [T]
+  voicW: Float32Array,    // [T]
+  lmBase: Float32Array,   // [T, 513]
+  freqs24: Float32Array,  // [513]
+  tLen: number,
+  bassCap: number,
+  phaseGateVal: number,
+): { re: Float32Array; im: Float32Array } {
+  const Fb = 513;
+  const dLm = new Float32Array(tLen * Fb);
+  const inv055 = 1.0 / 0.55;
+
+  for (let t = 0; t < tLen; t++) {
+    const eg = envGate[t];
+    const tOff = t * Fb;
+    for (let f = 0; f < Fb; f++) {
+      const r0 = rawFT5[(f * tLen + t) * 5];
+      let d = 0.55 * Math.tanh(r0 * inv055) * eg;
+      let bw = (280.0 - freqs24[f]) * 0.01;
+      if (bw < 0) bw = 0;
+      else if (bw > 1) bw = 1;
+      if (bw > 0) {
+        const avail = Math.max(0.0, bassCap - lmBase[tOff + f]);
+        if (d > avail) d = d * (1.0 - bw) + avail * bw;
+      }
+      dLm[tOff + f] = d;
+    }
+  }
+
+  const mp = computeMinPhase24k(dLm, tLen);
+  const pScale = 1.25 * Math.tanh(phaseGateVal);
+  const outRe = new Float32Array(tLen * Fb);
+  const outIm = new Float32Array(tLen * Fb);
+
+  for (let t = 0; t < tLen; t++) {
+    const eg = envGate[t];
+    const vw = voicW[t];
+    const addScale = eg * frRms[t] * 0.16;
+    const tOff = t * Fb;
+    for (let f = 0; f < Fb; f++) {
+      const idx = tOff + f;
+      const rOff = (f * tLen + t) * 5;
+      const phi = pScale * Math.tanh(rawFT5[rOff + 2]) * eg * vw;
+      const cr = Math.cos(phi);
+      const ci = Math.sin(phi);
+
+      const mr = sMidRe[idx] * mp.re[idx] - sMidIm[idx] * mp.im[idx];
+      const mi = sMidRe[idx] * mp.im[idx] + sMidIm[idx] * mp.re[idx];
+      const rr = mr * cr - mi * ci;
+      const ri = mr * ci + mi * cr;
+
+      let abW = (freqs24[f] - 160.0) / 120.0;
+      if (abW < 0) abW = 0;
+      else if (abW > 1) abW = 1;
+      const aRe = Math.tanh(rawFT5[rOff + 3]) * addScale * abW;
+      const aIm = Math.tanh(rawFT5[rOff + 4]) * addScale * abW;
+      outRe[idx] = rr + aRe;
+      outIm[idx] = ri + aIm;
+    }
+  }
+  return { re: outRe, im: outIm };
+}
+
+/** Bit-identical cross-platform Murmur3-finalizer uniform `[0, 2pi)` phase hash for `HNAspirationHead24k`. */
+export function detHnPhi(t: number, f: number): number {
+  let u = (Math.imul(t + 1, 73856093) ^ Math.imul(f + 1, 19349663) ^ 0x9e3779b9) >>> 0;
+  u = Math.imul(u ^ (u >>> 16), 0x85ebca6b) >>> 0;
+  u = Math.imul(u ^ (u >>> 13), 0xc2b2ae35) >>> 0;
+  u = (u ^ (u >>> 16)) >>> 0;
+  return (u / 4294967296.0) * (2.0 * Math.PI);
+}
+
+/** Apply `HNAspirationHead24k` given `rawHn [T, 128]` = `fc_h(hc) + fc_s(c_spk)`. */
+export function applyHNAspiration24k(
+  sRe: Float32Array,      // [T, 513]
+  sIm: Float32Array,      // [T, 513]
+  rawHn: Float32Array,    // [T, 128]
+  f0Hz: Float32Array,     // [T]
+  voicW: Float32Array,    // [T]
+  b64: Float32Array,      // [64, 513]
+  aspHp: Float32Array,    // [513]
+  freqs24: Float32Array,  // [513]
+  tLen: number,
+): { re: Float32Array; im: Float32Array } {
+  const Fb = 513;
+  const outRe = new Float32Array(tLen * Fb);
+  const outIm = new Float32Array(tLen * Fb);
+  const magRow = new Float32Array(Fb);
+  const aspB = new Float32Array(64);
+  const dampB = new Float32Array(64);
+  const inv028 = 1.0 / 0.28;
+  const inv035 = 1.0 / 0.35;
+
+  for (let t = 0; t < tLen; t++) {
+    const tOff = t * Fb;
+    let sqSum = 0;
+    for (let f = 0; f < Fb; f++) {
+      const r = sRe[tOff + f];
+      const im = sIm[tOff + f];
+      const p2 = r * r + im * im;
+      sqSum += p2;
+      magRow[f] = Math.sqrt(p2 + 1e-10);
+    }
+    const eg = Math.min(1.0, Math.sqrt(sqSum / Fb + 1e-10) / 0.015);
+    const rOff = t * 128;
+    for (let b = 0; b < 64; b++) {
+      aspB[b] = 0.28 * Math.tanh(rawHn[rOff + b] * inv028) * eg;
+      dampB[b] = 0.35 * Math.tanh(rawHn[rOff + 64 + b] * inv035) * eg;
+    }
+    const f0Safe = Math.max(55.0, Math.min(460.0, f0Hz[t]));
+    const twoPiInvF0 = (2.0 * Math.PI) / f0Safe;
+    const vw = voicW[t];
+
+    for (let f = 0; f < Fb; f++) {
+      let aF = 0;
+      let dF = 0;
+      for (let b = 0; b < 64; b++) {
+        const w = b64[b * Fb + f];
+        aF += aspB[b] * w;
+        dF += dampB[b] * w;
+      }
+      const hp = aspHp[f];
+      aF *= hp;
+      dF *= hp;
+
+      const hCos = Math.cos(twoPiInvF0 * freqs24[f]);
+      const z = 5.5 * (hCos - 0.30);
+      const mHarm = 1.0 / (1.0 + Math.exp(z < -60 ? 60 : z > 60 ? -60 : -z));
+      const valleyW = (1.0 - 0.70 * mHarm) * vw + 0.35 * (1.0 - vw);
+
+      // Reflect-padded 9-bin average of magRow around f
+      let envSum = 0;
+      for (let k = -4; k <= 4; k++) {
+        let j = f + k;
+        if (j < 0) j = -j;
+        else if (j >= Fb) j = 2 * Fb - 2 - j;
+        envSum += magRow[j];
+      }
+      const envSmooth = envSum / 9.0;
+
+      const dampScale = 1.0 - dF * (1.0 - mHarm) * vw;
+      const aspMag = envSmooth * aF * valleyW;
+      const phi = detHnPhi(t, f);
+      outRe[tOff + f] = sRe[tOff + f] * dampScale + aspMag * Math.cos(phi);
+      outIm[tOff + f] = sIm[tOff + f] * dampScale + aspMag * Math.sin(phi);
+    }
+  }
+  return { re: outRe, im: outIm };
 }
 

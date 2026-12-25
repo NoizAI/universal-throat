@@ -95,20 +95,22 @@ describe("Serverless WebGPU Voice Clone DSP & Store", () => {
   });
 });
 
-describe("CHVC0002 Bundle & PyTorch Numerical Parity (ECAPA2 + CHCV8)", () => {
-  test("parses CHVC0002 bundle, runs ECAPA2 enroll & CHCV8 apply with exact hard-bypass and PyTorch parity", () => {
+describe("CHVC0003 Bundle & PyTorch Numerical Parity (ECAPA2 + Ridge + Gen 20 VocosSTFTApexV3)", () => {
+  test("parses CHVC0003 bundle, runs ECAPA2+Ridge enroll & Gen 20 ApexV3 apply with exact hard-bypass and PyTorch parity", () => {
     expect(existsSync(BUNDLE_PATH)).toBe(true);
     expect(existsSync(GOLDEN_PATH)).toBe(true);
 
     const gz = readFileSync(BUNDLE_PATH);
     const raw = new Uint8Array(gunzipSync(gz));
     const parsed = parseChvcForWebGpu(raw);
-    expect(parsed.version).toBe(2);
-    expect(parsed.arch.encoderType).toBe("ecapa2");
-    expect(parsed.arch.cloneDim).toBe(416);
-    expect(parsed.arch.isCrownGen13).toBe(true);
-    expect(parsed.arch.hasPolish).toBe(true);
-    expect(parsed.q8.length).toBeGreaterThan(6_000_000);
+    expect(parsed.version).toBe(3);
+    expect(parsed.arch.encoderType).toBe("ecapa2_ridge_v20");
+    expect(parsed.arch.cloneDim).toBe(512);
+    expect(parsed.arch.spkD).toBe(256);
+    expect(parsed.arch.dRef).toBe(320);
+    expect(parsed.arch.isApexV3Gen20).toBe(true);
+    expect(parsed.arch.hasPolish).toBe(false);
+    expect(parsed.q8.length).toBeGreaterThan(12_000_000);
 
     const eng = new VoiceCloneCpuEngine(raw);
     const golden = JSON.parse(readFileSync(GOLDEN_PATH, "utf8")) as {
@@ -168,5 +170,5 @@ describe("CHVC0002 Bundle & PyTorch Numerical Parity (ECAPA2 + CHCV8)", () => {
     expect(Math.abs(rms - golden.out48Rms) / Math.max(golden.out48Rms, 1e-6)).toBeLessThan(0.05);
     const sliceCos = cosine(out48.subarray(4000, 4064), golden.out48SampleSlice);
     expect(sliceCos).toBeGreaterThan(0.98);
-  }, 60_000);
+  }, 240_000);
 });

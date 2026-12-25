@@ -25,11 +25,16 @@ import {
   SR24,
   SR48,
   activeRmsNormalize,
+  applyDiffeoFormantWarp24k,
+  applyHNAspiration24k,
   applyMonotonicFormantWarp24k,
+  applyRefiner2DOut,
   buildEncFeat192,
   buildFeat159FromS24,
   buildPolisherFeat24k,
+  buildRefiner2DFeat,
   capSub260Ratio,
+  computeLtas64_16k,
   computeMinPhase24k,
   computeSmoothCepstralEnv24k,
   ecapa2Preprocess16k,
@@ -52,8 +57,12 @@ import {
   WGSL_GEMM_Q8W,
   WGSL_VC_DWCONV1D_PLAIN,
   WGSL_VC_ELEM,
+  WGSL_VC_GN_APPLY,
+  WGSL_VC_GN_STATS,
+  WGSL_VC_IM2COL_2D_RECT,
   WGSL_VC_LN_WIDE,
   WGSL_VC_MHA,
+  WGSL_VC_REF2D_OPS,
 } from "./voiceCloneShaders.ts";
 import {
   GPU_BUFFER_USAGE,
@@ -82,7 +91,7 @@ export interface EnrollPcmClip {
 
 const UNIFORM_STRIDE = 256;
 const UNIFORM_U32S = UNIFORM_STRIDE / 4;
-const UNIFORM_SLOTS = 2048;
+const UNIFORM_SLOTS = 4096;
 const NO_TMOD = 0xffffffff;
 
 const _f32Tmp = new Float32Array(1);
@@ -126,10 +135,13 @@ export class VoiceCloneWebGpuEngine {
   private readonly wAna64_24: Float32Array;
   private readonly B128: Float32Array;
   private readonly B64: Float32Array;
-  private readonly B24: Float32Array;
-  private readonly warpTaper5k: Float32Array;
+  private readonly B24: Float32Array | null;
+  private readonly B32: Float32Array | null;
+  private readonly warpTaper5k: Float32Array | null;
+  private readonly warpTaper7k5: Float32Array | null;
+  private readonly aspHp: Float32Array | null;
   private readonly studioEq: Float32Array;
-  private readonly encLatents: Float32Array;
+  private readonly encLatents: Float32Array | null;
   private readonly freqs24: Float32Array;
 
   // Bind group layouts & pipelines
@@ -139,6 +151,7 @@ export class VoiceCloneWebGpuEngine {
   private readonly bglMha: GPUBindGroupLayoutLike;
   private readonly bglIm2Col: GPUBindGroupLayoutLike;
   private readonly bglSeMul: GPUBindGroupLayoutLike;
+  private readonly bglGnApply: GPUBindGroupLayoutLike;
 
   private readonly pipeGemm: GPUComputePipelineLike;
   private readonly pipeGemmQ8: GPUComputePipelineLike;
@@ -150,9 +163,13 @@ export class VoiceCloneWebGpuEngine {
   private readonly pipeDwPlain: GPUComputePipelineLike;
   private readonly pipeIm2Col: GPUComputePipelineLike;
   private readonly pipeIm2Col2D: GPUComputePipelineLike;
+  private readonly pipeIm2Col2DRect: GPUComputePipelineLike;
   private readonly pipeSePool: GPUComputePipelineLike;
   private readonly pipeSeMul: GPUComputePipelineLike;
   private readonly pipeEcTail: GPUComputePipelineLike;
+  private readonly pipeGnStats: GPUComputePipelineLike;
+  private readonly pipeGnApply: GPUComputePipelineLike;
+  private readonly pipeRef2dOps: GPUComputePipelineLike;
 
   private constructor(
     device: GPUDeviceLike,
@@ -169,10 +186,13 @@ export class VoiceCloneWebGpuEngine {
     this.wAna64_24 = getP32Slice(parsed, "dsp.W_ana64_24");
     this.B128 = getP32Slice(parsed, "dsp.B128");
     this.B64 = getP32Slice(parsed, "dsp.B64");
-    this.B24 = getP32Slice(parsed, "dsp.B24");
-    this.warpTaper5k = getP32Slice(parsed, "dsp.warp_taper_5k");
+    this.B24 = parsed.tensors["dsp.B24"] ? getP32Slice(parsed, "dsp.B24") : null;
+    this.B32 = parsed.tensors["dsp.B32"] ? getP32Slice(parsed, "dsp.B32") : null;
+    this.warpTaper5k = parsed.tensors["dsp.warp_taper_5k"] ? getP32Slice(parsed, "dsp.warp_taper_5k") : null;
+    this.warpTaper7k5 = parsed.tensors["dsp.warp_taper_7k5"] ? getP32Slice(parsed, "dsp.warp_taper_7k5") : null;
+    this.aspHp = parsed.tensors["dsp.asp_hp"] ? getP32Slice(parsed, "dsp.asp_hp") : null;
     this.studioEq = getP32Slice(parsed, "clone.studio_eq");
-    this.encLatents = getP32Slice(parsed, "enc.latents");
+    this.encLatents = parsed.tensors["enc.latents"] ? getP32Slice(parsed, "enc.latents") : null;
 
     this.freqs24 = new Float32Array(513);
     for (let k = 0; k < 513; k++) this.freqs24[k] = (k * SR24) / N_FFT24;
@@ -218,6 +238,7 @@ export class VoiceCloneWebGpuEngine {
     this.bglMha = device.createBindGroupLayout({ entries: [uEntry, ro(1), ro(2), rw(3)] });
     this.bglIm2Col = device.createBindGroupLayout({ entries: [uEntry, ro(1), rw(2)] });
     this.bglSeMul = device.createBindGroupLayout({ entries: [uEntry, ro(1), ro(2), ro(3), rw(4)] });
+    this.bglGnApply = device.createBindGroupLayout({ entries: [uEntry, ro(1), ro(2), ro(3), ro(4), rw(5)] });
 
     const mkPipe = (code: string, bgl: GPUBindGroupLayoutLike) =>
       device.createComputePipeline({
@@ -235,9 +256,13 @@ export class VoiceCloneWebGpuEngine {
     this.pipeDwPlain = mkPipe(WGSL_VC_DWCONV1D_PLAIN, this.bglP32IO);
     this.pipeIm2Col = mkPipe(WGSL_IM2COL_1D, this.bglIm2Col);
     this.pipeIm2Col2D = mkPipe(WGSL_ECAPA_IM2COL_2D, this.bglIm2Col);
+    this.pipeIm2Col2DRect = mkPipe(WGSL_VC_IM2COL_2D_RECT, this.bglIm2Col);
     this.pipeSePool = mkPipe(WGSL_ECAPA_SE_POOL, this.bglIm2Col);
     this.pipeSeMul = mkPipe(WGSL_ECAPA_SE_MUL, this.bglSeMul);
     this.pipeEcTail = mkPipe(WGSL_ECAPA_TAIL, this.bglElem);
+    this.pipeGnStats = mkPipe(WGSL_VC_GN_STATS, this.bglIm2Col);
+    this.pipeGnApply = mkPipe(WGSL_VC_GN_APPLY, this.bglGnApply);
+    this.pipeRef2dOps = mkPipe(WGSL_VC_REF2D_OPS, this.bglElem);
   }
 
   static async create(
@@ -684,6 +709,10 @@ export class VoiceCloneWebGpuEngine {
     outOff = 0,
   ): void {
     const w = this.t(`${prefix}.w`);
+    if (w.buf === "q8") {
+      this.runLinearQ8(enc, prefix, M, x, out, 0, xOff, outOff);
+      return;
+    }
     const b = this.t(`${prefix}.b`);
     const N = w.shape[0];
     const K = w.shape[1];
@@ -694,6 +723,128 @@ export class VoiceCloneWebGpuEngine {
     pass.setBindGroup(0, this.bgGemm(x, out), [uOff]);
     pass.dispatchWorkgroups(ceilDiv(N, 64), ceilDiv(M, 64), 1);
     pass.end();
+  }
+
+  private bgGnApply(x: GPUBufferLike, stats: GPUBufferLike, film: GPUBufferLike, out: GPUBufferLike) {
+    return this.device.createBindGroup({
+      layout: this.bglGnApply,
+      entries: [
+        { binding: 0, resource: { buffer: this.uniformBuf, offset: 0, size: UNIFORM_STRIDE } },
+        { binding: 1, resource: { buffer: this.p32Buf } },
+        { binding: 2, resource: { buffer: x } },
+        { binding: 3, resource: { buffer: stats } },
+        { binding: 4, resource: { buffer: film } },
+        { binding: 5, resource: { buffer: out } },
+      ],
+    });
+  }
+
+  private runGroupNorm2D(
+    enc: GPUCommandEncoderLike,
+    prefix: string,
+    F: number,
+    T: number,
+    C: number,
+    x: GPUBufferLike,
+    stats: GPUBufferLike,
+    film: GPUBufferLike,
+    hasFilm: boolean,
+    actSilu: boolean,
+    out: GPUBufferLike,
+  ): void {
+    const G = Math.min(8, C);
+    const FT = F * T;
+    const uS = this.allocU(FT, C, G, 0, 0, 0, 0, 0);
+    const pS = enc.beginComputePass();
+    pS.setPipeline(this.pipeGnStats);
+    pS.setBindGroup(0, this.bgIm2Col(x, stats), [uS]);
+    pS.dispatchWorkgroups(G, 1, 1);
+    pS.end();
+
+    const w = this.t(`${prefix}.w`);
+    const b = this.t(`${prefix}.b`);
+    const uA = this.allocU(FT, C, G, w.off, b.off, hasFilm ? 1 : 0, actSilu ? 1 : 0, 0, 0, 0, 0, 0);
+    const pA = enc.beginComputePass();
+    pA.setPipeline(this.pipeGnApply);
+    pA.setBindGroup(0, this.bgGnApply(x, stats, film, out), [uA]);
+    dispatch1D(pA, FT * C);
+    pA.end();
+  }
+
+  private runConv2dRectQ8(
+    enc: GPUCommandEncoderLike,
+    prefix: string,
+    Fin: number,
+    T: number,
+    Cin: number,
+    Cout: number,
+    sF: number,
+    kF: number,
+    kT: number,
+    pF: number,
+    pT: number,
+    x: GPUBufferLike,
+    col: GPUBufferLike,
+    out: GPUBufferLike,
+  ): void {
+    const Fout = Math.floor((Fin + 2 * pF - kF) / sF) + 1;
+    const colPerF = T * kF * kT * Cin;
+    const stripMax = Math.max(1, Math.min(16, Math.floor((6 * 1024 * 1024) / Math.max(1, colPerF))));
+    for (let f0 = 0; f0 < Fout; f0 += stripMax) {
+      const fStrip = Math.min(stripMax, Fout - f0);
+      const uI = this.allocU(Fin, T, Cin, f0, fStrip, sF, kF, kT, pF, pT, 0, 0);
+      const pI = enc.beginComputePass();
+      pI.setPipeline(this.pipeIm2Col2DRect);
+      pI.setBindGroup(0, this.bgIm2Col(x, col), [uI]);
+      dispatch1D(pI, fStrip * colPerF);
+      pI.end();
+
+      this.runLinearQ8(enc, prefix, fStrip * T, col, out, 0, 0, f0 * T * Cout);
+    }
+  }
+
+  private runRes2dBlock(
+    enc: GPUCommandEncoderLike,
+    prefix: string,
+    F: number,
+    T: number,
+    C: number,
+    x: GPUBufferLike,
+    cSpk: GPUBufferLike,
+    bH1: GPUBufferLike,
+    bH2: GPUBufferLike,
+    bCol: GPUBufferLike,
+    bStats: GPUBufferLike,
+    bFilm: GPUBufferLike,
+  ): void {
+    this.runGroupNorm2D(enc, `${prefix}.gn1`, F, T, C, x, bStats, bFilm, false, true, bH1);
+    this.runConv2dRectQ8(enc, `${prefix}.c1`, F, T, C, C, 1, 3, 3, 1, 1, bH1, bCol, bH2);
+    this.runLinear(enc, `${prefix}.film`, 1, cSpk, bFilm);
+    this.runGroupNorm2D(enc, `${prefix}.gn2`, F, T, C, bH2, bStats, bFilm, true, true, bH1);
+    this.runConv2dRectQ8(enc, `${prefix}.c2`, F, T, C, C, 1, 3, 3, 1, 1, bH1, bCol, bH2);
+    this.runElem(enc, 2, F * T * C, 0, 0, x, bH2, bH1, 0, 0, 0, ONE_F32_BITS);
+    enc.copyBufferToBuffer(bH1, 0, x, 0, F * T * C * 4);
+  }
+
+  private runRef2dOp(
+    enc: GPUCommandEncoderLike,
+    mode: 0 | 1 | 2,
+    Fin: number,
+    Fout: number,
+    T: number,
+    Ca: number,
+    Cb: number,
+    a: GPUBufferLike,
+    b: GPUBufferLike,
+    out: GPUBufferLike,
+  ): void {
+    const uO = this.allocU(mode, Fin, Fout, T, Ca, Cb, 0, 0);
+    const pO = enc.beginComputePass();
+    pO.setPipeline(this.pipeRef2dOps);
+    pO.setBindGroup(0, this.bgElem(a, b, out), [uO]);
+    const total = mode === 0 ? Fout * T * (Ca + Cb) : mode === 1 ? T * Ca : Fin * T * Ca;
+    dispatch1D(pO, total);
+    pO.end();
   }
 
   private runLn(
@@ -849,6 +1000,9 @@ export class VoiceCloneWebGpuEngine {
     opts: { name?: string; sexHint?: "male" | "female" } = {},
   ): Promise<BrowserSpeakerPack> {
     if (!clips.length) throw new Error("No audio clips provided for voice cloning");
+    if (this.parsed.arch.encoderType === "ecapa2_ridge_v20") {
+      return this.enrollSpeakerApexV3(clips, opts);
+    }
     if (this.parsed.arch.encoderType === "ecapa2") {
       return this.enrollSpeakerEcapa2(clips, opts);
     }
@@ -1061,7 +1215,7 @@ export class VoiceCloneWebGpuEngine {
 
     this.device.queue.writeBuffer(bHref, 0, hCat);
     this.device.queue.writeBuffer(bS128, 0, s128);
-    this.device.queue.writeBuffer(bLat, 0, this.encLatents);
+    this.device.queue.writeBuffer(bLat, 0, this.encLatents!);
     this.device.queue.writeBuffer(bSpkRaw, 0, spkRaw);
     this.device.queue.writeBuffer(bGtIn, 0, gtIn);
 
@@ -1244,7 +1398,7 @@ export class VoiceCloneWebGpuEngine {
 
     this.device.queue.writeBuffer(bXr, 0, xrTiled);
     this.device.queue.writeBuffer(bS128, 0, s128);
-    this.device.queue.writeBuffer(bLat, 0, this.encLatents);
+    this.device.queue.writeBuffer(bLat, 0, this.encLatents!);
     this.device.queue.writeBuffer(bSpkRaw, 0, spkRaw);
     this.device.queue.writeBuffer(bGtIn, 0, gtIn);
 
@@ -1302,11 +1456,145 @@ export class VoiceCloneWebGpuEngine {
     };
   }
 
+  /** Gen 20 (`CHVC0003`) 100% browser-side enrollment: INT8 ECAPA2 + LTAS64 + Ridge W_ec2sv & W_feat2r48. */
+  private async enrollSpeakerApexV3(
+    clips: readonly EnrollPcmClip[],
+    opts: { name?: string; sexHint?: "male" | "female" } = {},
+  ): Promise<BrowserSpeakerPack> {
+    const arch = this.parsed.arch;
+    const dRef = arch.dRef; // 320
+    const spkD = arch.spkD; // 256
+    const mProtos = arch.mProtos; // 48
+    const nGlob = arch.nGlobalTok ?? 12;
+
+    const ecs: Float32Array[] = [];
+    const ltasList: Float32Array[] = [];
+    const r260s: number[] = [];
+    const tilts: number[] = [];
+    const f0s: number[] = [];
+
+    for (const clip of clips.slice(0, 6)) {
+      const x16 = activeRmsNormalize(resampleAudio(clip.samples, clip.sampleRate, SR16), SR16);
+      f0s.push(estimateMedianF0Hz(x16));
+      ecs.push(await this.runEcapa2Clip(x16));
+      const { ltas64, r260, tilt } = computeLtas64_16k(x16, this.wAna64_16);
+      ltasList.push(ltas64);
+      r260s.push(r260);
+      tilts.push(tilt);
+    }
+
+    f0s.sort((a, b) => a - b);
+    const f0Med = f0s[f0s.length >>> 1];
+    const ecAvg = new Float32Array(192);
+    for (const e of ecs) for (let c = 0; c < 192; c++) ecAvg[c] += e[c];
+    const ecP = l2Norm(ecAvg);
+
+    const ltasP = new Float32Array(64);
+    for (const l of ltasList) for (let c = 0; c < 64; c++) ltasP[c] += l[c];
+    for (let c = 0; c < 64; c++) ltasP[c] /= ltasList.length;
+
+    let r260Mean = 0;
+    let tiltMean = 0;
+    for (let i = 0; i < r260s.length; i++) {
+      r260Mean += r260s[i];
+      tiltMean += tilts[i];
+    }
+    r260Mean /= r260s.length;
+    tiltMean /= tilts.length;
+
+    const p0 = Math.log2(Math.max(f0Med, 50.0) / 150.0);
+    const p1 = (r260Mean - 0.25) * 2.0;
+    const p2 = tiltMean;
+
+    const wBridge = getP32Slice(this.parsed, "ec2.w_ec2sv");
+    const svRaw = new Float32Array(256);
+    for (let r = 0; r < 256; r++) {
+      let acc = 0;
+      const off = r * 192;
+      for (let c = 0; c < 192; c++) acc += wBridge[off + c] * ecP[c];
+      svRaw[r] = acc;
+    }
+    const svP = l2Norm(svRaw);
+
+    const x260 = new Float32Array(260);
+    x260.set(ecP, 0);
+    x260.set(ltasP, 192);
+    x260[256] = p0;
+    x260[257] = p1;
+    x260[258] = p2;
+    x260[259] = 1.0;
+
+    const spkRaw = new Float32Array(515);
+    const gtIn = new Float32Array(515);
+    for (let c = 0; c < 256; c++) { spkRaw[c] = svP[c] * 16.0; gtIn[c] = svP[c]; }
+    for (let c = 0; c < 192; c++) { spkRaw[256 + c] = ecP[c] * 14.0; gtIn[256 + c] = ecP[c]; }
+    for (let c = 0; c < 64; c++) { spkRaw[448 + c] = ltasP[c] * 2.5; gtIn[448 + c] = ltasP[c]; }
+    spkRaw[512] = p0; spkRaw[513] = p1; spkRaw[514] = p2;
+    gtIn[512] = p0; gtIn[513] = p1; gtIn[514] = p2;
+
+    const bX260 = this.allocBuf(260, "vc.v20.x260");
+    const bR48 = this.allocBuf(mProtos * dRef, "vc.v20.r48");
+    const bSpkRaw = this.allocBuf(515, "vc.v20.spkraw");
+    const bS1 = this.allocBuf(512, "vc.v20.s1");
+    const bS1n = this.allocBuf(512, "vc.v20.s1n");
+    const bS1s = this.allocBuf(512, "vc.v20.s1s");
+    const bS2 = this.allocBuf(spkD, "vc.v20.s2");
+    const bCSpk = this.allocBuf(spkD, "vc.v20.cspk");
+    const bGtIn = this.allocBuf(515, "vc.v20.gtin");
+    const bG1 = this.allocBuf(dRef, "vc.v20.g1");
+    const bG1n = this.allocBuf(dRef, "vc.v20.g1n");
+    const bG1s = this.allocBuf(dRef, "vc.v20.g1s");
+    const bR12 = this.allocBuf(nGlob * dRef, "vc.v20.r12");
+
+    this.device.queue.writeBuffer(bX260, 0, x260);
+    this.device.queue.writeBuffer(bSpkRaw, 0, spkRaw);
+    this.device.queue.writeBuffer(bGtIn, 0, gtIn);
+
+    this.uniformSlot = 0;
+    const enc = this.device.createCommandEncoder({ label: "vc.enrollApexV3" });
+    this.runLinear(enc, "enc.feat2r48", 1, bX260, bR48);
+
+    this.runLinear(enc, "enc.spk_net.l0", 1, bSpkRaw, bS1);
+    this.runLn(enc, "enc.spk_net.ln0", 1, 512, bS1, bS1n);
+    this.runElem(enc, 1, 512, 0, 0, bS1n, bS1n, bS1s);
+    this.runLinear(enc, "enc.spk_net.l1", 1, bS1s, bS2);
+    this.runLn(enc, "enc.spk_net.ln1", 1, spkD, bS2, bCSpk);
+
+    this.runLinear(enc, "enc.global_trunk.l", 1, bGtIn, bG1);
+    this.runLn(enc, "enc.global_trunk.ln", 1, dRef, bG1, bG1n);
+    this.runElem(enc, 1, dRef, 0, 0, bG1n, bG1n, bG1s);
+    this.runLinear(enc, "enc.global_out", 1, bG1s, bR12);
+
+    this.flushUniforms();
+    this.device.queue.submit([enc.finish()]);
+
+    const r48 = await this.readBuf(bR48, mProtos * dRef);
+    const r12 = await this.readBuf(bR12, nGlob * dRef);
+    const cSpk = await this.readBuf(bCSpk, spkD);
+
+    for (const buf of [bX260, bR48, bSpkRaw, bS1, bS1n, bS1s, bS2, bCSpk, bGtIn, bG1, bG1n, bG1s, bR12]) buf.destroy();
+
+    const rTot = new Float32Array((mProtos + nGlob) * dRef);
+    rTot.set(r48, 0);
+    rTot.set(r12, mProtos * dRef);
+
+    return {
+      name: opts.name || "Custom",
+      f0PriorHz: f0Med,
+      sex: opts.sexHint ?? (f0Med < 155.0 ? "male" : "female"),
+      cSpk,
+      rTot,
+    };
+  }
+
   // ── 2. Browser Voice Conversion (`applyWav48`) ──────────────────────────────
   async applyWav48(wav48: Float32Array, pack: BrowserSpeakerPack | null | undefined): Promise<Float32Array> {
     if (!pack) return wav48;
     const L48 = wav48.length;
     if (L48 < 1024) return wav48;
+    if (this.parsed.arch.isApexV3Gen20) {
+      return this.applyWav48ApexV3(wav48, pack);
+    }
 
     const yB24 = resample48To24(wav48);
     const L24 = yB24.length;
@@ -1502,7 +1790,7 @@ export class VoiceCloneWebGpuEngine {
       stEq513[f] = acc;
     }
 
-    const warpLm = applyMonotonicFormantWarp24k(logEnv, wp24, this.B24, this.warpTaper5k, T);
+    const warpLm = applyMonotonicFormantWarp24k(logEnv, wp24, this.B24!, this.warpTaper5k!, T);
 
     const lmTot = new Float32Array(T * 513);
     const bassCap = arch.bassCap;
@@ -1871,6 +2159,554 @@ export class VoiceCloneWebGpuEngine {
     const out = new Float32Array(L);
     for (let i = 0; i < L; i++) {
       out[i] = (yStft[i] + envGate[i] * (0.16 * Math.tanh(tdRawOut[i]))) * g;
+    }
+    return out;
+  }
+
+  /** Gen 20 (`CHVC0003`) 100% browser-side WebGPU `VocosSTFTApexV3` voice conversion. */
+  private async applyWav48ApexV3(wav48: Float32Array, pack: BrowserSpeakerPack): Promise<Float32Array> {
+    const arch = this.parsed.arch;
+    const hDim = arch.cloneDim; // 512
+    const dRef = arch.dRef;     // 320
+    const spkD = arch.spkD;     // 256
+    const Mref = arch.mProtos + (arch.nGlobalTok ?? 12); // 60
+    if (pack.cSpk.length !== spkD || pack.rTot.length !== Mref * dRef) {
+      console.warn(
+        `[CHVC0003] Incompatible legacy speaker pack (cSpk=${pack.cSpk.length}, rTot=${pack.rTot.length}; expected ${spkD}/${Mref * dRef}) — please re-enroll voice.`,
+      );
+      return wav48;
+    }
+
+    const L48 = wav48.length;
+    const yB24 = resample48To24(wav48);
+    const L24 = yB24.length;
+    const yB48Lo = resample24To48(yB24, L48);
+    const yBHi = new Float32Array(L48);
+    for (let i = 0; i < L48; i++) yBHi[i] = wav48[i] - yB48Lo[i];
+
+    // 1. 24 kHz STFT + 132D features + cepstral env + F0
+    const { re: sRe, im: sIm, tLen: T } = stft24k(yB24);
+    const { feat159, voicAc } = buildFeat159FromS24(sRe, sIm, T, this.wAna64_24);
+    const logEnv = computeSmoothCepstralEnv24k(sRe, sIm, T);
+    const f0Hz = estimateF0Autocorr24k(yB24, T, pack.f0PriorHz);
+
+    const feat132 = new Float32Array(T * 132);
+    const f0Vw = new Float32Array(T * 2);
+    const voicW = new Float32Array(T);
+    for (let t = 0; t < T; t++) {
+      feat132.set(feat159.subarray(t * 159, t * 159 + 132), t * 132);
+      const vf = f0Hz[t] > 55.0 ? 1.0 : 0.0;
+      const vw = Math.max(0.0, Math.min(1.0, 0.6 * vf + 0.4 * voicAc[t]));
+      voicW[t] = vw;
+      f0Vw[t * 2] = f0Hz[t] > 55.0 ? Math.log2(f0Hz[t] / 150.0) : 0.0;
+      f0Vw[t * 2 + 1] = vw;
+    }
+
+    // 2. Main VocosSTFTApexV3 trunk on WebGPU
+    const bCSpk = this.allocBuf(spkD, "vc.v20.cspk");
+    const bRTot = this.allocBuf(Mref * dRef, "vc.v20.rtot");
+    const bFeat = this.allocBuf(T * 132, "vc.v20.feat");
+    const bF0Vw = this.allocBuf(T * 2, "vc.v20.f0vw");
+    const bCIn = this.allocBuf(64, "vc.v20.cin");
+    const bTmp196 = this.allocBuf(T * 196, "vc.v20.in196");
+    const bInCat = this.allocBuf(T * 198, "vc.v20.incat");
+    const bX = this.allocBuf(T * hDim, "vc.v20.x");
+    const bH = this.allocBuf(T * hDim, "vc.v20.h");
+    const bPw1 = this.allocBuf(T * hDim * 4, "vc.v20.pw1");
+    const bGlu = this.allocBuf(T * hDim * 2, "vc.v20.glu");
+    const bPw2 = this.allocBuf(T * hDim, "vc.v20.pw2");
+    const bFilm = this.allocBuf(hDim * 2, "vc.v20.film");
+
+    const bQn = this.allocBuf(T * hDim * 2, "vc.v20.qn");
+    const bKvn = this.allocBuf(Mref * dRef, "vc.v20.kvn");
+    const bQ = this.allocBuf(T * dRef, "vc.v20.q");
+    const bKv = this.allocBuf(Mref * dRef * 2, "vc.v20.kv");
+    const bCtx = this.allocBuf(T * dRef, "vc.v20.ctx");
+    const bProj = this.allocBuf(T * hDim, "vc.v20.proj");
+
+    const Hgru = hDim >>> 1; // 256
+    const bGi = this.allocBuf(T * 3 * Hgru * 2, "vc.v20.gi");
+    const bHc = this.allocBuf(T * hDim, "vc.v20.hc");
+    const bHcat = this.allocBuf(T * hDim * 2, "vc.v20.hcat");
+
+    const bRaw = this.allocBuf(T * 224, "vc.v20.raw");
+    const bLti = this.allocBuf(224, "vc.v20.lti");
+    const bHg = this.allocBuf(T * 48, "vc.v20.hg");
+    const bHgLti = this.allocBuf(48, "vc.v20.hglti");
+    const bHp = this.allocBuf(T * 24, "vc.v20.hp");
+    const bHpLti = this.allocBuf(24, "vc.v20.hplti");
+    const bHn = this.allocBuf(T * 128, "vc.v20.hn");
+    const bHnLti = this.allocBuf(128, "vc.v20.hnlti");
+
+    this.device.queue.writeBuffer(bCSpk, 0, pack.cSpk);
+    this.device.queue.writeBuffer(bRTot, 0, pack.rTot);
+    this.device.queue.writeBuffer(bFeat, 0, feat132);
+    this.device.queue.writeBuffer(bF0Vw, 0, f0Vw);
+
+    this.uniformSlot = 0;
+    const enc = this.device.createCommandEncoder({ label: "vc.v20Main" });
+
+    // inCat = [feat132, silu(spk_in(cSpk)), log_f0, voic_w]
+    this.runLinear(enc, "clone.spk_in", 1, bCSpk, bCIn);
+    this.runElem(enc, 8, T * 196, 132, 64, bFeat, bCIn, bTmp196);
+    this.runElem(enc, 4, T * 198, 196, 2, bTmp196, bF0Vw, bInCat);
+    this.runLinear(enc, "clone.inp", T, bInCat, bH);
+    this.runElem(enc, 1, T * hDim, 0, 0, bH, bH, bX);
+
+    // 8x ConvNeXtBlockFiLM with xattn_b2 after block 2 and xattn_b5 after block 5
+    for (let bi = 0; bi < arch.cloneBlocks; bi++) {
+      this.runConvNeXt1D(enc, `clone.blk.${bi}`, T, hDim, 1, bX, bH, bPw1, bGlu, bPw2, bFilm, bCSpk);
+      if (bi === 2) {
+        this.runMhaBlock(enc, "clone.xattn_b2", T, Mref, hDim, dRef, dRef, false, bX, bRTot, bProj, bQn, bKvn, bQ, bKv, bCtx, bPw2);
+        this.runElem(enc, 2, T * hDim, 0, 0, bX, bProj, bH, 0, 0, 0, ONE_F32_BITS);
+        enc.copyBufferToBuffer(bH, 0, bX, 0, T * hDim * 4);
+      } else if (bi === 5) {
+        this.runMhaBlock(enc, "clone.xattn_b5", T, Mref, hDim, dRef, dRef, false, bX, bRTot, bProj, bQn, bKvn, bQ, bKv, bCtx, bPw2);
+        this.runElem(enc, 2, T * hDim, 0, 0, bX, bProj, bH, 0, 0, 0, ONE_F32_BITS);
+        enc.copyBufferToBuffer(bH, 0, bX, 0, T * hDim * 4);
+      }
+    }
+
+    // BiGRU(512, 256): w_ih in q8, w_hh in w16
+    const wIhF = this.t("clone.gru.w_ih_f");
+    const sIhF = this.t("clone.gru.w_ih_f.s");
+    const bIhF = this.t("clone.gru.b_ih_f");
+    const wHhF = this.t("clone.gru.w_hh_f");
+    const bHhF = this.t("clone.gru.b_hh_f");
+    const wIhB = this.t("clone.gru.w_ih_b");
+    const sIhB = this.t("clone.gru.w_ih_b.s");
+    const bIhB = this.t("clone.gru.b_ih_b");
+    const wHhB = this.t("clone.gru.w_hh_b");
+    const bHhB = this.t("clone.gru.b_hh_b");
+    const giStride = T * 3 * Hgru;
+    {
+      const uF = this.allocU(T, 3 * Hgru, hDim, wIhF.k4!, 0, wIhF.off, sIhF.off, bIhF.off, 0, 0, 0, 0);
+      const pF = enc.beginComputePass();
+      pF.setPipeline(this.pipeGemmQ8);
+      pF.setBindGroup(0, this.bgGemmQ8(bX, bGi), [uF]);
+      pF.dispatchWorkgroups(ceilDiv(3 * Hgru, 64), ceilDiv(T, 64), 1);
+      pF.end();
+
+      const uB = this.allocU(T, 3 * Hgru, hDim, wIhB.k4!, 0, wIhB.off, sIhB.off, bIhB.off, giStride, 0, 0, 0);
+      const pB = enc.beginComputePass();
+      pB.setPipeline(this.pipeGemmQ8);
+      pB.setBindGroup(0, this.bgGemmQ8(bX, bGi), [uB]);
+      pB.dispatchWorkgroups(ceilDiv(3 * Hgru, 64), ceilDiv(T, 64), 1);
+      pB.end();
+
+      const uG = this.allocU(1, T, Hgru, wHhF.k2!, 0, giStride, wHhF.off, wHhB.off, bHhF.off, bHhB.off, 0, 1, 0, 0, 0, 0);
+      const pG = enc.beginComputePass();
+      pG.setPipeline(this.pipeGru);
+      pG.setBindGroup(0, this.bgGemm(bGi, bX), [uG]);
+      pG.dispatchWorkgroups(2, 1, 1);
+      pG.end();
+    }
+
+    this.runLn(enc, "clone.out_ln", T, hDim, bX, bPw2);
+    this.runElem(enc, 1, T * hDim, 0, 0, bPw2, bPw2, bH);
+
+    this.runLinear(enc, "clone.spk_gate", 1, bCSpk, bFilm, 0, 0);
+    this.runLinear(enc, "clone.spk_shift", 1, bCSpk, bFilm, 0, hDim);
+    this.runLinear(enc, "clone.phon_proj", T, bH, bPw2);
+    this.runElem(enc, 6, T * hDim, hDim, 0, bPw2, bFilm, bHc);
+
+    this.runElem(enc, 4, T * hDim * 2, hDim, hDim, bH, bHc, bHcat);
+    this.runMhaBlock(enc, "clone.hc_xattn", T, Mref, hDim * 2, dRef, dRef, false, bHcat, bRTot, bProj, bQn, bKvn, bQ, bKv, bCtx, bPw2);
+    this.runElem(enc, 2, T * hDim, 0, 0, bHc, bProj, bPw2, 0, 0, 0, ONE_F32_BITS);
+    enc.copyBufferToBuffer(bPw2, 0, bHc, 0, T * hDim * 4);
+
+    // Heads: raw[224], hg48[48], hp24[24], hn[128]
+    this.runLinear(enc, "clone.head_smooth", T, bHc, bPw1);
+    this.runLinear(enc, "clone.spk_lti", 1, bCSpk, bLti);
+    this.runElem(enc, 7, T * 224, 224, 0, bPw1, bLti, bRaw);
+
+    this.runLinear(enc, "clone.hg48_head", T, bHc, bPw1);
+    this.runLinear(enc, "clone.hg48_lti", 1, bCSpk, bHgLti);
+    this.runElem(enc, 7, T * 48, 48, 0, bPw1, bHgLti, bHg);
+
+    this.runLinear(enc, "clone.hp24_head", T, bHc, bPw1);
+    this.runLinear(enc, "clone.hp24_lti", 1, bCSpk, bHpLti);
+    this.runElem(enc, 7, T * 24, 24, 0, bPw1, bHpLti, bHp);
+
+    this.runLinear(enc, "clone.hn.fc_h", T, bHc, bPw1);
+    this.runLinear(enc, "clone.hn.fc_s", 1, bCSpk, bHnLti);
+    this.runElem(enc, 7, T * 128, 128, 0, bPw1, bHnLti, bHn);
+
+    this.flushUniforms();
+    this.device.queue.submit([enc.finish()]);
+
+    const rawCpu = await this.readBuf(bRaw, T * 224);
+    const hgCpu = await this.readBuf(bHg, T * 48);
+    const hpCpu = await this.readBuf(bHp, T * 24);
+    const hnCpu = await this.readBuf(bHn, T * 128);
+
+    for (const buf of [
+      bFeat, bF0Vw, bCIn, bTmp196, bInCat, bX, bH, bPw1, bGlu, bPw2, bFilm,
+      bQn, bKvn, bQ, bKv, bCtx, bProj, bGi, bHc, bHcat, bRaw, bLti, bHg, bHgLti, bHp, bHpLti, bHn, bHnLti,
+    ]) buf.destroy();
+
+    // 3. Stage-1 spectral transfer + diffeo warp + H1..H48 slope + H1..H24 phase -> S_mid
+    const lgvCap = 2.20;
+    const lguCap = 0.70;
+    const hgCap = 1.25;
+    const hpCap = 0.75;
+    const lmLim = 2.40;
+    const stCap = 0.35;
+
+    const lgVRaw = new Float32Array(T * 128);
+    const lgURaw = new Float32Array(T * 64);
+    const wpRaw = new Float32Array(T * 32);
+    for (let t = 0; t < T; t++) {
+      const rOff = t * 224;
+      for (let b = 0; b < 128; b++) lgVRaw[t * 128 + b] = lgvCap * Math.tanh(rawCpu[rOff + b] / lgvCap);
+      for (let b = 0; b < 64; b++) lgURaw[t * 64 + b] = lguCap * Math.tanh(rawCpu[rOff + 128 + b] / lguCap);
+      for (let b = 0; b < 32; b++) wpRaw[t * 32 + b] = rawCpu[rOff + 192 + b];
+    }
+    const lgV = smoothTime3(lgVRaw, T, 128);
+    const lgU = smoothTime3(lgURaw, T, 64);
+    const wp32 = smoothTime3(wpRaw, T, 32);
+
+    const hgRaw = new Float32Array(T * 48);
+    for (let i = 0; i < T * 48; i++) hgRaw[i] = hgCap * Math.tanh(hgCpu[i] / hgCap);
+    const hg48 = smoothTime3(hgRaw, T, 48);
+
+    const hpRaw = new Float32Array(T * 24);
+    for (let i = 0; i < T * 24; i++) hpRaw[i] = hpCap * Math.tanh(hpCpu[i] / hpCap);
+    const hp24 = smoothTime3(hpRaw, T, 24);
+    for (let t = 0; t < T; t++) hp24[t * 24] = 0; // H1 phase locked to 0
+
+    const stEq513 = new Float32Array(513);
+    for (let b = 0; b < 128; b++) {
+      const v = stCap * Math.tanh(this.studioEq[b] / stCap);
+      for (let f = 0; f < 513; f++) stEq513[f] += v * this.B128[b * 513 + f];
+    }
+    const warpLm = applyDiffeoFormantWarp24k(logEnv, wp32, this.B32!, this.warpTaper7k5!, T, 0.62);
+
+    const lmTot = new Float32Array(T * 513);
+    const bassCap = arch.bassCap;
+    for (let t = 0; t < T; t++) {
+      const vw = voicW[t];
+      const invF0 = 1.0 / Math.max(55.0, Math.min(460.0, f0Hz[t]));
+      const lvOff = t * 128;
+      const luOff = t * 64;
+      const hgOff = t * 48;
+      const outOff = t * 513;
+
+      for (let f = 0; f < 513; f++) {
+        let lvF = stEq513[f];
+        for (let b = 0; b < 128; b++) lvF += lgV[lvOff + b] * this.B128[b * 513 + f];
+        let luF = stEq513[f];
+        for (let b = 0; b < 64; b++) luF += lgU[luOff + b] * this.B64[b * 513 + f];
+
+        const hPos = this.freqs24[f] * invF0 - 1.0;
+        let hTaper = (48.5 - (hPos + 1.0)) * 0.2;
+        if (hTaper < 0) hTaper = 0;
+        else if (hTaper > 1) hTaper = 1;
+        if (hPos < -0.5) hTaper = 0;
+        let hoLm = 0;
+        if (hTaper > 0) {
+          const hIdx = hPos < 0 ? 0 : hPos > 46.999 ? 46.999 : hPos;
+          const hi0 = Math.floor(hIdx);
+          hoLm = (hg48[hgOff + hi0] + (hIdx - hi0) * (hg48[hgOff + hi0 + 1] - hg48[hgOff + hi0])) * hTaper * vw;
+        }
+
+        let tot = vw * (lvF + warpLm[outOff + f] * vw + hoLm) + (1.0 - vw) * luF;
+        if (tot < -lmLim) tot = -lmLim;
+        else if (tot > lmLim) tot = lmLim;
+        let bw = (280.0 - this.freqs24[f]) * 0.01;
+        if (bw < 0) bw = 0;
+        else if (bw > 1) bw = 1;
+        if (bw > 0 && tot > bassCap) tot = tot * (1.0 - bw) + bassCap * bw;
+        lmTot[outOff + f] = tot;
+      }
+    }
+
+    const mp = computeMinPhase24k(lmTot, T);
+    const sMidRe = new Float32Array(T * 513);
+    const sMidIm = new Float32Array(T * 513);
+    for (let t = 0; t < T; t++) {
+      const vw = voicW[t];
+      const invF0 = 1.0 / Math.max(55.0, Math.min(460.0, f0Hz[t]));
+      const off = t * 513;
+      const hpOff = t * 24;
+      for (let f = 0; f < 513; f++) {
+        let ar = sRe[off + f] * mp.re[off + f] - sIm[off + f] * mp.im[off + f];
+        let ai = sRe[off + f] * mp.im[off + f] + sIm[off + f] * mp.re[off + f];
+        const hPos = this.freqs24[f] * invF0 - 1.0;
+        if (hPos >= 0) {
+          let pTaper = (24.5 - (hPos + 1.0)) * 0.25;
+          if (pTaper > 1) pTaper = 1;
+          if (pTaper > 0) {
+            const pIdx = hPos > 22.999 ? 22.999 : hPos;
+            const pi0 = Math.floor(pIdx);
+            const rad = (hp24[hpOff + pi0] + (pIdx - pi0) * (hp24[hpOff + pi0 + 1] - hp24[hpOff + pi0])) * pTaper * vw;
+            const cr = Math.cos(rad);
+            const ci = Math.sin(rad);
+            const nr = ar * cr - ai * ci;
+            const ni = ar * ci + ai * cr;
+            ar = nr;
+            ai = ni;
+          }
+        }
+        sMidRe[off + f] = ar;
+        sMidIm[off + f] = ai;
+      }
+    }
+
+    // 4. ComplexBandRefiner24k (2D UNet in [F, T, C] layout) on WebGPU
+    const { featFT7, envGate: refEnvGate, frRms } = buildRefiner2DFeat(sMidRe, sMidIm, f0Hz, voicW, this.freqs24, T);
+    const rawFT5 = await this.runRefiner2DGpu(featFT7, T, bCSpk, bRTot, Mref);
+    bRTot.destroy();
+
+    const phaseGateVal = getP32Slice(this.parsed, "clone.phase_gate")[0];
+    const sRef = applyRefiner2DOut(
+      sMidRe, sMidIm, rawFT5, refEnvGate, frRms, voicW, lmTot, this.freqs24, T, bassCap, phaseGateVal,
+    );
+
+    // 5. HNAspirationHead24k + 24 kHz iSTFT
+    const sOut = applyHNAspiration24k(
+      sRef.re, sRef.im, hnCpu, f0Hz, voicW, this.B64, this.aspHp!, this.freqs24, T,
+    );
+    const y24Stft = istft24k(sOut.re, sOut.im, T, L24);
+
+    // 6. SpkWaveGlottalHead24k on WebGPU
+    const y24Out = await this.runWaveGlottalHead24k(y24Stft, bCSpk);
+    bCSpk.destroy();
+
+    // 7. Reconstruct 48 kHz + add 12-24 kHz untouched studio air + sub-260 Hz cap
+    const yC48 = resample24To48(y24Out, L48);
+    let out48: Float32Array = new Float32Array(L48);
+    for (let i = 0; i < L48; i++) {
+      const v = yC48[i] + yBHi[i];
+      out48[i] = v > 0.99 ? 0.99 : v < -0.99 ? -0.99 : v;
+    }
+    if (arch.sub260RatioCap > 0) {
+      out48 = capSub260Ratio(out48, wav48, SR48, arch.sub260RatioCap);
+    }
+    return out48;
+  }
+
+  private async runRefiner2DGpu(
+    featFT7: Float32Array,
+    T: number,
+    bCSpk: GPUBufferLike,
+    bRTot: GPUBufferLike,
+    Mref: number,
+  ): Promise<Float32Array> {
+    const c1 = this.parsed.arch.ref2dBaseCh ?? 24;
+    const c2 = c1 * 2; // 48
+    const c3 = c1 * 3; // 72
+    const c4 = c1 * 4; // 96
+    const dRef = this.parsed.arch.dRef; // 320
+    const F1 = 513, F2 = 256, F3 = 128, F4 = 64;
+
+    const maxAct = Math.max(F1 * T * (c2 + c1), F2 * T * (c3 + c2), F3 * T * (c4 + c3)); // F1*T*72
+    const bIn7 = this.allocBuf(F1 * T * 7, "vc.r2.in7");
+    const bE1 = this.allocBuf(F1 * T * c1, "vc.r2.e1");
+    const bE2 = this.allocBuf(F2 * T * c2, "vc.r2.e2");
+    const bE3 = this.allocBuf(F3 * T * c3, "vc.r2.e3");
+    const bM = this.allocBuf(F4 * T * c4, "vc.r2.m");
+    const bCat = this.allocBuf(maxAct, "vc.r2.cat");
+    const bH1 = this.allocBuf(Math.max(F1 * T * c1, F2 * T * c2, F3 * T * c3, F4 * T * c4), "vc.r2.h1");
+    const bH2 = this.allocBuf(Math.max(F1 * T * c1, F2 * T * c2, F3 * T * c3, F4 * T * c4), "vc.r2.h2");
+    const bOut5 = this.allocBuf(F1 * T * 5, "vc.r2.out5");
+    const bCol = this.allocBuf(6 * 1024 * 1024 + T * 9 * (c2 + c1), "vc.r2.col");
+    const bStats = this.allocBuf(16, "vc.r2.stats");
+    const bFilm = this.allocBuf(c4 * 2, "vc.r2.film");
+
+    // mid_xattn scratch (qDim=96, kvDim=320, attnDim=256)
+    const bMq = this.allocBuf(T * c4, "vc.r2.mq");
+    const bMctx = this.allocBuf(T * c4, "vc.r2.mctx");
+    const bQn = this.allocBuf(T * c4, "vc.r2.qn");
+    const bKvn = this.allocBuf(Mref * dRef, "vc.r2.kvn");
+    const bQ = this.allocBuf(T * 256, "vc.r2.q");
+    const bKv = this.allocBuf(Mref * 512, "vc.r2.kv");
+    const bCtx = this.allocBuf(T * 256, "vc.r2.ctx");
+    const bProj = this.allocBuf(T * c4, "vc.r2.proj");
+
+    this.device.queue.writeBuffer(bIn7, 0, featFT7);
+
+    this.uniformSlot = 0;
+    const enc = this.device.createCommandEncoder({ label: "vc.refiner2d" });
+
+    // Encoder
+    this.runConv2dRectQ8(enc, "clone.ref2d.stem", F1, T, 7, c1, 1, 3, 3, 1, 1, bIn7, bCol, bH1);
+    this.runElem(enc, 1, F1 * T * c1, 0, 0, bH1, bH1, bE1);
+    this.runRes2dBlock(enc, "clone.ref2d.enc1", F1, T, c1, bE1, bCSpk, bH1, bH2, bCol, bStats, bFilm);
+
+    this.runConv2dRectQ8(enc, "clone.ref2d.down1", F1, T, c1, c2, 2, 4, 3, 1, 1, bE1, bCol, bH1);
+    this.runElem(enc, 1, F2 * T * c2, 0, 0, bH1, bH1, bE2);
+    this.runRes2dBlock(enc, "clone.ref2d.enc2", F2, T, c2, bE2, bCSpk, bH1, bH2, bCol, bStats, bFilm);
+
+    this.runConv2dRectQ8(enc, "clone.ref2d.down2", F2, T, c2, c3, 2, 4, 3, 1, 1, bE2, bCol, bH1);
+    this.runElem(enc, 1, F3 * T * c3, 0, 0, bH1, bH1, bE3);
+    this.runRes2dBlock(enc, "clone.ref2d.enc3", F3, T, c3, bE3, bCSpk, bH1, bH2, bCol, bStats, bFilm);
+
+    this.runConv2dRectQ8(enc, "clone.ref2d.down3", F3, T, c3, c4, 2, 4, 3, 1, 1, bE3, bCol, bH1);
+    this.runElem(enc, 1, F4 * T * c4, 0, 0, bH1, bH1, bM);
+    this.runRes2dBlock(enc, "clone.ref2d.mid1", F4, T, c4, bM, bCSpk, bH1, bH2, bCol, bStats, bFilm);
+
+    // mid_xattn: mean over F -> [T, 96] -> CrossAttnRes -> broadcast add back onto [64, T, 96]
+    this.runRef2dOp(enc, 1, F4, F4, T, c4, 0, bM, bM, bMq);
+    this.runMhaBlock(enc, "clone.ref2d.mid_xattn", T, Mref, c4, dRef, 256, false, bMq, bRTot, bMctx, bQn, bKvn, bQ, bKv, bCtx, bProj);
+    this.runRef2dOp(enc, 2, F4, F4, T, c4, 0, bM, bMctx, bH1);
+    enc.copyBufferToBuffer(bH1, 0, bM, 0, F4 * T * c4 * 4);
+
+    this.runRes2dBlock(enc, "clone.ref2d.mid2", F4, T, c4, bM, bCSpk, bH1, bH2, bCol, bStats, bFilm);
+
+    // Decoder (reuses bE3/bE2/bE1 as d3/d2/d1 once skip concat is consumed)
+    this.runRef2dOp(enc, 0, F4, F3, T, c4, c3, bM, bE3, bCat);
+    this.runConv2dRectQ8(enc, "clone.ref2d.dec3", F3, T, c4 + c3, c3, 1, 3, 3, 1, 1, bCat, bCol, bH1);
+    this.runElem(enc, 1, F3 * T * c3, 0, 0, bH1, bH1, bE3);
+    this.runRes2dBlock(enc, "clone.ref2d.dblk3", F3, T, c3, bE3, bCSpk, bH1, bH2, bCol, bStats, bFilm);
+
+    this.runRef2dOp(enc, 0, F3, F2, T, c3, c2, bE3, bE2, bCat);
+    this.runConv2dRectQ8(enc, "clone.ref2d.dec2", F2, T, c3 + c2, c2, 1, 3, 3, 1, 1, bCat, bCol, bH1);
+    this.runElem(enc, 1, F2 * T * c2, 0, 0, bH1, bH1, bE2);
+    this.runRes2dBlock(enc, "clone.ref2d.dblk2", F2, T, c2, bE2, bCSpk, bH1, bH2, bCol, bStats, bFilm);
+
+    this.runRef2dOp(enc, 0, F2, F1, T, c2, c1, bE2, bE1, bCat);
+    this.runConv2dRectQ8(enc, "clone.ref2d.dec1", F1, T, c2 + c1, c1, 1, 3, 3, 1, 1, bCat, bCol, bH1);
+    this.runElem(enc, 1, F1 * T * c1, 0, 0, bH1, bH1, bE1);
+    this.runRes2dBlock(enc, "clone.ref2d.dblk1", F1, T, c1, bE1, bCSpk, bH1, bH2, bCol, bStats, bFilm);
+
+    this.runGroupNorm2D(enc, "clone.ref2d.out_gn", F1, T, c1, bE1, bStats, bFilm, false, true, bH1);
+    this.runConv2dRectQ8(enc, "clone.ref2d.out_conv", F1, T, c1, 5, 1, 3, 3, 1, 1, bH1, bCol, bOut5);
+
+    this.flushUniforms();
+    this.device.queue.submit([enc.finish()]);
+    const rawFT5 = await this.readBuf(bOut5, F1 * T * 5);
+
+    for (const buf of [
+      bIn7, bE1, bE2, bE3, bM, bCat, bH1, bH2, bOut5, bCol, bStats, bFilm,
+      bMq, bMctx, bQn, bKvn, bQ, bKv, bCtx, bProj,
+    ]) buf.destroy();
+    return rawFT5;
+  }
+
+  private async runWaveGlottalHead24k(yStft: Float32Array, bCSpk: GPUBufferLike): Promise<Float32Array> {
+    const L = yStft.length;
+    const tdC = this.parsed.arch.waveTdC ?? 80;
+    const dils = this.parsed.arch.waveDils ?? [1, 2, 4, 8, 16, 32];
+
+    const tdIn = new Float32Array(L * 2);
+    for (let i = 0; i < L; i++) {
+      const w = yStft[i];
+      const prev = i > 0 ? yStft[i - 1] : 0;
+      tdIn[i * 2] = w;
+      tdIn[i * 2 + 1] = w - 0.95 * prev;
+    }
+
+    const envGate = new Float32Array(L);
+    const prefixSq = new Float64Array(L + 385);
+    for (let i = 0; i < L + 384; i++) {
+      let src = i - 192;
+      if (src < 0) src = -src;
+      else if (src >= L) src = 2 * L - 2 - src;
+      if (src < 0) src = 0;
+      else if (src >= L) src = L - 1;
+      const v = yStft[src];
+      prefixSq[i + 1] = prefixSq[i] + v * v;
+    }
+    for (let i = 0; i < L; i++) {
+      const gVal = Math.sqrt((prefixSq[i + 385] - prefixSq[i]) / 385.0 + 1e-10) / 0.008;
+      envGate[i] = gVal > 1.0 ? 1.0 : gVal;
+    }
+
+    // Precompute the 6 layer speaker FiLM vectors once on GPU
+    const bFilms: GPUBufferLike[] = dils.map((_, li) => this.allocBuf(tdC * 2, `vc.wfilm.${li}`));
+    {
+      this.uniformSlot = 0;
+      const encF = this.device.createCommandEncoder({ label: "vc.waveFilms" });
+      for (let li = 0; li < dils.length; li++) {
+        this.runLinear(encF, `clone.wave.td_film.${li}`, 1, bCSpk, bFilms[li]);
+      }
+      this.flushUniforms();
+      this.device.queue.submit([encF.finish()]);
+    }
+
+    const CHUNK = 32768;
+    const MARGIN = 256;
+    const tdRawOut = new Float32Array(L);
+    const halfBits = f32Bits(0.5);
+    const invSqrtDilsBits = f32Bits(1.0 / Math.sqrt(dils.length));
+
+    for (let c0 = 0; c0 < L; c0 += CHUNK) {
+      const s0 = Math.max(0, c0 - MARGIN);
+      const s1 = Math.min(L, c0 + CHUNK + MARGIN);
+      const cLen = s1 - s0;
+
+      const bTd2 = this.allocBuf(cLen * 2, "vc.wv.in2");
+      const bCol = this.allocBuf(cLen * 14, "vc.wv.col");
+      const bHt = this.allocBuf(cLen * tdC, "vc.wv.ht");
+      const bSk = this.allocBuf(cLen * tdC, "vc.wv.sk");
+      const bU = this.allocBuf(cLen * tdC, "vc.wv.u");
+      const bFg = this.allocBuf(cLen * tdC * 2, "vc.wv.fg");
+      const bZ = this.allocBuf(cLen * tdC, "vc.wv.z");
+      const bTmp = this.allocBuf(cLen * tdC, "vc.wv.tmp");
+      const bOut1 = this.allocBuf(cLen, "vc.wv.out1");
+
+      this.device.queue.writeBuffer(bTd2, 0, tdIn.subarray(s0 * 2, s1 * 2));
+      this.device.queue.writeBuffer(bSk, 0, new Float32Array(cLen * tdC));
+
+      this.uniformSlot = 0;
+      const encT = this.device.createCommandEncoder({ label: "vc.waveHead" });
+      {
+        const uI = this.allocU(1, cLen, 2, 7, 3, 0, 0, cLen);
+        const pI = encT.beginComputePass();
+        pI.setPipeline(this.pipeIm2Col);
+        pI.setBindGroup(0, this.bgIm2Col(bTd2, bCol), [uI]);
+        dispatch1D(pI, cLen * 14);
+        pI.end();
+      }
+      this.runLinear(encT, "clone.wave.td_in", cLen, bCol, bTmp);
+      this.runElem(encT, 1, cLen * tdC, 0, 0, bTmp, bTmp, bHt);
+
+      for (let li = 0; li < dils.length; li++) {
+        const dil = dils[li];
+        const dwW = this.t(`clone.wave.td_dw.${li}.w`);
+        const dwB = this.t(`clone.wave.td_dw.${li}.b`);
+        const uD = this.allocU(cLen, tdC, 5, dil, 2 * dil, dwW.off, dwB.off, 0, 0, 0, 0, 0);
+        const pD = encT.beginComputePass();
+        pD.setPipeline(this.pipeDwPlain);
+        pD.setBindGroup(0, this.bgP32IO(bHt, bU), [uD]);
+        dispatch1D(pD, cLen * tdC);
+        pD.end();
+
+        // Speaker FiLM modulation: u = u * (1 + 0.5*tanh(gam)) + 0.5*bet
+        this.runElem(encT, 5, cLen * tdC, tdC, 0, bU, bFilms[li], bTmp);
+        this.runLinear(encT, `clone.wave.td_fg.${li}`, cLen, bTmp, bFg);
+        this.runElem(encT, 3, cLen * tdC, tdC, 0, bFg, bFg, bZ);
+        this.runLinear(encT, `clone.wave.td_res.${li}`, cLen, bZ, bTmp);
+        this.runElem(encT, 2, cLen * tdC, 0, 0, bHt, bTmp, bU, 0, 0, 0, halfBits);
+        encT.copyBufferToBuffer(bU, 0, bHt, 0, cLen * tdC * 4);
+
+        this.runLinear(encT, `clone.wave.td_sk.${li}`, cLen, bZ, bTmp);
+        this.runElem(encT, 2, cLen * tdC, 0, 0, bSk, bTmp, bU, 0, 0, 0, ONE_F32_BITS);
+        encT.copyBufferToBuffer(bU, 0, bSk, 0, cLen * tdC * 4);
+      }
+
+      this.runElem(encT, 10, cLen * tdC, 0, 0, bSk, bSk, bU, 0, 0, 0, invSqrtDilsBits);
+      this.runLinear(encT, "clone.wave.td_o1", cLen, bU, bTmp);
+      this.runElem(encT, 1, cLen * tdC, 0, 0, bTmp, bTmp, bU);
+      this.runLinear(encT, "clone.wave.td_o2", cLen, bU, bOut1);
+
+      this.flushUniforms();
+      this.device.queue.submit([encT.finish()]);
+      const chunkOut = await this.readBuf(bOut1, cLen);
+      for (const buf of [bTd2, bCol, bHt, bSk, bU, bFg, bZ, bTmp, bOut1]) buf.destroy();
+
+      const validStart = c0 - s0;
+      const validLen = Math.min(CHUNK, L - c0);
+      tdRawOut.set(chunkOut.subarray(validStart, validStart + validLen), c0);
+    }
+
+    for (const bf of bFilms) bf.destroy();
+
+    const out = new Float32Array(L);
+    const inv022 = 1.0 / 0.22;
+    for (let i = 0; i < L; i++) {
+      out[i] = yStft[i] + envGate[i] * (0.22 * Math.tanh(tdRawOut[i] * inv022));
     }
     return out;
   }
