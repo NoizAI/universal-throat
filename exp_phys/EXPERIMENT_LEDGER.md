@@ -80,3 +80,18 @@ Hard Red Lines: `disable_cavity: true`, ZERO neural networks at or after phonati
   - `RouteA_Iter4_v5`: `UV2=2.940` (`M=3.035, F=2.845`), `WER=5.94%` (`-4.08 pp` vs B0; `M=6.56%, F=5.28%`), `sfm=0.0694`, `z_gan=-0.317`, `abs=0.430`, `hf_mrd48=2.10`, `ctc=1.276`.
   - `RouteA_Iter5_turbo`: `UV2=2.917` (`M=3.092, F=2.742`), `WER=5.94%` (`-4.08 pp` vs B0; `M=6.23%, F=5.63%`), `sfm=0.0755`, `z_gan=-0.429`, `abs=0.397`, `hf_mrd48=1.32`, `ctc=1.270`.
 - **Next Action**: Commit Phase 0 cleanly and launch **Phase 1 `GlottisV6`** implementation via Codex (`max`).
+
+### 2026-12-25 19:37 UTC — Phase 1 `GlottisV6` Built, Verified & 10D-Calibrated on `dev48` (`RouteA_v6_p1`)
+- **Engine (`chimera_v6_p1`)**: 4 files (`glottis.rs`, `network.rs`, `human_voice.rs`, `render.rs`), 5 new JSON knobs (`glottisV6`, `v6Perturb`, `v6SliceAsym`, `v6OqCap`, `v6AspDiss`). Separated area decomposition ($A_{\text{gap}}$ independent of `cycle_amp` shimmer, zero cycle-boundary step), exact $C^1$ wrap taper, realized-period ms-to-phase conversion, pressure/$d\Delta P/dt$-conditioned 4-state motor process, smooth asymptotic OQ ceiling (`v6OqCap`), and dissipation-coupled dual-band aspiration (`v6AspDiss`).
+- **Verification**: Full workspace tests PASSED (`chimera --lib 55/55` incl. 9 new V6 tests, `denormals 18/18`, `engine 7/7`, `golden_creatures 5/5`, `golden_voice 1/1`, `chimera-plugin --test core_alloc` 0B heap alloc, `chimera-cli 19/19 + 14/14`). Bit-identical parity vs `chimera_v5_fast` (`glottisV6=0`, `dev16`): **`max_abs_diff = 0.000e+00`**.
+- **Leave-One-Out Ablation (`dev48`, overlaid on `RouteA_Iter5_turbo`)**:
+  - `iter5_legacy`: `UV2=2.916 (M=3.091, F=2.740)`, `WER=5.94%`, `z_gan=-0.429 (M=-0.524, F=-0.334)`
+  - `v6_clean_only` (area decoupling + $C^1$ + realized period): **`UV2=3.030 (M=3.067, F=2.993)`**, `WER=6.45% (F=5.63%)`, `z_gan=-0.392`
+  - `v6_no_perturb` (+ `v6AspDiss=1.0`, `v6OqCap=0.80`): **`UV2=3.055 (M=3.117, F=2.992)`**, `WER=6.96%`, **`z_gan=-0.342 (M=-0.490, F=-0.194!)`**
+  - `v6_no_aspdiss`: `WER` worsened `7.64% → 8.32%` (`M=9.18%`), confirming `v6AspDiss` strictly helps.
+- **10D Targeted Calibration (`exp_phys/calibrate_glottis_v6.py`, 76 evals/body, 2×3090, `exp_phys/configs/route_a_v6_p1.json`)**:
+  - **Male**: `UV2=3.083`, **`WER=6.23%`**, `sfm=0.0915`, **`z_gan=-0.504`** (`+0.020` vs `Iter5`), `hf_mrd48=1.34`.
+  - **Female**: **`UV2=2.985` (`+0.243` vs `Iter5`!)**, **`WER=5.28%` (`-0.35 pp` vs `Iter5`, `-5.99 pp` vs `B0`!)**, `sfm=0.0558`, **`z_gan=-0.222` (`+0.112` vs `Iter5`!)**, `hf_mrd48=1.28`.
+  - **Pooled `dev48`**: **`UV2=3.034` (`+0.117` vs `Iter5`, `+0.273` vs `B0`)**, **`WER=5.77%` (34/589, best pure-physics `dev48` WER!)**, **`z_gan=-0.363`**, **`hf_mrd48=1.31`**.
+  - **Diagnostic note**: Both bodies pushed `v6Perturb → 0.0` & `v6SliceAsym → 0.0` under `WER/UV2/disc_v4`, and Female `500–800 Hz` excess remains `+4.6 dB` (phase 2 vocal-tract physics).
+- **Next Action**: Commit Phase 1, run **AB+BA dual-order 16-clip `dev48` blind screen** (`RouteA_v6_p1 vs RouteA_Iter5_turbo`), and in parallel launch Codex `max` for **Phase 2 (`v6DualArea`, `v6JetContinuous`, `v6RadAlign`)**.

@@ -13,7 +13,7 @@ use crate::control::articulators::ArticulatorBank;
 use crate::control::score::{Blended, ControlKey, Gesture, GestureScore, Label, N_CONTROL};
 use crate::math::{PI, clamp, cos, exp, js_max, js_min, js_sign, js_trunc_i32, pow, sin, smoothstep, sqrt, tanh};
 use crate::physics::{CM_H2O, WALL_CHEEK, WallParams};
-use crate::sources::glottis::DEFAULT_VOICE_POLE_HZ;
+use crate::sources::glottis::{DEFAULT_GLOTTIS, DEFAULT_VOICE_POLE_HZ};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -753,8 +753,8 @@ fn shape_spoken_closure(source: VoiceSource, open_phase: f64, oq_offset: f64, sl
     (sharp, skew, oq)
 }
 
-/// Pure-physical spoken-English v2 micro-dynamics & acoustic tuning knobs (default = zero/legacy).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// Pure-physical spoken-English v2 micro-dynamics & acoustic tuning knobs (default = legacy).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SpokenV2Tuning {
     /// Protects voiced obstruents & CV onsets from OQ/zipper softening (`0.0..1.0`).
@@ -821,6 +821,56 @@ pub struct SpokenV2Tuning {
     pub artic_stable: f64,
     /// V5: Gate independent ports when adjacent non-fixed node is closed (`>0.5` = on).
     pub closed_port_fix: f64,
+    /// Enable the V6 physical glottis above 0.5. The four controls below are dormant otherwise.
+    pub glottis_v6: f64,
+    pub v6_perturb: f64,
+    pub v6_slice_asym: f64,
+    pub v6_oq_cap: f64,
+    pub v6_asp_diss: f64,
+}
+
+impl Default for SpokenV2Tuning {
+    fn default() -> Self {
+        Self {
+            obstruent_protect: 0.0,
+            male_down_slope: 0.0,
+            high_f0_smooth: 0.0,
+            high_f0_larynx: 0.0,
+            syll_asym_dyn: 0.0,
+            prop_hp_hz: 0.0,
+            prop_mid_hz: 0.0,
+            prop_mid_db: None,
+            prop_wet: None,
+            prop_velvet: 0.0,
+            wall_rad_hp_hz: 0.0,
+            thermal_lo_scale: 0.0,
+            thermal_lo_hz: 0.0,
+            ventricle_area: 0.0,
+            sublingual_area: 0.0,
+            buccal_area: 0.0,
+            alv_boost_scale: 0.0,
+            lip_rad_fix: 0.0,
+            src_drift_fix: 0.0,
+            visc_hi_scale: 0.0,
+            visc_hi_hz: 0.0,
+            closure_rebound: 0.0,
+            jet_vortex: 0.0,
+            mod0_b2_scale: None,
+            mod0_b3_scale: None,
+            hf_air_hz: None,
+            female_contact_widen: None,
+            epilarynx_fix: 0.0,
+            vot_fix: 0.0,
+            final_burst_fix: 0.0,
+            artic_stable: 0.0,
+            closed_port_fix: 0.0,
+            glottis_v6: 0.0,
+            v6_perturb: DEFAULT_GLOTTIS.v6_perturb,
+            v6_slice_asym: DEFAULT_GLOTTIS.v6_slice_asym,
+            v6_oq_cap: DEFAULT_GLOTTIS.v6_oq_cap,
+            v6_asp_diss: 1.0,
+        }
+    }
 }
 
 /// Closure and skew of the area pulse. The closure steepens only above the speaking effort:
@@ -1521,9 +1571,20 @@ impl HumanVoice {
         self.telemetry = on;
     }
 
+    fn apply_v6_tuning(&mut self) {
+        let t = &self.v2_tuning;
+        let gp = &mut self.glottis.params;
+        gp.glottis_v6 = t.glottis_v6 > 0.5;
+        gp.v6_perturb = clamp(t.v6_perturb, 0.0, 2.0);
+        gp.v6_slice_asym = clamp(t.v6_slice_asym, 0.0, 1.5);
+        gp.v6_oq_cap = clamp(t.v6_oq_cap, 0.65, 0.88);
+        self.airway.net.set_v6_asp_diss(if gp.glottis_v6 { t.v6_asp_diss } else { 0.0 });
+    }
+
     /// Apply spoken-English v2 physics & micro-dynamics tuning overrides without allocating.
     pub fn set_v2_tuning(&mut self, t: SpokenV2Tuning) {
         self.v2_tuning = t;
+        self.apply_v6_tuning();
         self.glottis.params.obstruent_protect = clamp(t.obstruent_protect, 0.0, 1.0);
         self.glottis.params.high_f0_smooth = clamp(t.high_f0_smooth, 0.0, 1.0);
         self.glottis.params.syll_asym_dyn = clamp(t.syll_asym_dyn, -0.5, 0.5);
@@ -1675,6 +1736,7 @@ impl HumanVoice {
             self.fold_open_phase_bias = 0.0;
             self.sonorant_shade_scale = 1.0;
             self.v2_tuning = SpokenV2Tuning::default();
+            self.apply_v6_tuning();
             self.glottis.params.obstruent_protect = 0.0;
             self.glottis.params.high_f0_smooth = 0.0;
             self.glottis.params.syll_asym_dyn = 0.0;

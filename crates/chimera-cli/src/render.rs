@@ -35,6 +35,7 @@ use chimera::phonetics::turkish;
 use chimera::phonetics::{Plan, Syllable};
 use chimera::voice::human_voice::{HumanVoice, SCOPE_POINTS, SourcePatch, SpokenV2Tuning, VoiceTelemetry};
 use chimera::voice::profile::{Emotion, VoiceProfile};
+use serde::Deserialize;
 use std::io::Read;
 use std::time::Instant;
 
@@ -449,6 +450,7 @@ const READING_RATE: f64 = 1.06;
 /// and `teethRadExp` are not fields: applying them again would scale the noise a second time.
 const PLAN_STYLE: [&str; 18] = ["rate", "accent", "vowelSpace", "overlap", "vot", "vowelBack", "durScale", "articSpeed", "phoneLen", "phoneShift", "phoneOverlap", "vowelFinal", "vowelUnstressed", "vowelCoda", "zOpenDelay", "vOpenDelay", "sSonorantHold", "wAfterSLate"];
 const VOICE_STYLE: [&str; 13] = ["f0Scale", "pressure", "tension", "breathiness", "brightness", "roughness", "noiseGlottis", "noiseConstriction", "noiseTeeth", "loss", "epilarynx", "teethScaleK", "glottisScaleK"];
+const V6_STYLE: [&str; 5] = ["glottisV6", "v6Perturb", "v6SliceAsym", "v6OqCap", "v6AspDiss"];
 const AIRWAY_NOW: [&str; 4] = ["noiseScaleK", "noLatTeeth", "noLatConstr", "teethRadExp"];
 
 fn style_env() -> Result<serde_json::Map<String, serde_json::Value>, String> {
@@ -458,7 +460,9 @@ fn style_env() -> Result<serde_json::Map<String, serde_json::Value>, String> {
     if let Some(k) = over.keys().find(|k| AIRWAY_NOW.contains(&k.as_str())) {
         return Err(format!("CHIMERA_SPEECH_STYLE: {k} is the airway now"));
     }
-    if let Some(k) = over.keys().find(|k| !PLAN_STYLE.contains(&k.as_str()) && !VOICE_STYLE.contains(&k.as_str())) {
+    if let Some(k) = over.keys().find(|k| {
+        !PLAN_STYLE.contains(&k.as_str()) && !VOICE_STYLE.contains(&k.as_str()) && !V6_STYLE.contains(&k.as_str())
+    }) {
         return Err(format!("CHIMERA_SPEECH_STYLE: unknown field {k}"));
     }
     for shift in over.get("phoneShift").and_then(|m| m.as_object()).into_iter().flat_map(|m| m.values()) {
@@ -482,7 +486,12 @@ fn speech_style(o: PlanOptions) -> Result<PlanOptions, String> {
 
 /// The voice half of the style: source patch, turbulence gains, and English speech's resting
 /// epilarynx (0.8, experiment 127: PER 0.1739 → 0.1529).
-fn voice_style(voice: &mut HumanVoice, f0: f64, english_speech: bool) -> Result<f64, String> {
+fn voice_style(
+    voice: &mut HumanVoice,
+    f0: f64,
+    english_speech: bool,
+    job_v2: Option<&serde_json::Value>,
+) -> Result<(f64, Option<SpokenV2Tuning>), String> {
     let over = style_env()?;
     let num = |k: &str| over.get(k).and_then(|x| x.as_f64());
     let f0 = f0 * num("f0Scale").unwrap_or(1.0);
@@ -517,7 +526,18 @@ fn voice_style(voice: &mut HumanVoice, f0: f64, english_speech: bool) -> Result<
         voice.airway.apply(&x, 0.0);
         voice.airway.net.snap_to_targets();
     }
-    Ok(f0)
+    // The evaluation harness selects v2_male/v2_female and sends the selected object as v2.
+    // Read the same camelCase fields from the CLI speech style when no job override is present.
+    let tuning = if let Some(v) = job_v2.filter(|v| !v.is_null()) {
+        Some(SpokenV2Tuning::deserialize(v).map_err(|e| format!("v2: {e}"))?)
+    } else if over.contains_key("glottisV6") {
+        let t: SpokenV2Tuning = serde_json::from_value(serde_json::Value::Object(over))
+            .map_err(|e| format!("CHIMERA_SPEECH_STYLE: {e}"))?;
+        (t.glottis_v6 > 0.5).then_some(t)
+    } else {
+        None
+    };
+    Ok((f0, tuning))
 }
 
 /// The f0 `render text` speaks at in each body.
@@ -672,7 +692,7 @@ fn say_phrases_with_profile(
     profile: Option<&VoiceProfile>,
     align: Option<&AlignOverride>,
 ) -> Result<Spoken, String> {
-    say_phrases_with_profile_and_conformer(phrases, body_mix_in, english_speech, profile, align, None)
+    say_phrases_with_profile_and_conformer(phrases, body_mix_in, english_speech, profile, align, None, None)
 }
 
 fn say_phrases_with_profile_and_conformer(
@@ -682,6 +702,7 @@ fn say_phrases_with_profile_and_conformer(
     profile_in: Option<&VoiceProfile>,
     align: Option<&AlignOverride>,
     conformer: Option<&ConformerModel>,
+    job: Option<&serde_json::Value>,
 ) -> Result<Spoken, String> {
     let emo_int = align.and_then(|a| a.emotion_intensity).unwrap_or(1.0);
     let resolved_prof = resolve_emotion_profile(profile_in, align.and_then(|a| a.emotion), emo_int, body_mix_in);
@@ -712,13 +733,17 @@ fn say_phrases_with_profile_and_conformer(
     // The profile (or the constructor, for Turkish and Finnish). A style still overrides
     // breathiness, epilarynx and the noise multipliers afterwards. Singing does not come through here.
     voice.set_spoken_english(spoken_voice);
-    let f0 = voice_style(&mut voice, base_f0, spoken_voice)?;
-    let use_cavity = english_speech && spoken_voice;
+    let (f0, tuning) = voice_style(&mut voice, base_f0, spoken_voice, job.and_then(|j| j.get("v2")))?;
+    let disable_cavity = job.and_then(|j| j.get("disable_cavity")).and_then(|v| v.as_bool()).unwrap_or(false);
+    let use_cavity = english_speech && spoken_voice && !disable_cavity && !tuning.is_some_and(|t| t.glottis_v6 > 0.5);
     if use_cavity {
         voice.set_cavity_weights(conformer.and_then(|c| c.cavity()));
     }
     if let Some(prof) = profile {
         voice.apply_voice_profile(prof);
+    }
+    if let Some(v2) = tuning {
+        voice.set_v2_tuning(v2);
     }
     let mut inputs: Vec<PhraseInput> = phrases
         .iter()
@@ -816,15 +841,17 @@ fn say_phrases_with_profile_and_conformer(
     let total = js_round(FS * (plan.end + tail + cav_lat_s)) as usize;
     let mut out = vec![0f32; total];
     render_blocks(&mut voice, &mut out);
-    if let Some(nc) = voice.process_noncausal_phrase(&out, 0.0, 1234) {
-        out = nc;
+    if use_cavity {
+        if let Some(nc) = voice.process_noncausal_phrase(&out, 0.0, 1234) {
+            out = nc;
+        }
     }
     Ok(Spoken { out, plan, shown: shown.join(" | ") })
 }
 
 /// A list of sentences in one process.
 /// `render texts <jobs.json> <outdir> [--phones] [--jobs n] [--profile file.json|preset:name]`.
-/// Jobs accept `{"stem","text","body"?,"profile"?,"f0_hz"?,"rate"?,"accent"?,"t0"?,"tail"?,"f0_track"?,"seg_durs"?}`.
+/// Jobs accept `{"stem","text","body"?,"profile"?,"v2"?,"disable_cavity"?,"f0_hz"?,"rate"?,"accent"?,"t0"?,"tail"?,"f0_track"?,"seg_durs"?}`.
 pub fn texts(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let jobs_path = arg(a, 0, "");
     let out_dir = arg(a, 1, "out/texts");
@@ -968,6 +995,7 @@ pub fn texts(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                         job_profile.as_ref(),
                         has_align.then_some(&align),
                         conformer.as_ref().as_ref(),
+                        Some(job),
                     );
                     match res {
                         Ok(s) => {
@@ -1587,10 +1615,13 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                 let mut voice = HumanVoice::new(fs_out, b, os);
                                 voice.set_telemetry(false);
                                 voice.set_spoken_english(spoken_voice);
-                                if let Err(e) = voice_style(&mut voice, base_f0, spoken_voice) {
-                                    errors.lock().unwrap().push(format!("{stem}: {e}"));
-                                    continue;
-                                }
+                                let (_, job_v2) = match voice_style(&mut voice, base_f0, spoken_voice, job.get("v2")) {
+                                    Ok(style) => style,
+                                    Err(e) => {
+                                        errors.lock().unwrap().push(format!("{stem}: {e}"));
+                                        continue;
+                                    }
+                                };
                                 let job_cavity_lang = {
                                     let jl = parse_cavity_lang_val(job.get("cavity_lang"));
                                     if jl > 0 { jl } else { req_cavity_lang }
@@ -1600,6 +1631,7 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                 let use_cavity = (cached.english_speech || enable_cavity || cjk_ready)
                                     && spoken_voice
                                     && !disable_cavity
+                                    && !job_v2.is_some_and(|t| t.glottis_v6 > 0.5)
                                     && (job_cavity_lang == 0 || cjk_ready);
                                 if use_cavity {
                                     voice.set_cavity_lang(job_cavity_lang);
@@ -1617,9 +1649,6 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                 if let Some(prof) = job_profile.as_ref() {
                                     voice.apply_voice_profile(prof);
                                 }
-                                let job_v2: Option<SpokenV2Tuning> = job
-                                    .get("v2")
-                                    .and_then(|v| serde_json::from_value::<SpokenV2Tuning>(v.clone()).ok());
                                 if let Some(v2) = job_v2 {
                                     voice.set_v2_tuning(v2);
                                 }
@@ -1804,8 +1833,10 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                 let total = js_round(fs_out * (plan_ref.end + cached.tail + cav_lat_s)) as usize;
                                 let mut buf = vec![0f32; total];
                                 render_blocks(&mut voice, &mut buf);
-                                if let Some(nc) = voice.process_noncausal_phrase(&buf, 0.0, 1234) {
-                                    buf = nc;
+                                if use_cavity {
+                                    if let Some(nc) = voice.process_noncausal_phrase(&buf, 0.0, 1234) {
+                                        buf = nc;
+                                    }
                                 }
                                 let file = format!("{out_dir}/{stem}.wav");
                                 if let Err(e) = crate::wav::write(&file, &buf, fs_out as u32, use_float).map_err(|e| format!("{file}: {e}")) {

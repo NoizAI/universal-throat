@@ -442,6 +442,11 @@ pub struct AirwayNetwork {
     sheen_rng: Rng,
     /// Optional sub-2 kHz flow-modulated open-phase glottal jet aspiration (0 = off, bit-identical).
     asp_low_gain: f64,
+    /// Shared V6 aspiration envelope, in units of sqrt(glottal pressure drop × flow).
+    v6_asp_diss: f64,
+    asp_diss_env: f64,
+    asp_diss_att_coef: f64,
+    asp_diss_rel_coef: f64,
     asp_hp: f64,
     asp_lp1: f64,
     asp_lp2: f64,
@@ -641,6 +646,10 @@ impl AirwayNetwork {
             sheen_hp_coef: 0.0,
             sheen_rng: Rng::new(0x5eed_2342),
             asp_low_gain: 0.0,
+            v6_asp_diss: 0.0,
+            asp_diss_env: 0.0,
+            asp_diss_att_coef: 1.0 - exp(-1.0 / (0.0003 * fs)),
+            asp_diss_rel_coef: 1.0 - exp(-1.0 / (0.004 * fs)),
             asp_hp: 0.0,
             asp_lp1: 0.0,
             asp_lp2: 0.0,
@@ -730,6 +739,9 @@ impl AirwayNetwork {
     pub fn set_sheen_open_gain(&mut self, gain: f64) {
         let g = js_max(0.0, gain);
         self.sheen_open_gain = g;
+        if g == 0.0 && self.asp_low_gain == 0.0 {
+            self.asp_diss_env = 0.0;
+        }
         if !(self.sheen_gain > 0.0 || g > 0.0) {
             self.sheen_hp = 0.0;
             self.sheen_lp1 = 0.0;
@@ -759,9 +771,20 @@ impl AirwayNetwork {
         let g = js_max(0.0, gain);
         self.asp_low_gain = g;
         if !(g > 0.0) {
+            if self.sheen_open_gain == 0.0 {
+                self.asp_diss_env = 0.0;
+            }
             self.asp_hp = 0.0;
             self.asp_lp1 = 0.0;
             self.asp_lp2 = 0.0;
+        }
+    }
+
+    /// Blend the two open-phase bands toward a common glottal dissipation gate.
+    pub fn set_v6_asp_diss(&mut self, blend: f64) {
+        self.v6_asp_diss = clamp(blend, 0.0, 1.5);
+        if self.v6_asp_diss == 0.0 {
+            self.asp_diss_env = 0.0;
         }
     }
 
@@ -1636,7 +1659,10 @@ impl AirwayNetwork {
         let per_branch = [&self.u, &self.mom, &self.visc_hi_u, &self.rad_ul, &self.rad_u];
         let arrays = per_node.iter().chain(per_branch.iter()).map(|a| a.iter().filter(|x| is_denormal(**x)).count()).sum::<usize>();
         let noise = self.noise.iter().map(|s| [s.hp, s.lp1, s.lp2, s.lp3, s.lp4, s.vortex_env, s.level].iter().filter(|x| is_denormal(**x)).count()).sum::<usize>();
-        let sheen = [self.sheen_hp, self.sheen_lp1, self.sheen_lp2, self.sheen_lp3, self.sheen_lp4, self.sheen_vortex_env, self.asp_hp, self.asp_lp1, self.asp_lp2].iter().filter(|x| is_denormal(**x)).count();
+        let sheen = [
+            self.sheen_hp, self.sheen_lp1, self.sheen_lp2, self.sheen_lp3, self.sheen_lp4,
+            self.sheen_vortex_env, self.asp_diss_env, self.asp_hp, self.asp_lp1, self.asp_lp2,
+        ].iter().filter(|x| is_denormal(**x)).count();
         let rlc_d: usize = (0..3)
             .map(|s| {
                 self.rlc_v[s].iter().filter(|x| is_denormal(**x)).count()
@@ -1696,6 +1722,7 @@ impl AirwayNetwork {
         tiny(&mut self.sheen_lp3);
         tiny(&mut self.sheen_lp4);
         tiny(&mut self.sheen_vortex_env);
+        tiny(&mut self.asp_diss_env);
         tiny(&mut self.asp_hp);
         tiny(&mut self.asp_lp1);
         tiny(&mut self.asp_lp2);
@@ -1750,6 +1777,7 @@ impl AirwayNetwork {
         self.mom.fill(0.0);
         self.visc_hi_u.fill(0.0);
         self.sheen_vortex_env = 0.0;
+        self.asp_diss_env = 0.0;
         for s in self.noise.iter_mut() {
             s.vortex_env = 0.0;
         }
@@ -2383,6 +2411,23 @@ impl AirwayNetwork {
         out
     }
 
+    /// Advance once per sample, even when both aspiration bands are active.
+    #[inline]
+    fn aspiration_gate(&mut self, sqrt_diss: f64, legacy: f64) -> f64 {
+        let target = clamp(sqrt_diss, 0.0, 1.6 * 1400.0);
+        let coef = if target > self.asp_diss_env { self.asp_diss_att_coef } else { self.asp_diss_rel_coef };
+        self.asp_diss_env += coef * (target - self.asp_diss_env);
+        let diss_gate = smoothstep(0.12, 0.95, self.asp_diss_env / 1400.0);
+        let mixed = legacy + self.v6_asp_diss * (diss_gate - legacy);
+        // Above unity the blend extrapolates. Keep the gate nonnegative and ease toward 1.4.
+        if mixed > 1.0 {
+            let excess = mixed - 1.0;
+            1.0 + 0.4 * excess / (0.4 + excess)
+        } else {
+            js_max(0.0, mixed)
+        }
+    }
+
     /// Mid-band noise on the epilarynx. Spoken jet noise follows the flow,
     /// while the legacy source favours the closed phase. Its own generator
     /// leaves the turbulence sequence unchanged at zero gain.
@@ -2395,7 +2440,29 @@ impl AirwayNetwork {
         let glottis = self.sheen_glottis as usize;
         let area = if self.flanagan_rad_out { self.branch_area[glottis] } else { self.port_area[glottis] };
         let scale = self.sqrt_fs_96k;
-        if self.sheen_gain > 0.0 || self.sheen_open_gain > 0.0 {
+        let sheen = self.sheen_gain > 0.0 || self.sheen_open_gain > 0.0;
+        let aspiration = self.sheen_open_gain > 0.0 || self.asp_low_gain > 0.0;
+        let use_diss = aspiration && self.v6_asp_diss > 0.0;
+        let sqrt_diss = if use_diss || (sheen && self.jet_vortex > 0.0) {
+            let dp_g = self.p[self.b_a[glottis]] - self.p[self.b_b[glottis]];
+            let p_diss = js_max(0.0, dp_g * self.u[glottis]);
+            sqrt(p_diss)
+        } else {
+            0.0
+        };
+        let (open, flow_w) = if aspiration {
+            let open = smoothstep(0.008, 0.055, area);
+            let flow_w = smoothstep(15.0, 140.0, self.u[glottis].abs());
+            if use_diss {
+                (self.aspiration_gate(sqrt_diss, open * flow_w), 1.0)
+            } else {
+                // Keep gain * open * flow_w left-associated on the legacy path.
+                (open, flow_w)
+            }
+        } else {
+            (0.0, 0.0)
+        };
+        if sheen {
             let mut gate = if self.flanagan_rad_out {
                 // Physical pitch-synchronous glottal-jet shear aspiration (Re^2 ∝ (|U|/√A)^2):
                 // peaks during high-velocity open & closing phases instead of filling the closed-phase valley.
@@ -2409,9 +2476,7 @@ impl AirwayNetwork {
                 0.20 + 0.80 * closed
             };
             if self.jet_vortex > 0.0 {
-                let dp_g = self.p[self.b_a[glottis]] - self.p[self.b_b[glottis]];
-                let p_diss = js_max(0.0, dp_g * self.u[glottis]);
-                let p_gate = smoothstep(250.0, 1600.0, sqrt(p_diss));
+                let p_gate = smoothstep(250.0, 1600.0, sqrt_diss);
                 let target_g = 0.04 + 1.30 * p_gate * p_gate;
                 let coef = if target_g > self.sheen_vortex_env { self.jet_att_coef } else { self.jet_rel_coef };
                 self.sheen_vortex_env += coef * (target_g - self.sheen_vortex_env);
@@ -2433,8 +2498,6 @@ impl AirwayNetwork {
                 self.sheen_lp2
             };
             if self.sheen_open_gain > 0.0 {
-                let open = smoothstep(0.008, 0.055, area);
-                let flow_w = smoothstep(15.0, 140.0, self.u[glottis].abs());
                 let amp = self.sheen_gain * gate + self.sheen_open_gain * open * flow_w;
                 self.psrc[self.sheen_fwd as usize] += amp * scale * sheen_filt;
             } else {
@@ -2442,9 +2505,6 @@ impl AirwayNetwork {
             }
         }
         if self.asp_low_gain > 0.0 {
-            let open = smoothstep(0.008, 0.055, area);
-            let u_abs = self.u[glottis].abs();
-            let flow_w = smoothstep(15.0, 140.0, u_abs);
             let w = self.asp_rng.bipolar() * 1.732;
             self.asp_hp += (1.0 - self.asp_hp_coef) * (w - self.asp_hp);
             let hp_out = w - self.asp_hp;
@@ -2609,6 +2669,7 @@ impl AirwayNetwork {
         self.l_prev.fill(0.0);
         self.visc_hi_u.fill(0.0);
         self.sheen_vortex_env = 0.0;
+        self.asp_diss_env = 0.0;
         self.sheen_hp = 0.0;
         self.sheen_lp1 = 0.0;
         self.sheen_lp2 = 0.0;
@@ -2650,7 +2711,77 @@ impl AirwayNetwork {
 
 #[cfg(test)]
 mod tests {
-    use crate::voice::human_voice::HumanVoice;
+    use crate::voice::human_voice::{HumanVoice, SpokenV2Tuning};
+
+    #[test]
+    fn v6_json_defaults_clamp_and_clear() {
+        let defaults: SpokenV2Tuning = serde_json::from_str("{}").unwrap();
+        assert_eq!(defaults, SpokenV2Tuning::default());
+        assert_eq!(defaults.glottis_v6, 0.0);
+        assert_eq!(
+            (defaults.v6_perturb, defaults.v6_slice_asym, defaults.v6_oq_cap, defaults.v6_asp_diss),
+            (1.0, 0.6, 0.80, 1.0),
+        );
+        let mut voice = HumanVoice::with_defaults(48_000.0);
+        voice.set_spoken_english(true);
+        let mut t: SpokenV2Tuning = serde_json::from_str(
+            r#"{"glottisV6":1, "v6Perturb":3, "v6SliceAsym":-1, "v6OqCap":0.99, "v6AspDiss":2}"#,
+        ).unwrap();
+        voice.set_v2_tuning(t);
+        let p = voice.glottis.params;
+        assert!(p.glottis_v6);
+        assert_eq!((p.v6_perturb, p.v6_slice_asym, p.v6_oq_cap), (2.0, 0.0, 0.88));
+        assert_eq!(voice.airway.net.v6_asp_diss, 1.5);
+        t.glottis_v6 = 0.5;
+        voice.set_v2_tuning(t);
+        assert!(!voice.glottis.params.glottis_v6);
+        assert_eq!(voice.airway.net.v6_asp_diss, 0.0);
+        voice.set_v2_tuning(serde_json::from_str(r#"{"glottisV6":1}"#).unwrap());
+        assert_eq!(voice.airway.net.v6_asp_diss, 1.0);
+        voice.set_spoken_english(false);
+        let p = voice.glottis.params;
+        assert!(!p.glottis_v6);
+        assert_eq!((p.v6_perturb, p.v6_slice_asym, p.v6_oq_cap), (1.0, 0.6, 0.80));
+        assert_eq!(voice.airway.net.v6_asp_diss, 0.0);
+    }
+
+    #[test]
+    fn v6_aspiration_shares_one_envelope_across_bands() {
+        let mut voice = HumanVoice::with_defaults(48_000.0);
+        voice.set_spoken_english(true);
+        let port = voice.airway.glottis_port;
+        for (high, low) in [(1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+            let mut net = voice.airway.net.clone();
+            net.set_sheen_gain(0.0);
+            net.set_sheen_open_gain(high);
+            net.set_open_asp_low_gain(low);
+            net.set_v6_asp_diss(1.0);
+            let (a, b) = (net.b_a[port], net.b_b[port]);
+            let fwd = net.sheen_fwd as usize;
+            net.branch_area[port] = 0.1;
+            net.port_area[port] = 0.1;
+            net.u[port] = 225.0;
+            net.p[a] = -10_000.0;
+            net.p[b] = 0.0;
+            net.psrc[fwd] = 0.0;
+            net.inject_sheen();
+            assert_eq!(net.asp_diss_env, 0.0);
+            assert_eq!(net.psrc[fwd], 0.0);
+            net.p[a] = 10_000.0;
+            net.inject_sheen();
+            assert_eq!(net.asp_diss_env, net.asp_diss_att_coef * 1500.0);
+            for _ in 0..128 {
+                net.inject_sheen();
+            }
+            assert!(net.psrc[fwd].abs() > 0.0);
+            let peak = net.asp_diss_env;
+            net.u[port] = 0.0;
+            net.inject_sheen();
+            assert!((net.asp_diss_env - peak * (1.0 - net.asp_diss_rel_coef)).abs() < 1e-10);
+            net.reset();
+            assert_eq!(net.asp_diss_env, 0.0);
+        }
+    }
 
     #[test]
     fn jet_aspiration_uses_the_aperture_that_produced_the_flow() {
