@@ -54,6 +54,12 @@ ARM_META = {
         "color": "#3b82f6",
         "note": "disable_cavity=true · Track 9b/10a (修复 Epilarynx/RLC/13.5kHz 低通/闭口守恒/高 OQ 反弹 + 48kHz hf48 监督 + UTMOSv2 底线)",
     },
+    "RouteA_Iter5_turbo": {
+        "label": "RouteA Iter5-TuRBO (Pure FDTD)",
+        "badge": "100% 纯物理 · chimera_v5_fast TuRBO-Blocks + AbS/EnCodec-48k/Phone/CTC",
+        "color": "#14b8a6",
+        "note": "disable_cavity=true · Track 11b/12b (69D/73D 4 块 ARD-GP TuRBO + AbS/EnCodec-48k hf_mrd48/音素对齐/CTC + disc_v4；未触碰 held16 评测)",
+    },
     "RouteA_Iter2": {
         "label": "RouteA Iter2 (Pure FDTD+)",
         "badge": "100% 纯物理",

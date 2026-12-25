@@ -1,0 +1,943 @@
+{
+  "description": "Expanded Route A pure-physics benchmark (dev48 for optimization/tuning, held64 strictly untouched for generalization checks). Original panel.json (dev16+held16) remains locked for HTML gallery.",
+  "sample_rate": 48000,
+  "train_text_overlap_check": "filtered_against_gan_data_v4_train_split",
+  "dev48": [
+    {
+      "id": "d_m01_conv",
+      "split": "dev16",
+      "body": "male",
+      "cat": "conversational",
+      "text": "Every sound you hear right now comes directly from air moving through a simulated throat."
+    },
+    {
+      "id": "d_m02_sib",
+      "split": "dev16",
+      "body": "male",
+      "cat": "sibilant_dense",
+      "text": "Six shy swans slid swiftly past the misty shore while sea shells shimmered."
+    },
+    {
+      "id": "d_m03_stop",
+      "split": "dev16",
+      "body": "male",
+      "cat": "stops_plosives",
+      "text": "Bob packed two crisp red bags before taking the cold black cab back to camp."
+    },
+    {
+      "id": "d_m04_nas",
+      "split": "dev16",
+      "body": "male",
+      "cat": "nasals_liquids",
+      "text": "Morning rain murmured along the narrow lane, turning green lemons warm and mellow."
+    },
+    {
+      "id": "d_m05_q",
+      "split": "dev16",
+      "body": "male",
+      "cat": "question",
+      "text": "Did you really think a simple tube of moving air could sound this clear on a rainy Tuesday?"
+    },
+    {
+      "id": "d_m06_exc",
+      "split": "dev16",
+      "body": "male",
+      "cat": "exclamation",
+      "text": "Wait a second, look at how sharply that bridge lights up when the fog finally clears!"
+    },
+    {
+      "id": "d_m07_rhot",
+      "split": "dev16",
+      "body": "male",
+      "cat": "rhotics_vowels",
+      "text": "Early birds circle around the purple ridge before returning to their sturdy birch trees."
+    },
+    {
+      "id": "d_m08_prose",
+      "split": "dev16",
+      "body": "male",
+      "cat": "multi_clause",
+      "text": "When engineers model speech from physics, they trade black-box shortcuts for geometry, airflow, and honest acoustics."
+    },
+    {
+      "id": "d_f01_conv",
+      "split": "dev16",
+      "body": "female",
+      "cat": "conversational",
+      "text": "Please leave the silver kettle on the counter until the cedar smoke drifts out the window."
+    },
+    {
+      "id": "d_f02_sib",
+      "split": "dev16",
+      "body": "female",
+      "cat": "sibilant_dense",
+      "text": "She carefully sifted fresh flour through three thin sieves beside the buzzing stove."
+    },
+    {
+      "id": "d_f03_stop",
+      "split": "dev16",
+      "body": "female",
+      "cat": "stops_plosives",
+      "text": "Kate dropped a bright copper cup and quickly picked up both broken pieces from the tile."
+    },
+    {
+      "id": "d_f04_nas",
+      "split": "dev16",
+      "body": "female",
+      "cat": "nasals_liquids",
+      "text": "Long summer evenings calmly blend honey, vanilla, and warm cinnamon inside the quiet kitchen."
+    },
+    {
+      "id": "d_f05_q",
+      "split": "dev16",
+      "body": "female",
+      "cat": "question",
+      "text": "Could we reschedule the harbor meeting for Thursday afternoon so everyone can review the notes?"
+    },
+    {
+      "id": "d_f06_exc",
+      "split": "dev16",
+      "body": "female",
+      "cat": "exclamation",
+      "text": "What a brilliant melody, I honestly did not expect the violin to soar that effortlessly!"
+    },
+    {
+      "id": "d_f07_rhot",
+      "split": "dev16",
+      "body": "female",
+      "cat": "rhotics_vowels",
+      "text": "Her brother learned to carve curved wooden oars near the northern border of the lake."
+    },
+    {
+      "id": "d_f08_prose",
+      "split": "dev16",
+      "body": "female",
+      "cat": "multi_clause",
+      "text": "Even small changes in tongue height or lip rounding shift the resonant peaks that listeners use to recognize every vowel."
+    },
+    {
+      "id": "d_m09_short",
+      "split": "dev48",
+      "body": "male",
+      "cat": "short_phrase",
+      "source": "curated_short",
+      "text": "Good morning."
+    },
+    {
+      "id": "d_m10_short",
+      "split": "dev48",
+      "body": "male",
+      "cat": "short_phrase",
+      "source": "curated_short",
+      "text": "Wait right here!"
+    },
+    {
+      "id": "d_f09_short",
+      "split": "dev48",
+      "body": "female",
+      "cat": "short_phrase",
+      "source": "curated_short",
+      "text": "Come back soon."
+    },
+    {
+      "id": "d_f10_short",
+      "split": "dev48",
+      "body": "female",
+      "cat": "short_phrase",
+      "source": "curated_short",
+      "text": "Are you sure?"
+    },
+    {
+      "id": "d_m_01_ques",
+      "split": "dev48",
+      "body": "male",
+      "cat": "question",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:5105",
+      "text": "Surely some portion of the Casbah must still rise above the waves?"
+    },
+    {
+      "id": "d_m_02_excl",
+      "split": "dev48",
+      "body": "male",
+      "cat": "exclamation",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:908",
+      "text": "born but to smile and fall. Ah!"
+    },
+    {
+      "id": "d_m_03_sibi",
+      "split": "dev48",
+      "body": "male",
+      "cat": "sibilant_dense",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:8455",
+      "text": "Lieutenant Crosstrees has sealed orders, and is practically acquainted with the mechanism of the gun."
+    },
+    {
+      "id": "d_m_04_stop",
+      "split": "dev48",
+      "body": "male",
+      "cat": "stops_plosives",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:5639",
+      "text": "Apathy and disgust commonly follow satiated lust."
+    },
+    {
+      "id": "d_m_05_nasa",
+      "split": "dev48",
+      "body": "male",
+      "cat": "nasals_liquids",
+      "source": "librittsr_dev_clean",
+      "speaker": "librittsr_dev_clean:3000",
+      "text": "Fall River is a very remarkable stream."
+    },
+    {
+      "id": "d_m_06_mult",
+      "split": "dev48",
+      "body": "male",
+      "cat": "multi_clause",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:7021",
+      "text": "But you must not eat with your cap on your head, she said, and was going to take it off."
+    },
+    {
+      "id": "d_m_07_conv",
+      "split": "dev48",
+      "body": "male",
+      "cat": "conversational",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:8230",
+      "text": "When we have once described the event, the words we have used easily become habitual."
+    },
+    {
+      "id": "d_m_08_ques",
+      "split": "dev48",
+      "body": "male",
+      "cat": "question",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:8224",
+      "text": "or hath he given us any gift?"
+    },
+    {
+      "id": "d_m_09_excl",
+      "split": "dev48",
+      "body": "male",
+      "cat": "exclamation",
+      "source": "librittsr_dev_clean",
+      "speaker": "librittsr_dev_clean:6295",
+      "text": "You were at the bombardment of Fort Sumter, they tell me! It's made a mighty stir in these parts!"
+    },
+    {
+      "id": "d_m_10_sibi",
+      "split": "dev48",
+      "body": "male",
+      "cat": "sibilant_dense",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:1089",
+      "text": "He is said to have baptized as many as ten thousand idolaters in one month."
+    },
+    {
+      "id": "d_m_11_stop",
+      "split": "dev48",
+      "body": "male",
+      "cat": "stops_plosives",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:2300",
+      "text": "About that time mr Andrews and I came together."
+    },
+    {
+      "id": "d_m_12_mult",
+      "split": "dev48",
+      "body": "male",
+      "cat": "multi_clause",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:7127",
+      "text": "It is to your recommendation, I am aware, that I owe my admission among the number of Madame's maids of honor."
+    },
+    {
+      "id": "d_m_13_conv",
+      "split": "dev48",
+      "body": "male",
+      "cat": "conversational",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:7729",
+      "text": "The leaders of the conspiracy became distrustful of their power to crush the town."
+    },
+    {
+      "id": "d_m_14_ques",
+      "split": "dev48",
+      "body": "male",
+      "cat": "question",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:4077",
+      "text": "A supreme opportunity had come and how was it used?"
+    },
+    {
+      "id": "d_f_01_ques",
+      "split": "dev48",
+      "body": "female",
+      "cat": "question",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:4992",
+      "text": "What can you mean by that, Miss Woodley?"
+    },
+    {
+      "id": "d_f_02_excl",
+      "split": "dev48",
+      "body": "female",
+      "cat": "exclamation",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:672",
+      "text": "How it will shine this evening!"
+    },
+    {
+      "id": "d_f_03_sibi",
+      "split": "dev48",
+      "body": "female",
+      "cat": "sibilant_dense",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:3729",
+      "text": "You are mad, she has given birth to a princess."
+    },
+    {
+      "id": "d_f_04_stop",
+      "split": "dev48",
+      "body": "female",
+      "cat": "stops_plosives",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:121",
+      "text": "He was handsome and bold and pleasant, offhand and gay and kind."
+    },
+    {
+      "id": "d_f_05_nasa",
+      "split": "dev48",
+      "body": "female",
+      "cat": "nasals_liquids",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:1580",
+      "text": "Really, mr Holmes, I cannot undertake to say."
+    },
+    {
+      "id": "d_f_06_mult",
+      "split": "dev48",
+      "body": "female",
+      "cat": "multi_clause",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:3570",
+      "text": "High bred manners and ways of living are items of conformity to the norm of conspicuous leisure and conspicuous consumption."
+    },
+    {
+      "id": "d_f_07_conv",
+      "split": "dev48",
+      "body": "female",
+      "cat": "conversational",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:260",
+      "text": "At any rate we cannot feel sorry to have come so far."
+    },
+    {
+      "id": "d_f_08_ques",
+      "split": "dev48",
+      "body": "female",
+      "cat": "question",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:1221",
+      "text": "Or, if not, thou strange and elfish child, whence didst thou come?"
+    },
+    {
+      "id": "d_f_09_excl",
+      "split": "dev48",
+      "body": "female",
+      "cat": "exclamation",
+      "source": "librittsr_dev_clean",
+      "speaker": "librittsr_dev_clean:2902",
+      "text": "'His excellency, madam, the prefect!"
+    },
+    {
+      "id": "d_f_10_sibi",
+      "split": "dev48",
+      "body": "female",
+      "cat": "sibilant_dense",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:5683",
+      "text": "'Dorcas, you are changed; have I lost your love for asking so poor a kindness?'"
+    },
+    {
+      "id": "d_f_11_stop",
+      "split": "dev48",
+      "body": "female",
+      "cat": "stops_plosives",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:4970",
+      "text": "She had begun her open battle."
+    },
+    {
+      "id": "d_f_12_mult",
+      "split": "dev48",
+      "body": "female",
+      "cat": "multi_clause",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:237",
+      "text": "Somehow, of all the days when the home feeling was the strongest, this day it seemed as if she could bear it no longer."
+    },
+    {
+      "id": "d_f_13_conv",
+      "split": "dev48",
+      "body": "female",
+      "cat": "conversational",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:1995",
+      "text": "The hope and dream of harvest was upon the land."
+    },
+    {
+      "id": "d_f_14_ques",
+      "split": "dev48",
+      "body": "female",
+      "cat": "question",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:4507",
+      "text": "What is slang, properly speaking?"
+    }
+  ],
+  "held64": [
+    {
+      "id": "h_m01_conv",
+      "split": "held16",
+      "body": "male",
+      "cat": "conversational",
+      "text": "The old brass lantern swung gently above the doorway while shadows crept across the stone wall."
+    },
+    {
+      "id": "h_m02_sib",
+      "split": "held16",
+      "body": "male",
+      "cat": "sibilant_dense",
+      "text": "Fresh snow settles softly across steep spruce slopes as silent foxes trace narrow paths."
+    },
+    {
+      "id": "h_m03_stop",
+      "split": "held16",
+      "body": "male",
+      "cat": "stops_plosives",
+      "text": "Peter kept a neat notebook detailing every dip, peak, and abrupt twist in the rugged track."
+    },
+    {
+      "id": "h_m04_nas",
+      "split": "held16",
+      "body": "male",
+      "cat": "nasals_liquids",
+      "text": "Autumn winds hummed among the tall elms, rattling golden almonds down onto the damp lawn."
+    },
+    {
+      "id": "h_m05_q",
+      "split": "held16",
+      "body": "male",
+      "cat": "question",
+      "text": "Why do the quietest rooms often make a whispered phrase feel so close and unmistakable?"
+    },
+    {
+      "id": "h_m06_exc",
+      "split": "held16",
+      "body": "male",
+      "cat": "exclamation",
+      "text": "Hold steady right there, the sailboat is catching the strongest gust we have seen all morning!"
+    },
+    {
+      "id": "h_m07_rhot",
+      "split": "held16",
+      "body": "male",
+      "cat": "rhotics_vowels",
+      "text": "Several clerks hurried through the murky courtyard carrying leather folders full of blurred charts."
+    },
+    {
+      "id": "h_m08_prose",
+      "split": "held16",
+      "body": "male",
+      "cat": "multi_clause",
+      "text": "Listening carefully to raw physical output reveals where simplified walls and periodic vocal folds still sound slightly stiff."
+    },
+    {
+      "id": "h_f01_conv",
+      "split": "held16",
+      "body": "female",
+      "cat": "conversational",
+      "text": "After the lecture ended, several students stayed by the window talking about music and glassblowing."
+    },
+    {
+      "id": "h_f02_sib",
+      "split": "held16",
+      "body": "female",
+      "cat": "sibilant_dense",
+      "text": "Smooth silk sashes rustled sharply when the guests rushed toward the sunlit conservatory doors."
+    },
+    {
+      "id": "h_f03_stop",
+      "split": "held16",
+      "body": "female",
+      "cat": "stops_plosives",
+      "text": "David tapped the cracked plastic lid twice, paused briefly, and tucked the bright ticket inside."
+    },
+    {
+      "id": "h_f04_nas",
+      "split": "held16",
+      "body": "female",
+      "cat": "nasals_liquids",
+      "text": "Warm moonlight lingered over the sleeping valley while lonely owls murmured beyond the mill."
+    },
+    {
+      "id": "h_f05_q",
+      "split": "held16",
+      "body": "female",
+      "cat": "question",
+      "text": "Have you noticed how effortlessly the voice drops when someone finishes an ordinary remark?"
+    },
+    {
+      "id": "h_f06_exc",
+      "split": "held16",
+      "body": "female",
+      "cat": "exclamation",
+      "text": "Stop everything and listen to those bells echoing straight down the narrow cobblestone street!"
+    },
+    {
+      "id": "h_f07_rhot",
+      "split": "held16",
+      "body": "female",
+      "cat": "rhotics_vowels",
+      "text": "Thirty-four turtles slowly turned toward the warmer shore as purple clouds gathered overhead."
+    },
+    {
+      "id": "h_f08_prose",
+      "split": "held16",
+      "body": "female",
+      "cat": "multi_clause",
+      "text": "True progress comes from testing each hypothesis honestly on fresh sentences that were never touched during tuning."
+    },
+    {
+      "id": "h_m09_short",
+      "split": "held64",
+      "body": "male",
+      "cat": "short_phrase",
+      "source": "curated_short",
+      "text": "Hold on please."
+    },
+    {
+      "id": "h_m10_short",
+      "split": "held64",
+      "body": "male",
+      "cat": "short_phrase",
+      "source": "curated_short",
+      "text": "No problem."
+    },
+    {
+      "id": "h_m11_short",
+      "split": "held64",
+      "body": "male",
+      "cat": "short_phrase",
+      "source": "curated_short",
+      "text": "Really now?"
+    },
+    {
+      "id": "h_f09_short",
+      "split": "held64",
+      "body": "female",
+      "cat": "short_phrase",
+      "source": "curated_short",
+      "text": "Thank you."
+    },
+    {
+      "id": "h_f10_short",
+      "split": "held64",
+      "body": "female",
+      "cat": "short_phrase",
+      "source": "curated_short",
+      "text": "Watch out!"
+    },
+    {
+      "id": "h_f11_short",
+      "split": "held64",
+      "body": "female",
+      "cat": "short_phrase",
+      "source": "curated_short",
+      "text": "See you later."
+    },
+    {
+      "id": "h_m_01_ques",
+      "split": "held64",
+      "body": "male",
+      "cat": "question",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:8455",
+      "text": "And what hope had there been, what reasonable expectation, that the system should have been allowed fair play?"
+    },
+    {
+      "id": "h_m_02_excl",
+      "split": "held64",
+      "body": "male",
+      "cat": "exclamation",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:908",
+      "text": "Dearest, teach me so To pour out gratitude, as thou dost, good!"
+    },
+    {
+      "id": "h_m_03_sibi",
+      "split": "held64",
+      "body": "male",
+      "cat": "sibilant_dense",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:7127",
+      "text": "Yes, but if she should have understood, and understood too well, she may talk."
+    },
+    {
+      "id": "h_m_04_stop",
+      "split": "held64",
+      "body": "male",
+      "cat": "stops_plosives",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:1320",
+      "text": "But the bear, instead of obeying, maintained the seat it had taken, and growled:"
+    },
+    {
+      "id": "h_m_05_mult",
+      "split": "held64",
+      "body": "male",
+      "cat": "multi_clause",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:5105",
+      "text": "With a favorable wind she would certainly have made eleven knots an hour had not the high waves somewhat impeded her progress."
+    },
+    {
+      "id": "h_m_06_conv",
+      "split": "held64",
+      "body": "male",
+      "cat": "conversational",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:8224",
+      "text": "His death, in this conjuncture, was a public misfortune."
+    },
+    {
+      "id": "h_m_07_ques",
+      "split": "held64",
+      "body": "male",
+      "cat": "question",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:7021",
+      "text": "Then, turning to Jane, she asked, in a somewhat altered tone, Has she been a good girl, Jane?"
+    },
+    {
+      "id": "h_m_08_excl",
+      "split": "held64",
+      "body": "male",
+      "cat": "exclamation",
+      "source": "librittsr_dev_clean",
+      "speaker": "librittsr_dev_clean:5536",
+      "text": "A soft, low voice was considered an excellent thing in man, as well as in woman!"
+    },
+    {
+      "id": "h_m_09_sibi",
+      "split": "held64",
+      "body": "male",
+      "cat": "sibilant_dense",
+      "source": "librittsr_dev_clean",
+      "speaker": "librittsr_dev_clean:652",
+      "text": "Use only the white inner stalks, serve with a cream dressing."
+    },
+    {
+      "id": "h_m_10_stop",
+      "split": "held64",
+      "body": "male",
+      "cat": "stops_plosives",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:1188",
+      "text": "But in this vignette, copied from Turner, you have the two principles brought out perfectly."
+    },
+    {
+      "id": "h_m_11_mult",
+      "split": "held64",
+      "body": "male",
+      "cat": "multi_clause",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:7176",
+      "text": "The answer to this will depend upon the length of the play, for upon the length depends the hour at which the curtain rises."
+    },
+    {
+      "id": "h_m_12_conv",
+      "split": "held64",
+      "body": "male",
+      "cat": "conversational",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:2830",
+      "text": "He puts on white to make himself look like an angel of light."
+    },
+    {
+      "id": "h_m_13_ques",
+      "split": "held64",
+      "body": "male",
+      "cat": "question",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:1089",
+      "text": "If a layman in giving baptism pour the water before saying the words is the child baptized?"
+    },
+    {
+      "id": "h_m_14_excl",
+      "split": "held64",
+      "body": "male",
+      "cat": "exclamation",
+      "source": "librittsr_dev_clean",
+      "speaker": "librittsr_dev_clean:2086",
+      "text": "How wonderfully responsive to every emotion of the human soul!"
+    },
+    {
+      "id": "h_m_15_sibi",
+      "split": "held64",
+      "body": "male",
+      "cat": "sibilant_dense",
+      "source": "librittsr_dev_clean",
+      "speaker": "librittsr_dev_clean:8297",
+      "text": "Sit down, said mrs Presty."
+    },
+    {
+      "id": "h_m_16_stop",
+      "split": "held64",
+      "body": "male",
+      "cat": "stops_plosives",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:4077",
+      "text": "But Mormonism died not; every added pang of grief served but to unite the people."
+    },
+    {
+      "id": "h_m_17_mult",
+      "split": "held64",
+      "body": "male",
+      "cat": "multi_clause",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:8230",
+      "text": "Semon's two books, mentioned in an earlier lecture, do not touch knowledge memory at all closely."
+    },
+    {
+      "id": "h_m_18_conv",
+      "split": "held64",
+      "body": "male",
+      "cat": "conversational",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:8463",
+      "text": "Other subtleties occur inside each episode, the textures sparkling with wit, information, and insight."
+    },
+    {
+      "id": "h_m_19_ques",
+      "split": "held64",
+      "body": "male",
+      "cat": "question",
+      "source": "librittsr_dev_clean",
+      "speaker": "librittsr_dev_clean:6295",
+      "text": "He that loveth not his brother whom he hath seen, how shall he love God whom he hath not seen?"
+    },
+    {
+      "id": "h_m_20_excl",
+      "split": "held64",
+      "body": "male",
+      "cat": "exclamation",
+      "source": "librittsr_dev_clean",
+      "speaker": "librittsr_dev_clean:5536",
+      "text": "Presently she returns to the camp, carrying the mysterious, the holy, the dearest bundle!"
+    },
+    {
+      "id": "h_m_21_sibi",
+      "split": "held64",
+      "body": "male",
+      "cat": "sibilant_dense",
+      "source": "librittsr_dev_clean",
+      "speaker": "librittsr_dev_clean:2803",
+      "text": "A PEEP INTO ONE OF GOD'S STOREHOUSES"
+    },
+    {
+      "id": "h_f_01_ques",
+      "split": "held64",
+      "body": "female",
+      "cat": "question",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:4992",
+      "text": "To relieve her from both, he laid his hand with force upon his heart, and said, Do you believe me?"
+    },
+    {
+      "id": "h_f_02_excl",
+      "split": "held64",
+      "body": "female",
+      "cat": "exclamation",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:4992",
+      "text": "He neglected his wife and froze her blood and frightened her to death, poor little shadder!"
+    },
+    {
+      "id": "h_f_03_sibi",
+      "split": "held64",
+      "body": "female",
+      "cat": "sibilant_dense",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:6930",
+      "text": "The count advanced a step towards his friend, and pressed him warmly in his arms."
+    },
+    {
+      "id": "h_f_04_stop",
+      "split": "held64",
+      "body": "female",
+      "cat": "stops_plosives",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:672",
+      "text": "What are they about? thought the Tree."
+    },
+    {
+      "id": "h_f_05_mult",
+      "split": "held64",
+      "body": "female",
+      "cat": "multi_clause",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:4446",
+      "text": "Bartley bent over and took her in his arms, kissing her mouth and her wet, tired eyes."
+    },
+    {
+      "id": "h_f_06_conv",
+      "split": "held64",
+      "body": "female",
+      "cat": "conversational",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:1580",
+      "text": "Well, come along and put friend Soames out of his pain."
+    },
+    {
+      "id": "h_f_07_ques",
+      "split": "held64",
+      "body": "female",
+      "cat": "question",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:237",
+      "text": "Everything I say makes you cross, don't it?"
+    },
+    {
+      "id": "h_f_08_sibi",
+      "split": "held64",
+      "body": "female",
+      "cat": "sibilant_dense",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:8555",
+      "text": "THE AMAZING CONQUEST OF THE BLUES"
+    },
+    {
+      "id": "h_f_09_stop",
+      "split": "held64",
+      "body": "female",
+      "cat": "stops_plosives",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:5142",
+      "text": "At the prow I carved the head with open mouth and forked tongue thrust out."
+    },
+    {
+      "id": "h_f_10_mult",
+      "split": "held64",
+      "body": "female",
+      "cat": "multi_clause",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:6829",
+      "text": "And this was why Kenneth and Beth discovered him conversing with the young woman in the buggy."
+    },
+    {
+      "id": "h_f_11_conv",
+      "split": "held64",
+      "body": "female",
+      "cat": "conversational",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:1284",
+      "text": "Don't you find it very annoying to be so crooked? he asked."
+    },
+    {
+      "id": "h_f_12_ques",
+      "split": "held64",
+      "body": "female",
+      "cat": "question",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:1995",
+      "text": "Why should he not be as other men?"
+    },
+    {
+      "id": "h_f_13_sibi",
+      "split": "held64",
+      "body": "female",
+      "cat": "sibilant_dense",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:3575",
+      "text": "But Miss Branwell persevered; urged economical motives; pressed on his love for his daughters."
+    },
+    {
+      "id": "h_f_14_stop",
+      "split": "held64",
+      "body": "female",
+      "cat": "stops_plosives",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:4507",
+      "text": "As for the rest of mankind, stagnating night rests upon them."
+    },
+    {
+      "id": "h_f_15_mult",
+      "split": "held64",
+      "body": "female",
+      "cat": "multi_clause",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:2961",
+      "text": "Thus far the universal animal was made in the divine image, but the other animals were not as yet included in him."
+    },
+    {
+      "id": "h_f_16_conv",
+      "split": "held64",
+      "body": "female",
+      "cat": "conversational",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:1221",
+      "text": "Child, what art thou? cried the mother."
+    },
+    {
+      "id": "h_f_17_ques",
+      "split": "held64",
+      "body": "female",
+      "cat": "question",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:4970",
+      "text": "If they were orphans, would they like to be brought up in a Grecian temple?"
+    },
+    {
+      "id": "h_f_18_sibi",
+      "split": "held64",
+      "body": "female",
+      "cat": "sibilant_dense",
+      "source": "librittsr_dev_clean",
+      "speaker": "librittsr_dev_clean:6319",
+      "text": "The Convolvulus fared still worse."
+    },
+    {
+      "id": "h_f_19_stop",
+      "split": "held64",
+      "body": "female",
+      "cat": "stops_plosives",
+      "source": "librittsr_dev_clean",
+      "speaker": "librittsr_dev_clean:1988",
+      "text": "You're getting altogether too upset about these programs."
+    },
+    {
+      "id": "h_f_20_mult",
+      "split": "held64",
+      "body": "female",
+      "cat": "multi_clause",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:3729",
+      "text": "In order to please her, I spoke to her of the Abbe Conti, and I had occasion to quote two lines of that profound writer."
+    },
+    {
+      "id": "h_f_21_conv",
+      "split": "held64",
+      "body": "female",
+      "cat": "conversational",
+      "source": "libritts_orig_test_clean",
+      "speaker": "libritts_orig_test_clean:8463",
+      "text": "A route slightly less direct, that's all. We're leaving on the Abraham Lincoln."
+    }
+  ]
+}

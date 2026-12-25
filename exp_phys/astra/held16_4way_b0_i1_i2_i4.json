@@ -1,0 +1,624 @@
+{
+  "audit_id": "held16_4way_b0_i1_i2_i4",
+  "judge_model": "gpt-6.3-astra",
+  "reasoning_effort": "max",
+  "split": "held16",
+  "arms": [
+    "B0_pure_fdtd",
+    "RouteA_Iter1",
+    "RouteA_Iter2_v2gan",
+    "RouteA_Iter4_v5"
+  ],
+  "summary": {
+    "B0_pure_fdtd": {
+      "n": 8,
+      "mean_rank": 3,
+      "wins_1st": 0,
+      "mean_scores": {
+        "naturalness": 2.688,
+        "timbre_realism": 2.562,
+        "intelligibility_articulation": 4.125,
+        "artifact_freedom": 2.75,
+        "overall": 2.812
+      },
+      "dim_wins": {
+        "naturalness": 0,
+        "timbre_realism": 0,
+        "intelligibility_articulation": 3,
+        "artifact_freedom": 0
+      },
+      "pairwise_wins": {
+        "B0_pure_fdtd": null,
+        "RouteA_Iter1": 4,
+        "RouteA_Iter2_v2gan": 3,
+        "RouteA_Iter4_v5": 1
+      }
+    },
+    "RouteA_Iter1": {
+      "n": 8,
+      "mean_rank": 2.875,
+      "wins_1st": 1,
+      "mean_scores": {
+        "naturalness": 2.875,
+        "timbre_realism": 2.5,
+        "intelligibility_articulation": 4.125,
+        "artifact_freedom": 2.938,
+        "overall": 3.0
+      },
+      "dim_wins": {
+        "naturalness": 1,
+        "timbre_realism": 1,
+        "intelligibility_articulation": 2,
+        "artifact_freedom": 0
+      },
+      "pairwise_wins": {
+        "B0_pure_fdtd": 4,
+        "RouteA_Iter1": null,
+        "RouteA_Iter2_v2gan": 3,
+        "RouteA_Iter4_v5": 2
+      }
+    },
+    "RouteA_Iter2_v2gan": {
+      "n": 8,
+      "mean_rank": 2.375,
+      "wins_1st": 3,
+      "mean_scores": {
+        "naturalness": 2.875,
+        "timbre_realism": 2.875,
+        "intelligibility_articulation": 4.0,
+        "artifact_freedom": 3.25,
+        "overall": 3.25
+      },
+      "dim_wins": {
+        "naturalness": 3,
+        "timbre_realism": 4,
+        "intelligibility_articulation": 1,
+        "artifact_freedom": 3
+      },
+      "pairwise_wins": {
+        "B0_pure_fdtd": 5,
+        "RouteA_Iter1": 5,
+        "RouteA_Iter2_v2gan": null,
+        "RouteA_Iter4_v5": 3
+      }
+    },
+    "RouteA_Iter4_v5": {
+      "n": 8,
+      "mean_rank": 1.75,
+      "wins_1st": 4,
+      "mean_scores": {
+        "naturalness": 3.125,
+        "timbre_realism": 2.938,
+        "intelligibility_articulation": 4.125,
+        "artifact_freedom": 3.5,
+        "overall": 3.375
+      },
+      "dim_wins": {
+        "naturalness": 4,
+        "timbre_realism": 3,
+        "intelligibility_articulation": 2,
+        "artifact_freedom": 5
+      },
+      "pairwise_wins": {
+        "B0_pure_fdtd": 7,
+        "RouteA_Iter1": 6,
+        "RouteA_Iter2_v2gan": 5,
+        "RouteA_Iter4_v5": null
+      }
+    }
+  },
+  "cases": [
+    {
+      "case_id": "h_m01_conv",
+      "mapping": {
+        "A": "B0_pure_fdtd",
+        "B": "RouteA_Iter1",
+        "C": "RouteA_Iter4_v5",
+        "D": "RouteA_Iter2_v2gan"
+      },
+      "ranks": {
+        "RouteA_Iter2_v2gan": 1,
+        "RouteA_Iter4_v5": 2,
+        "RouteA_Iter1": 3,
+        "B0_pure_fdtd": 4
+      },
+      "winners": {
+        "naturalness": "RouteA_Iter2_v2gan",
+        "timbre_realism": "RouteA_Iter2_v2gan",
+        "intelligibility_articulation": "RouteA_Iter1",
+        "artifact_freedom": "RouteA_Iter2_v2gan"
+      },
+      "scores": {
+        "B0_pure_fdtd": {
+          "naturalness": 2.5,
+          "timbre_realism": 2.0,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 2.5,
+          "overall": 2.5,
+          "brief_note": "0.52–0.94 s, “brass” has a wiry vowel and disproportionately loud hiss. 1.85–2.20 s, “gently” sounds scratchy and mechanically segmented. 5.05–5.92 s, the sharp /s/ gives way to a thin, buzzy “wall.”"
+        },
+        "RouteA_Iter1": {
+          "naturalness": 3.0,
+          "timbre_realism": 2.5,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.0,
+          "overall": 3.0,
+          "brief_note": "0.95–1.85 s, “lantern swung” has particularly distinct consonant boundaries, although the vowels sound pinched. 3.66–4.60 s, “shadows crept” is clearly articulated. 5.05–5.92 s, a whistling /s/ and resonant final vowel retain a synthetic quality."
+        },
+        "RouteA_Iter4_v5": {
+          "naturalness": 3.0,
+          "timbre_realism": 3.0,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 3.5,
+          "overall": 3.5,
+          "brief_note": "0.18–0.82 s, “old brass” sounds rounder and smoother but somewhat hollow. 2.72–3.26 s, “doorway” has a conspicuous midrange resonance. 4.25–5.15 s, the releases in “crept across” and onset of “stone” are comparatively muffled. The final “wall” is overly sustained and boxy."
+        },
+        "RouteA_Iter2_v2gan": {
+          "naturalness": 3.5,
+          "timbre_realism": 3.5,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 4.0,
+          "overall": 4.0,
+          "brief_note": "0.12–0.80 s, “the old brass” has the fullest, most convincing low-register voicing. 1.85–2.70 s, “gently above the” flows relatively smoothly. 3.46–4.20 s, “while shadows” balances vowel warmth and frication well. 5.50–5.92 s, “wall” still has a slightly rigid, buzzing decay."
+        }
+      },
+      "physical_defect_diagnosis": "All four preserve the target words and share similar phrasing, including the pause after “doorway.” The principal differences are in voicing and resonance. A has the most exposed high-frequency fizz, abrasive sibilants and thin periodic buzz. B improves consonant definition but retains narrow, ringing vowel resonances and overly concentrated frication, particularly around 4.1 kHz on “stone.” C suppresses much of that harshness, at the expense of a hollow, disproportionately strong 400–600 Hz vowel resonance and softer stop releases. D has stronger low-frequency glottal support and a better balance between voiced and turbulent sounds. Its remaining weaknesses are overly regular voicing, limited breath variation and a stiff phrase-final decay. The shared synthetic character is most apparent on sustained vowels and the transition into the final “wall.”",
+      "verification": {
+        "case_id": "h_m01_conv",
+        "attempt": 1,
+        "seconds": 201.4,
+        "video_view_ok": 4,
+        "video_view_err": 0,
+        "files_with_audio": 4
+      }
+    },
+    {
+      "case_id": "h_m02_sib",
+      "mapping": {
+        "A": "RouteA_Iter2_v2gan",
+        "B": "RouteA_Iter1",
+        "C": "B0_pure_fdtd",
+        "D": "RouteA_Iter4_v5"
+      },
+      "ranks": {
+        "RouteA_Iter4_v5": 1,
+        "RouteA_Iter1": 2,
+        "B0_pure_fdtd": 3,
+        "RouteA_Iter2_v2gan": 4
+      },
+      "winners": {
+        "naturalness": "RouteA_Iter4_v5",
+        "timbre_realism": "RouteA_Iter4_v5",
+        "intelligibility_articulation": "RouteA_Iter1",
+        "artifact_freedom": "RouteA_Iter4_v5"
+      },
+      "scores": {
+        "RouteA_Iter2_v2gan": {
+          "naturalness": 2.5,
+          "timbre_realism": 2.5,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 3.0,
+          "overall": 3.0,
+          "brief_note": "At 0.50–1.10 s, 'snow settles' has a conspicuous grainy, pulsing undertone. At 2.40–3.20 s, 'spruce slopes' sounds hollow and slightly smeared. The final 'paths' at 5.10–5.56 s retains a mechanical buzz."
+        },
+        "RouteA_Iter1": {
+          "naturalness": 3.5,
+          "timbre_realism": 3.0,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.5,
+          "overall": 3.5,
+          "brief_note": "Clear consonant separation through 'steep spruce slopes' at 1.95–3.20 s. The vowels have a slightly nasal, resonant edge, particularly on 'softly' at 1.25–1.65 s. 'Foxes trace' at 3.90–4.68 s is particularly intelligible."
+        },
+        "B0_pure_fdtd": {
+          "naturalness": 3.0,
+          "timbre_realism": 3.0,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 3.0,
+          "overall": 3.0,
+          "brief_note": "Bright, thin frication stands out on 'settles softly' at 0.70–1.25 s and 'as silent' at 3.15–3.46 s. The hiss competes with the quieter vowels. At 5.10–5.56 s, 'paths' loses vocal body before a prominent final sibilant."
+        },
+        "RouteA_Iter4_v5": {
+          "naturalness": 3.5,
+          "timbre_realism": 3.5,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 4.0,
+          "overall": 3.5,
+          "brief_note": "Fuller, smoother voicing on 'snow settles' at 0.50–1.05 s and 'silent foxes' at 3.46–4.30 s. The consonants in 'spruce slopes' at 2.27–3.20 s are slightly subdued. 'Narrow paths' at 4.74–5.56 s has the most convincing vocal decay, though still somewhat stiff."
+        }
+      },
+      "physical_defect_diagnosis": "All four preserve the target wording and share closely matched timing, somewhat rigid phrasing and an insufficiently differentiated dental fricative in 'paths.' A has the most intrusive low-frequency glottal pulsation and a grainy, hollow voiced quality. B improves consonant definition, although concentrated lower-formant resonance gives some vowels a nasal, tube-like coloration. C has less vocal weight and disproportionately prominent high-frequency turbulence, especially around the repeated /s/ clusters. B and C have particularly sharp sibilant peaks around 4–5 kHz. D provides the best balance of vocal warmth and smoothness, with less intrusive hiss and buzz, although its strong low-mid resonance slightly muffles consonant releases. The principal differences concern excitation quality, resonant coloration and the balance between voicing and frication. No conspicuous clipping or major dropouts are audible.",
+      "verification": {
+        "case_id": "h_m02_sib",
+        "attempt": 1,
+        "seconds": 181.3,
+        "video_view_ok": 4,
+        "video_view_err": 0,
+        "files_with_audio": 4
+      }
+    },
+    {
+      "case_id": "h_m03_stop",
+      "mapping": {
+        "A": "RouteA_Iter1",
+        "B": "RouteA_Iter4_v5",
+        "C": "RouteA_Iter2_v2gan",
+        "D": "B0_pure_fdtd"
+      },
+      "ranks": {
+        "RouteA_Iter4_v5": 1,
+        "RouteA_Iter2_v2gan": 2,
+        "B0_pure_fdtd": 3,
+        "RouteA_Iter1": 4
+      },
+      "winners": {
+        "naturalness": "RouteA_Iter4_v5",
+        "timbre_realism": "RouteA_Iter2_v2gan",
+        "intelligibility_articulation": "B0_pure_fdtd",
+        "artifact_freedom": "RouteA_Iter4_v5"
+      },
+      "scores": {
+        "RouteA_Iter1": {
+          "naturalness": 3.0,
+          "timbre_realism": 2.5,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 2.5,
+          "overall": 3.0,
+          "brief_note": "At 0.17–1.53 s, “Peter kept a neat notebook” has a thin, hollow buzz. The /t/ in “detailing” at 1.71–1.82 s sounds unusually sharp and chirpy. “Rugged track” at 4.63–5.45 s has a metallic, grainy tail."
+        },
+        "RouteA_Iter4_v5": {
+          "naturalness": 4.0,
+          "timbre_realism": 3.5,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 4.0,
+          "overall": 4.0,
+          "brief_note": "The transition through “detailing every” at 1.65–2.50 s sounds relatively smooth. “Dip, peak” at 2.54–3.36 s has convincing separation and restrained releases. Slightly boxed-in vowel coloration persists through “rugged track” at 4.63–5.45 s."
+        },
+        "RouteA_Iter2_v2gan": {
+          "naturalness": 3.5,
+          "timbre_realism": 4.0,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 3.5,
+          "overall": 3.5,
+          "brief_note": "At 0.17–1.53 s, the opening has the fullest, warmest voiced sound. Low-frequency puffs accompany “dip, peak” at 2.54–3.36 s, with a softer /k/ release. The ending at 5.01–5.46 s sounds slightly heavy and muted."
+        },
+        "B0_pure_fdtd": {
+          "naturalness": 3.5,
+          "timbre_realism": 3.0,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.0,
+          "overall": 3.5,
+          "brief_note": "Consonants in “kept a neat” at 0.54–1.04 s are particularly distinct. The /t/ in “detailing” at 1.71–1.82 s has a sharp edge. The /s/ in “twist” at 4.28–4.40 s and the onset of “track” at 5.01–5.09 s sound bright and somewhat hissy."
+        }
+      },
+      "physical_defect_diagnosis": "All four preserve the target words and nearly identical phrasing, including conspicuously separated stops around “dip, peak” and a rather stiff final release. A has the strongest hollow 500–700 Hz coloration, weak low-frequency support and a buzzy, metallic upper edge. B suppresses much of the sharp release noise and maintains the most coherent vowel-to-consonant transitions, although its midrange sounds slightly nasal. C has substantially stronger voicing around 90–120 Hz, giving it greater glottal warmth but also audible low-frequency puffs and softer stop definition. D restores more vocal body than A while emphasizing high-frequency turbulence, producing exceptionally clear consonants at the expense of harsher sibilants and conspicuous release ticks. B offers the best overall balance.",
+      "verification": {
+        "case_id": "h_m03_stop",
+        "attempt": 1,
+        "seconds": 195.1,
+        "video_view_ok": 4,
+        "video_view_err": 0,
+        "files_with_audio": 4
+      }
+    },
+    {
+      "case_id": "h_m08_prose",
+      "mapping": {
+        "A": "RouteA_Iter2_v2gan",
+        "B": "B0_pure_fdtd",
+        "C": "RouteA_Iter1",
+        "D": "RouteA_Iter4_v5"
+      },
+      "ranks": {
+        "RouteA_Iter1": 1,
+        "RouteA_Iter4_v5": 2,
+        "B0_pure_fdtd": 3,
+        "RouteA_Iter2_v2gan": 4
+      },
+      "winners": {
+        "naturalness": "RouteA_Iter1",
+        "timbre_realism": "RouteA_Iter1",
+        "intelligibility_articulation": "B0_pure_fdtd",
+        "artifact_freedom": "RouteA_Iter4_v5"
+      },
+      "scores": {
+        "RouteA_Iter2_v2gan": {
+          "naturalness": 2.5,
+          "timbre_realism": 2.5,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 3.0,
+          "overall": 3.0,
+          "brief_note": "At 2.08–2.38 s, “output” has a conspicuous gap and popping release. A low, grainy buzz persists beneath “reveals” at 2.40–2.95 s. The closing phrase sounds mechanically pulsed."
+        },
+        "B0_pure_fdtd": {
+          "naturalness": 3.0,
+          "timbre_realism": 3.0,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.0,
+          "overall": 3.0,
+          "brief_note": "The /s/ in “simplified” at 3.14–3.25 s is particularly distinct. At 5.98–7.58 s, the repeated sibilants separate the words clearly but produce a sharp, electronic hiss above relatively thin vowels."
+        },
+        "RouteA_Iter1": {
+          "naturalness": 3.5,
+          "timbre_realism": 3.5,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.5,
+          "overall": 3.5,
+          "brief_note": "“Raw physical” at 1.18–1.90 s balances rounded vowels with distinct frication. “Periodic vocal” at 4.60–5.55 s flows relatively smoothly, with a residual hollow resonance. The final consonants remain clear."
+        },
+        "RouteA_Iter4_v5": {
+          "naturalness": 3.0,
+          "timbre_realism": 3.0,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 4.0,
+          "overall": 3.5,
+          "brief_note": "At 3.85–4.36 s, “walls” swells on the vowel and its final /z/ recedes. At 5.98–7.60 s, the sibilants are smoother and less abrasive, although the consonant boundaries sound somewhat muted."
+        }
+      },
+      "physical_defect_diagnosis": "All four render the target words intelligibly and share nearly identical phrasing, an exaggerated stop release in “output,” and a stiff, dry final cadence. A has the most exposed low-frequency periodic buzz, giving the quieter vowels a rough synthetic undertone. B suppresses much of that buzz but emphasizes high-frequency frication, producing crisp articulation and excessive sibilant hiss. C offers the best balance of vocal warmth and consonant definition, despite some hollow midrange coloration. D has the smoothest noise texture, but a pronounced resonance around 480–570 Hz on “walls” and subdued upper-frequency consonants give it a covered, tubular quality. C narrowly leads D on overall vocal realism.",
+      "verification": {
+        "case_id": "h_m08_prose",
+        "attempt": 1,
+        "seconds": 208.5,
+        "video_view_ok": 4,
+        "video_view_err": 0,
+        "files_with_audio": 4
+      }
+    },
+    {
+      "case_id": "h_f01_conv",
+      "mapping": {
+        "A": "B0_pure_fdtd",
+        "B": "RouteA_Iter4_v5",
+        "C": "RouteA_Iter1",
+        "D": "RouteA_Iter2_v2gan"
+      },
+      "ranks": {
+        "RouteA_Iter2_v2gan": 1,
+        "RouteA_Iter4_v5": 2,
+        "RouteA_Iter1": 3,
+        "B0_pure_fdtd": 4
+      },
+      "winners": {
+        "naturalness": "RouteA_Iter2_v2gan",
+        "timbre_realism": "RouteA_Iter2_v2gan",
+        "intelligibility_articulation": "RouteA_Iter2_v2gan",
+        "artifact_freedom": "RouteA_Iter4_v5"
+      },
+      "scores": {
+        "B0_pure_fdtd": {
+          "naturalness": 2.0,
+          "timbre_realism": 1.5,
+          "intelligibility_articulation": 3.5,
+          "artifact_freedom": 2.0,
+          "overall": 2.0,
+          "brief_note": "0.05–1.35 s: Rough, hollow voicing through 'lecture ended.' 1.85–2.75 s: Fuzzy consonant transitions in 'students stayed.' 4.75–5.75 s: Weak initial /g/ and a distinctly rattling, nasal finish."
+        },
+        "RouteA_Iter4_v5": {
+          "naturalness": 2.5,
+          "timbre_realism": 2.0,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 3.5,
+          "overall": 3.0,
+          "brief_note": "0.05–1.35 s: Relatively smooth, clean vowels with a thin electronic edge. 1.45–2.75 s: Well-defined but slightly whistling sibilants. 4.75–5.75 s: Clean sustained vowel in 'blowing,' followed by a stiff nasal cutoff."
+        },
+        "RouteA_Iter1": {
+          "naturalness": 2.5,
+          "timbre_realism": 2.0,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 2.5,
+          "overall": 2.5,
+          "brief_note": "0.45–1.35 s: Slightly grainy, fluttering vowel resonance. 1.85–2.75 s: Audible fizz around the repeated /st/ clusters. 3.35–4.60 s: 'Talking about music' flows reasonably well, although the vowels retain a hollow buzz."
+        },
+        "RouteA_Iter2_v2gan": {
+          "naturalness": 3.0,
+          "timbre_realism": 2.5,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.0,
+          "overall": 3.5,
+          "brief_note": "0.05–1.35 s: Fuller vowel tone and convincing phrase-level emphasis. 1.45–3.30 s: Clearest separation of 'students stayed' and smooth movement into 'window.' 4.75–5.75 s: Slight residual metallic buzz and an overly abrupt final /ŋ/."
+        }
+      },
+      "physical_defect_diagnosis": "All four share similar timing and a conspicuously periodic, buzzy voiced source, with limited breath variation and stiff phrase endings. A has the strongest hollow, rattling resonance and the least convincing separation of voicing from consonant noise. C reduces that roughness but retains granular modulation and fizzy fricatives. B has the cleanest sustained voicing, although its thin, bright resonance sounds electronic. D offers the fullest vocal body and most convincing consonant transitions, with slightly more residual buzz than B. The weak /g/ onset in 'glassblowing' and compressed final nasal remain audible across the set.",
+      "verification": {
+        "case_id": "h_f01_conv",
+        "attempt": 1,
+        "seconds": 125.7,
+        "video_view_ok": 4,
+        "video_view_err": 0,
+        "files_with_audio": 4
+      }
+    },
+    {
+      "case_id": "h_f02_sib",
+      "mapping": {
+        "A": "B0_pure_fdtd",
+        "B": "RouteA_Iter4_v5",
+        "C": "RouteA_Iter1",
+        "D": "RouteA_Iter2_v2gan"
+      },
+      "ranks": {
+        "RouteA_Iter4_v5": 1,
+        "RouteA_Iter2_v2gan": 2,
+        "B0_pure_fdtd": 3,
+        "RouteA_Iter1": 4
+      },
+      "winners": {
+        "naturalness": "RouteA_Iter4_v5",
+        "timbre_realism": "RouteA_Iter4_v5",
+        "intelligibility_articulation": "RouteA_Iter4_v5",
+        "artifact_freedom": "RouteA_Iter2_v2gan"
+      },
+      "scores": {
+        "B0_pure_fdtd": {
+          "naturalness": 2,
+          "timbre_realism": 2,
+          "intelligibility_articulation": 4,
+          "artifact_freedom": 2.5,
+          "overall": 2.5,
+          "brief_note": "0.69–1.29s: conspicuous grainy hiss on “sashes” against narrow, buzzy vowels. 2.13–2.55s: “sharply when the” has a rough, mechanically connected quality. 3.69–4.19s: sharp, slightly splattery consonant releases in “sunlit.”"
+        },
+        "RouteA_Iter4_v5": {
+          "naturalness": 3,
+          "timbre_realism": 3,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3,
+          "overall": 3.5,
+          "brief_note": "0.44–1.29s: clearest distinction between the sibilants in “silk sashes.” 1.44–2.34s: fuller vowels and more convincing transitions through “rustled sharply.” 2.95–3.21s: a slightly honky, ringing vowel in “rushed.” The ending remains somewhat mechanical."
+        },
+        "RouteA_Iter1": {
+          "naturalness": 2,
+          "timbre_realism": 1.5,
+          "intelligibility_articulation": 3.5,
+          "artifact_freedom": 2.5,
+          "overall": 2.5,
+          "brief_note": "0.20–0.64s: thin, underpowered voicing in “smooth silk,” with the hiss disproportionately prominent. 1.80–2.50s: hollow vowel color and slightly wavering joins. 4.18–5.37s: compressed syllables in “conservatory” followed by a pinched, buzzy “doors.”"
+        },
+        "RouteA_Iter2_v2gan": {
+          "naturalness": 2.5,
+          "timbre_realism": 2.5,
+          "intelligibility_articulation": 4,
+          "artifact_freedom": 3.5,
+          "overall": 3,
+          "brief_note": "0.20–0.41s: rounded, relatively warm vowel in “smooth.” 1.80–1.92s: softer, less abrasive /ʃ/ in “sharply.” 2.69–3.33s: somewhat subdued consonant edges across “guests rushed.” 4.93–5.37s: smooth but conspicuously regular voicing on “doors.”"
+        }
+      },
+      "physical_defect_diagnosis": "All four share a conspicuously periodic glottal buzz, hurried syllable transitions and a stiff phrase ending. A and C have relatively weak upper vowel formants against prominent frication, particularly the coarse 2–3 kHz component of /ʃ/. This makes the noise sound detached from the voiced tract. A retains slightly more vocal body than C, breaking their close overall tie. B has better-defined upper formants and clearer separation of /s/ from /ʃ/, although a pronounced 700–800 Hz vowel resonance occasionally sounds honky. D has stronger fundamental energy and gentler frication, reducing harshness but also softening articulation. No clear lexical substitutions or gross clipping were audible.",
+      "verification": {
+        "case_id": "h_f02_sib",
+        "attempt": 1,
+        "seconds": 238.1,
+        "video_view_ok": 4,
+        "video_view_err": 0,
+        "files_with_audio": 4
+      }
+    },
+    {
+      "case_id": "h_f03_stop",
+      "mapping": {
+        "A": "RouteA_Iter2_v2gan",
+        "B": "B0_pure_fdtd",
+        "C": "RouteA_Iter1",
+        "D": "RouteA_Iter4_v5"
+      },
+      "ranks": {
+        "RouteA_Iter4_v5": 1,
+        "B0_pure_fdtd": 2,
+        "RouteA_Iter1": 3,
+        "RouteA_Iter2_v2gan": 4
+      },
+      "winners": {
+        "naturalness": "RouteA_Iter4_v5",
+        "timbre_realism": "RouteA_Iter4_v5",
+        "intelligibility_articulation": "RouteA_Iter4_v5",
+        "artifact_freedom": "RouteA_Iter4_v5"
+      },
+      "scores": {
+        "RouteA_Iter2_v2gan": {
+          "naturalness": 2.5,
+          "timbre_realism": 2.0,
+          "intelligibility_articulation": 3.5,
+          "artifact_freedom": 2.5,
+          "overall": 2.5,
+          "brief_note": "A conspicuous buzzy flutter runs through “tapped the cracked” (0.52–1.14s). The consonants in “bright ticket” (4.18–4.74s) sound scratchy and mechanically detached from the vowels."
+        },
+        "B0_pure_fdtd": {
+          "naturalness": 3.0,
+          "timbre_realism": 3.0,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 3.0,
+          "overall": 3.0,
+          "brief_note": "“David” (0.14–0.44s) has slightly more vocal body than C. The /s/ in “twice” (2.16–2.28s) stands out against a hollow vowel, and the final release of “inside” (5.25–5.34s) sounds hissy."
+        },
+        "RouteA_Iter1": {
+          "naturalness": 3.0,
+          "timbre_realism": 2.5,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 3.0,
+          "overall": 3.0,
+          "brief_note": "Clean pauses, but the voice sounds thin and reedy. The sibilants in “plastic” (1.45–1.54s) and “twice” (2.16–2.28s) are disproportionately prominent. “Briefly” fades into a weak, synthetic-sounding tail (3.25–3.45s)."
+        },
+        "RouteA_Iter4_v5": {
+          "naturalness": 3.5,
+          "timbre_realism": 3.5,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.5,
+          "overall": 3.5,
+          "brief_note": "The vowels and stop transitions in “tapped the cracked plastic” (0.50–1.68s) are the most convincing. “Paused briefly” (2.50–3.45s) flows smoothly. The attack on “tucked” (3.78–3.94s) remains slightly exaggerated."
+        }
+      },
+      "physical_defect_diagnosis": "A has an overly prominent periodic voicing component, producing a persistent electronic buzz beneath scratchy consonant releases. B and C share a hollow, concentrated lower-midrange resonance around 400–750 Hz and comparatively weak upper vowel harmonics. Their sibilants sound somewhat disconnected from the voiced speech. B retains slightly more low-frequency warmth, giving it a narrow advantage over C. D has better-defined vowel resonances and more integrated stop releases, although its sharp attacks and stiff phrase endings still betray synthesis. All four have very similar timing and limited natural breath variation.",
+      "verification": {
+        "case_id": "h_f03_stop",
+        "attempt": 1,
+        "seconds": 173.0,
+        "video_view_ok": 4,
+        "video_view_err": 0,
+        "files_with_audio": 4
+      }
+    },
+    {
+      "case_id": "h_f08_prose",
+      "mapping": {
+        "A": "RouteA_Iter4_v5",
+        "B": "RouteA_Iter2_v2gan",
+        "C": "RouteA_Iter1",
+        "D": "B0_pure_fdtd"
+      },
+      "ranks": {
+        "RouteA_Iter2_v2gan": 1,
+        "B0_pure_fdtd": 2,
+        "RouteA_Iter1": 3,
+        "RouteA_Iter4_v5": 4
+      },
+      "winners": {
+        "naturalness": "RouteA_Iter2_v2gan",
+        "timbre_realism": "RouteA_Iter2_v2gan",
+        "intelligibility_articulation": "B0_pure_fdtd",
+        "artifact_freedom": "RouteA_Iter2_v2gan"
+      },
+      "scores": {
+        "RouteA_Iter4_v5": {
+          "naturalness": 2.5,
+          "timbre_realism": 2.0,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 2.5,
+          "overall": 2.5,
+          "brief_note": "At 0.38–1.32s, 'progress comes' has a conspicuous reedy buzz and brittle consonant edges. At 3.85–4.84s, 'fresh sentences' sounds scratchy and metallic. The final 'tuning' at 6.35–6.80s has a rigid nasal decay."
+        },
+        "RouteA_Iter2_v2gan": {
+          "naturalness": 3.0,
+          "timbre_realism": 3.5,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 3.5,
+          "overall": 3.5,
+          "brief_note": "At 0.22–0.84s, 'true progress' has the fullest, warmest vowel sound. The sibilants around 2.78–3.15s are comparatively smooth, although 'hypothesis honestly' runs together. At 5.08–6.80s, the voice retains a convincing low-frequency body despite the stiff cadence."
+        },
+        "RouteA_Iter1": {
+          "naturalness": 2.5,
+          "timbre_realism": 2.5,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 3.0,
+          "overall": 3.0,
+          "brief_note": "At 0.40–1.30s, the vowels sound slightly hollow and underpowered. At 2.80–3.15s and 4.50–4.84s, the sibilants have a concentrated, whistling edge. The voice thins noticeably through 'during tuning' at 6.05–6.80s."
+        },
+        "B0_pure_fdtd": {
+          "naturalness": 2.5,
+          "timbre_realism": 3.0,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.0,
+          "overall": 3.0,
+          "brief_note": "At 1.68–2.32s, 'testing each' has particularly distinct consonant transitions. At 5.28–5.96s, 'never touched' combines clear vowels with a well-defined affricate release. The ending at 6.35–6.80s retains some hollow resonance and mechanical voicing."
+        }
+      },
+      "physical_defect_diagnosis": "All four preserve the target words with very similar timing. The shared weakness is overly regular, buzzy voicing with limited breath variation and a stiff phrase-final nasal decay. A has the strongest hollow, brassy coloration around 600–1000 Hz, compounded by abrasive frication. C and D share a narrower, conspicuous sibilant resonance around 4.3 kHz, especially at the end of 'sentences'. D has slightly stronger low-frequency voicing than C, improving vowel body and consonant contrast. B has the strongest fundamental relative to the middle harmonics, giving it the most convincing glottal warmth and least intrusive metallic edge. The differences are modest, particularly between C and D. No obvious hard clipping or major dropouts are audible.",
+      "verification": {
+        "case_id": "h_f08_prose",
+        "attempt": 1,
+        "seconds": 195.6,
+        "video_view_ok": 4,
+        "video_view_err": 0,
+        "files_with_audio": 4
+      }
+    }
+  ]
+}
