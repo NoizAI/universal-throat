@@ -111,6 +111,8 @@ pub struct GlottisParams {
     pub corr_perturb: f64,
     /// Body-area scale for `adduct_gate` thresholds (`0.08..0.22 * abduct_scale` cm²; `1.0` = bit-identical legacy male cm²).
     pub abduct_scale: f64,
+    /// Step `src_drift` on the exact `fs / 32` clock instead of once per glottal cycle.
+    pub src_drift_fix: bool,
 }
 
 pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
@@ -157,6 +159,7 @@ pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
     syll_asym_dyn: 0.0,
     corr_perturb: 0.0,
     abduct_scale: 1.0,
+    src_drift_fix: false,
 };
 
 #[derive(Clone, Debug)]
@@ -195,6 +198,7 @@ pub struct ParametricGlottis {
     sm_coef: f64,
     // Kinematic zipper slice constants, refreshed at the start of each cycle.
     src_drift: Drift,
+    src_drift_value: f64,
     ret_rng: Rng,
     zip_tp: [f64; 4],
     zip_inv_tp: [f64; 4],
@@ -253,6 +257,7 @@ impl ParametricGlottis {
             amp_sm: 0.0,
             sm_coef: 1.0 - exp(-1.0 / (0.004 * fs)),
             src_drift: Drift::new(fs / 32.0, 0.5, 9187),
+            src_drift_value: 0.0,
             ret_rng: Rng::new(0x51a7_3c11),
             zip_tp: [0.4; 4],
             zip_inv_tp: [2.5; 4],
@@ -287,6 +292,7 @@ impl ParametricGlottis {
         self.dp_acc = 0.0;
         self.dp_cnt = 0;
         self.dp_cycle = 6.4 * CM_H2O;
+        self.src_drift_value = 0.0;
         self.zip_ready = false;
         self.zip_alt_oq = 0.0;
         self.zip_alt_fil = 1.0;
@@ -317,6 +323,9 @@ impl ParametricGlottis {
         if self.drift_counter <= 0 {
             self.drift_counter = 32;
             self.drift_value = self.drift.step();
+            if p.src_drift_fix {
+                self.src_drift_value = self.src_drift.step();
+            }
             self.vib_phase += ((p.vibrato_rate * 32.0) / self.fs) * (1.0 + 0.04 * self.drift_value);
             if self.vib_phase > 1.0 {
                 self.vib_phase -= 1.0;
@@ -460,7 +469,11 @@ impl ParametricGlottis {
     /// Update cached 4-slice physical zipper constants pitch-synchronously at glottal closure.
     #[inline]
     fn update_zipper_cache(&mut self, p: GlottisParams) {
-        let sd = self.src_drift.step() * p.source_drift;
+        let sd = if p.src_drift_fix {
+            self.src_drift_value * p.source_drift
+        } else {
+            self.src_drift.step() * p.source_drift
+        };
         let eff_delta = p.effort - 0.5;
         let corr_oq = if p.corr_perturb > 0.0 {
             clamp(p.corr_perturb, 0.0, 1.5) * 0.022 * self.corr_mod * self.corr_q

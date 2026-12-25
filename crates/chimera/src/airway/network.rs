@@ -390,6 +390,8 @@ pub struct AirwayNetwork {
     // --- physical 1-pole high-pass on skin/wall radiation ONLY (0 = bypass) ---
     wall_rad_hp_alpha: f64,
     wall_rad_hp_lp: f64,
+    // --- P0 lip radiation fix (0 = legacy bit-identical) ---
+    lip_rad_fix: f64,
 
     // --- sources/boundaries ---
     noise: Vec<NoiseSource>,
@@ -589,6 +591,7 @@ impl AirwayNetwork {
             th2_p: Vec::new(),
             wall_rad_hp_alpha: 0.0,
             wall_rad_hp_lp: 0.0,
+            lip_rad_fix: 0.0,
             noise: Vec::with_capacity(16),
             noise_next: Vec::with_capacity(16),
             rng: Rng::new(12345),
@@ -1133,6 +1136,11 @@ impl AirwayNetwork {
             self.wall_rad_hp_alpha = 0.0;
             self.wall_rad_hp_lp = 0.0;
         }
+    }
+
+    /// Blend `0.0` (legacy `p_mean / L_r`) .. `1.0` (momentum-consistent `(ul - ul_raw_prev) / dt`) on lip radiation.
+    pub fn set_lip_rad_fix(&mut self, mix: f64) {
+        self.lip_rad_fix = if mix < 0.0 { 0.0 } else if mix > 1.0 { 1.0 } else { mix };
     }
 
     /// Replace one tube's skin/wall radiation fraction without allocating.
@@ -2210,7 +2218,8 @@ impl AirwayNetwork {
                 let p_old = self.p[k];
                 // energy-safe: when the radiation inertance grows (aperture closing) conserve momentum
                 let lp = self.rad_l_prev[r];
-                let mut ul_prev = self.rad_ul[r];
+                let ul_raw_prev = self.rad_ul[r];
+                let mut ul_prev = ul_raw_prev;
                 if lp > 0.0 && lr > lp {
                     ul_prev *= lp / lr;
                 }
@@ -2239,7 +2248,13 @@ impl AirwayNetwork {
                 let ur = 0.5 * (ul_prev + ul) + g * (p_new + p_old);
                 self.rad_u[r] = ur;
                 if self.flanagan_rad_out && rad_i == self.lip_rad {
-                    rad_direct += (0.5 * (p_old + p_new)) / lr;
+                    let du_old = (0.5 * (p_old + p_new)) / lr;
+                    if self.lip_rad_fix > 0.0 {
+                        let du_cons = (ul - ul_raw_prev) * inv_t;
+                        rad_direct += du_old + self.lip_rad_fix * (du_cons - du_old);
+                    } else {
+                        rad_direct += du_old;
+                    }
                 } else {
                     rad_total += self.nasal_radiated(rad_i, ur);
                 }

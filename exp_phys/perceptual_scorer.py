@@ -65,14 +65,13 @@ def _build_mel_fb(sr: int, n_fft: int, n_mels: int = 80, fmin: float = 60.0, fma
     return fb
 
 
-def _load_norm_mono(path: Path) -> tuple[np.ndarray, np.ndarray]:
-    """Load WAV, active-RMS normalize to -23 dBFS, return (wav_24k, wav_16k) float32."""
+def load_norm_24k_16k(path: Path, need_16k: bool = True) -> tuple[np.ndarray, np.ndarray | None]:
+    """Load WAV once, active-RMS normalize to -23 dBFS, return (wav_24k, wav_16k_or_None) float32."""
     x, sr = sf.read(str(path), dtype="float32")
     if x.ndim > 1:
         x = x.mean(axis=1)
     x = np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
     x = x - float(np.mean(x))
-    # Fast vectorized active RMS
     win = max(1, int(round(sr * 0.02)))
     if x.size >= win:
         n_fr = x.size // win
@@ -85,7 +84,16 @@ def _load_norm_mono(path: Path) -> tuple[np.ndarray, np.ndarray]:
     if rms > 1e-7:
         x = x * (TARGET_RMS / rms)
     x24 = soxr.resample(x, sr, SR_SPEC).astype(np.float32) if sr != SR_SPEC else x.astype(np.float32)
+    x24 = np.clip(x24, -1.0, 1.0)
+    if not need_16k:
+        return x24, None
     x16 = soxr.resample(x, sr, SR_WAVLM).astype(np.float32) if sr != SR_WAVLM else x.astype(np.float32)
+    return x24, x16
+
+
+def _load_norm_mono(path: Path) -> tuple[np.ndarray, np.ndarray]:
+    x24, x16 = load_norm_24k_16k(path, need_16k=True)
+    assert x16 is not None
     return x24, x16
 
 
@@ -106,7 +114,10 @@ class PerceptualScorer:
         self.batch_size = batch_size
         torch.set_num_threads(1)
 
-        self.wavlm = AutoModel.from_pretrained(wavlm_model_id).to(self.device).eval()
+        self.wavlm = AutoModel.from_pretrained(wavlm_model_id)
+        # Early-exit: only layers 1-3 and 5-7 are used; drop layers 8-12 to save ~40% forward cost.
+        self.wavlm.encoder.layers = self.wavlm.encoder.layers[:7]
+        self.wavlm = self.wavlm.to(self.device).eval()
         for p in self.wavlm.parameters():
             p.requires_grad_(False)
 
@@ -171,7 +182,7 @@ class PerceptualScorer:
             h_lo = torch.stack([hs[1].float(), hs[2].float(), hs[3].float()], dim=0).mean(dim=0)
             h_mid = torch.stack([hs[5].float(), hs[6].float(), hs[7].float()], dim=0).mean(dim=0)
             for i, l in enumerate(lens):
-                t_frames = max(1, (l // 320) - 1)
+                t_frames = max(1, (l - 400) // 320 + 1)
                 t_frames = min(t_frames, h_lo.shape[1])
                 out.append((h_lo[i, :t_frames].contiguous(), h_mid[i, :t_frames].contiguous()))
         return out
@@ -210,7 +221,7 @@ class PerceptualScorer:
             "ltas": ltas,
         }
 
-    def _extract_features_batch(self, wav_paths: list[Path]) -> list[dict[str, Any]]:
+    def _extract_features_batch(self, wav_paths: list[Path], return_wavs: bool = False) -> Any:
         wavs_24: list[np.ndarray] = []
         wavs_16: list[np.ndarray] = []
         for p in wav_paths:
@@ -224,6 +235,8 @@ class PerceptualScorer:
             sp["h_lo"] = h_lo
             sp["h_mid"] = h_mid
             out.append(sp)
+        if return_wavs:
+            return out, wavs_24
         return out
 
     @torch.no_grad()
@@ -231,33 +244,31 @@ class PerceptualScorer:
         # WavLM shallow L1-3 & mid L5-7 (time-aligned, cropped to min T)
         t_lo = min(pred["h_lo"].shape[0], ref["h_lo"].shape[0])
         pl, rl = pred["h_lo"][:t_lo], ref["h_lo"][:t_lo]
-        cos_lo = 1.0 - F.cosine_similarity(pl, rl, dim=-1).mean()
-        l1_lo = (pl - rl).abs().mean()
-        wavlm_lo = float((cos_lo + 0.5 * l1_lo).item())
+        wavlm_lo_t = (1.0 - F.cosine_similarity(pl, rl, dim=-1).mean()) + 0.5 * (pl - rl).abs().mean()
 
         t_m = min(pred["h_mid"].shape[0], ref["h_mid"].shape[0])
         pm, rm = pred["h_mid"][:t_m], ref["h_mid"][:t_m]
-        cos_m = 1.0 - F.cosine_similarity(pm, rm, dim=-1).mean()
-        l1_m = (pm - rm).abs().mean()
-        wavlm_mid = float((cos_m + 0.5 * l1_m).item())
+        wavlm_mid_t = (1.0 - F.cosine_similarity(pm, rm, dim=-1).mean()) + 0.5 * (pm - rm).abs().mean()
 
         # MR-STFT (Spectral Convergence + Log-Mag L1)
-        sc_sum = 0.0
-        lm_sum = 0.0
+        stft_terms = []
         for n_fft, _, _ in self.stft_cfgs:
             a, b = pred["mags"][n_fft], ref["mags"][n_fft]
             T = min(a.shape[1], b.shape[1])
             a, b = a[:, :T], b[:, :T]
             sc = torch.linalg.norm(b - a) / (torch.linalg.norm(b) + 1e-7)
             lm = (torch.log(a.clamp_min(1e-5)) - torch.log(b.clamp_min(1e-5))).abs().mean()
-            sc_sum += float(sc.item())
-            lm_sum += float(lm.item())
-        mr_stft = (sc_sum + lm_sum) / len(self.stft_cfgs)
+            stft_terms.append(sc + lm)
+        mr_stft_t = torch.stack(stft_terms).mean()
 
         # 80-bin Log-Mel L1 + 13-band LTAS L1 (scaled cleanly)
         Tm = min(pred["log_mel"].shape[1], ref["log_mel"].shape[1])
-        mel_l1 = float((pred["log_mel"][:, :Tm] - ref["log_mel"][:, :Tm]).abs().mean().item())
-        ltas_l1 = float((pred["ltas"] - ref["ltas"]).abs().mean().item()) / 6.0
+        mel_l1_t = (pred["log_mel"][:, :Tm] - ref["log_mel"][:, :Tm]).abs().mean()
+        ltas_l1_t = (pred["ltas"] - ref["ltas"]).abs().mean() / 6.0
+
+        # Single GPU->CPU sync for all scalar metrics
+        vals = torch.stack([wavlm_lo_t, wavlm_mid_t, mr_stft_t, mel_l1_t, ltas_l1_t]).cpu().tolist()
+        wavlm_lo, wavlm_mid, mr_stft, mel_l1, ltas_l1 = vals
 
         # Peak-to-Valley penalty (PVC-pipe sharpness)
         p2v_pen = abs(pred["p2v"] - ref["p2v"]) / 10.0
@@ -312,14 +323,21 @@ class PerceptualScorer:
         ref_texts: list[str],
         *,
         with_whisper: bool = True,
-    ) -> list[dict[str, Any]]:
-        feats = self._extract_features_batch(wav_paths)
+        return_wavs_24k: bool = False,
+    ) -> Any:
+        if return_wavs_24k:
+            feats, wavs_24 = self._extract_features_batch(wav_paths, return_wavs=True)
+        else:
+            feats = self._extract_features_batch(wav_paths, return_wavs=False)
+            wavs_24 = None
         out: list[dict[str, Any]] = []
         for wp, uid, rt, fd in zip(wav_paths, item_ids, ref_texts, feats):
             rec = self._compare_pair(fd, self.refs[uid])
             if with_whisper and self.whisper is not None:
                 rec["whisper"] = self.score_whisper(wp, rt)
             out.append(rec)
+        if return_wavs_24k:
+            return out, wavs_24
         return out
 
 

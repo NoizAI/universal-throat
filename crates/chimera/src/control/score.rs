@@ -409,7 +409,11 @@ impl GestureScore {
         for g in &self.gestures {
             // quick reject: entirely outside its window (activation 0, speed window closed)
             let lo = g.t0 - g.ramp_in;
-            let in_speed = g.speed.is_some_and(|s| s != 0.0) && t >= lo && t <= g.end();
+            let hi = g.end();
+            if t < lo || t > hi {
+                continue;
+            }
+            let in_speed = g.speed.is_some_and(|s| s != 0.0);
             let act = activation(g, t);
             if act <= 0.0 && !in_speed {
                 continue;

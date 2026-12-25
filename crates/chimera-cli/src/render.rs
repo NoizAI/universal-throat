@@ -1548,6 +1548,7 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                 let base_f0 = job_profile.as_ref().and_then(|p| p.f0_hz).unwrap_or(cached.f0);
                                 let spoken_voice = cached.align.spoken_voice.unwrap_or(cached.english_speech);
                                 let mut voice = HumanVoice::new(fs_out, b, os);
+                                voice.set_telemetry(false);
                                 voice.set_spoken_english(spoken_voice);
                                 if let Err(e) = voice_style(&mut voice, base_f0, spoken_voice) {
                                     errors.lock().unwrap().push(format!("{stem}: {e}"));

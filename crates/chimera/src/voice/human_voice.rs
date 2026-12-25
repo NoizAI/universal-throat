@@ -769,6 +769,10 @@ pub struct SpokenV2Tuning {
     pub buccal_area: f64,
     /// Multiplier on spoken alveolar `/s/` boost (`0.0` = default `1.0×`).
     pub alv_boost_scale: f64,
+    /// P0 fix blend: momentum-consistent lip radiation output (`0.0` = legacy `p/Lr`, `1.0` = fixed).
+    pub lip_rad_fix: f64,
+    /// P0 fix: step `src_drift` on exact `fs/32` clock instead of per-glottal-cycle (`0.0` = off, `>0.5` = on).
+    pub src_drift_fix: f64,
 }
 
 /// Closure and skew of the area pulse. The closure steepens only above the speaking effort:
@@ -988,6 +992,7 @@ pub struct HumanVoice {
     dc_y: f64,
     dc_coef: f64,
     // telemetry accumulators
+    telemetry: bool,
     rms_acc: Vec<f64>,
     rms_count: u32,
     flow_sm: Vec<f64>,
@@ -1119,6 +1124,7 @@ impl HumanVoice {
             dc_x: 0.0,
             dc_y: 0.0,
             dc_coef: exp((-2.0 * PI * 25.0) / fs_out),
+            telemetry: true,
             rms_acc: vec![0.0; n_tract],
             rms_count: 0,
             flow_sm: vec![0.0; n_tract],
@@ -1462,6 +1468,11 @@ impl HumanVoice {
         self.propagation.set_cavity_voice_cond_full(c);
     }
 
+    /// Toggle offline UI telemetry (glottal scope & pressure RMS stats); disable in headless render for speed.
+    pub fn set_telemetry(&mut self, on: bool) {
+        self.telemetry = on;
+    }
+
     /// Apply spoken-English v2 physics & micro-dynamics tuning overrides without allocating.
     pub fn set_v2_tuning(&mut self, t: SpokenV2Tuning) {
         self.v2_tuning = t;
@@ -1484,6 +1495,8 @@ impl HumanVoice {
         }
         self.airway.set_v2_organs(t.ventricle_area, t.sublingual_area, t.buccal_area);
         self.airway.set_alv_boost_scale(t.alv_boost_scale);
+        self.airway.net.set_lip_rad_fix(t.lip_rad_fix);
+        self.glottis.params.src_drift_fix = t.src_drift_fix > 0.5;
         self.apply_source();
     }
 
@@ -1610,6 +1623,8 @@ impl HumanVoice {
             self.airway.net.set_thermal_loss_lo(0.0, 0.0);
             self.airway.set_v2_organs(0.0, 0.0, 0.0);
             self.airway.set_alv_boost_scale(1.0);
+            self.airway.net.set_lip_rad_fix(0.0);
+            self.glottis.params.src_drift_fix = false;
             self.propagation.set_chest_tilt(0.0);
             self.propagation.set_chest_freq_hz(200.0);
             self.propagation.set_directivity_db(0.0);
@@ -2375,32 +2390,36 @@ impl HumanVoice {
                         v = js_sign(v) * (0.85 + 0.15 * tanh((al - 0.85) / 0.15));
                     }
                     *o = v as f32;
-                    self.out_acc += v * v;
-                    self.out_count += 1;
-                    // glottal scope at output rate
-                    self.scope_area[self.scope_pos] = a as f32;
-                    self.scope_flow[self.scope_pos] = net.u[gp] as f32;
-                    let ph = if self.two_mass_on { self.two_mass.cycle_phase() } else { self.glottis.cycle_phase() };
-                    if ph < self.last_phase {
-                        self.cycle_starts[self.cycle_idx & 7] = self.scope_pos;
-                        self.cycle_idx += 1;
+                    if self.telemetry {
+                        self.out_acc += v * v;
+                        self.out_count += 1;
+                        // glottal scope at output rate
+                        self.scope_area[self.scope_pos] = a as f32;
+                        self.scope_flow[self.scope_pos] = net.u[gp] as f32;
+                        let ph = if self.two_mass_on { self.two_mass.cycle_phase() } else { self.glottis.cycle_phase() };
+                        if ph < self.last_phase {
+                            self.cycle_starts[self.cycle_idx & 7] = self.scope_pos;
+                            self.cycle_idx += 1;
+                        }
+                        self.last_phase = ph;
+                        self.scope_pos = (self.scope_pos + 1) % SCOPE_LEN;
                     }
-                    self.last_phase = ph;
-                    self.scope_pos = (self.scope_pos + 1) % SCOPE_LEN;
                 }
-                // decimated RMS accumulation for the pressure visualisation
-                self.sub = self.sub.wrapping_add(1);
-                if self.sub & 3 == 0 {
-                    let p = &self.airway.net.p;
-                    for k in 0..n_ph {
-                        let v = p[ph_first + k];
-                        self.rms_acc[k] += v * v;
+                if self.telemetry {
+                    // decimated RMS accumulation for the pressure visualisation
+                    self.sub = self.sub.wrapping_add(1);
+                    if self.sub & 3 == 0 {
+                        let p = &self.airway.net.p;
+                        for k in 0..n_ph {
+                            let v = p[ph_first + k];
+                            self.rms_acc[k] += v * v;
+                        }
+                        for k in 0..n_or {
+                            let v = p[or_first + k];
+                            self.rms_acc[n_ph + k] += v * v;
+                        }
+                        self.rms_count += 1;
                     }
-                    for k in 0..n_or {
-                        let v = p[or_first + k];
-                        self.rms_acc[n_ph + k] += v * v;
-                    }
-                    self.rms_count += 1;
                 }
             }
         }
