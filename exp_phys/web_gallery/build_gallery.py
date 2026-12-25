@@ -66,6 +66,18 @@ ARM_META = {
         "color": "#22c55e",
         "note": "disable_cavity=true · chimera_v6_p2：男声恢复自然 B0 声道长度并去掉浑浊感，女声恢复 0–350 Hz 基频 +1.85 dB；未见 held16 UV2=2.958 / WER=4.17% 刷新纯物理最佳，AB+BA 盲测女声 3-0 胜 B0，男声持续元音仍有轻微颗粒感（正由 Phase 3 + 6D 去颗粒修复）",
     },
+    "RouteA_v6_p3": {
+        "label": "RouteA v6-P3 (Pure FDTD)",
+        "badge": "100% 纯物理 · v6ShortChcf + 6D 去颗粒抛光",
+        "color": "#10b981",
+        "note": "disable_cavity=true · chimera_v6_p3：解锁短句 CHCF 韵律 + 6D 平滑度/去颗粒抛光（保留自然声道长度），显著改善持续元音颗粒感与 VCTK-48k LTAS",
+    },
+    "RouteA_v6_p4_P2": {
+        "label": "RouteA v6-P4 P2MotorNet",
+        "badge": "100% 纯物理 · 预发声 100 Hz 运动控制器 (声门 0–5)",
+        "color": "#38bdf8",
+        "note": "disable_cavity=true · chimera_v6_p3 + P2MotorNet (501K 参数，严格发声前生成 100 Hz 声门残差轨迹，零声码器/零发声后神经网络)",
+    },
     "RouteA_Iter2": {
         "label": "RouteA Iter2 (Pure FDTD+)",
         "badge": "100% 纯物理",
@@ -143,7 +155,7 @@ def build_html(arms: list[str], extra_note: str = "") -> str:
 
     base_arm = arms[0]
     cfg_blocks = []
-    for cfg_arm in ("RouteA_v6_p2", "RouteA_Iter4_v5"):
+    for cfg_arm in ("RouteA_v6_p3", "RouteA_Iter4_v5"):
         if cfg_arm in metrics and metrics[cfg_arm].get("config"):
             cfg_json = html.escape(json.dumps(metrics[cfg_arm]["config"], indent=2, ensure_ascii=False))
             cfg_blocks.append(f"""

@@ -134,3 +134,27 @@ Hard Red Lines: `disable_cavity: true`, ZERO neural networks at or after phonati
   - **Pooled `dev48` `RouteA_v6_p3`**: **`z_v5=-0.7051` (`+0.039` vs `v6_p2`, `+0.108` vs `Iter5`, `+0.132` vs `Iter4`)**, **`UV2=3.0723`**, **`WER=5.77%(34/589)`** (tied best pure-physics `dev48` WER!).
 - **HTML Gallery**: decluttered to 4 core columns (`B0, Iter4_v5, v6_p2, B_ref`), stripped all old `Loss/GAN/MPD/P2V` metrics (`UV2 + WER` only).
 - **Next Action**: Commit & push Phase 3 + Phase 4 Rust/tooling, then launch **Phase 4 `P2MotorNet`** (`exp_phys/train_p2_motor.py`, 4×3090, 3 rounds Real-FDTD-Verified Surrogate Teacher + Hybrid Policy + DAgger on strictly disjoint `train240`; `disc_v4.pt` frozen unseen audit, `held64` SEALED).
+
+### 2026-12-25 22:57 UTC — Phase 4 `P2MotorNet` (100% Pre-Phonation 100 Hz Glottal Controller) + 3× AB+BA `dev48` Blind Audits
+- **Training (`exp_phys/train_p2_motor.py`, 4×3090, `51m39s`, `train240` strictly 0-overlap, `501,260` params)**:
+  - Offline sequence surrogate held-out `Spearman rho`: **`+0.189 (R1) → +0.544 (R2) → +0.628 (R3)`**.
+  - Teacher real-FDTD reward: **`237/240`** improved with 0 WER regression (`+0.349 → +0.442 → +0.517`).
+  - Channel-group ablation (`ablation_channels.json`): tongue/lip/jaw/velum (`ch 6..11`) drove `WER 9.3–44.8%` at `α≥0.35`, while **glottal-only (`ch 0..5`: `d_f0_st, d_breath, d_oq, d_sharp, d_asym, d_asp`)** at `a=1.00` kept articulation clean and jumped both judges sharply. Predicted `a=1.0` channel means: `d_f0_st=+1.234 st, d_breath=-0.133, d_oq=+0.059, d_sharp=-0.088, d_asym=-0.018, d_asp=+0.120`.
+- **Cross-Judge Formal Summary (`held64` 100% SEALED; `disc_v4.pt` FROZEN unseen audit)**:
+  - **`held16`**:
+    - `B0_pure_fdtd`: `UV2=2.7932, WER=5.83%, z5=-0.6830 (M=-0.538, F=-0.828), z4=-0.7122`
+    - `RouteA_Iter4_v5`: `UV2=2.9248, WER=5.42%, z5=-0.9300 (M=-0.726, F=-1.134), z4=-0.3943`
+    - `RouteA_v6_p2`: `UV2=2.9584, WER=4.17%, z5=-0.8232 (M=-0.714, F=-0.932), z4=-0.5075`
+    - `RouteA_v6_p3`: `UV2=2.9541, WER=4.17%, z5=-0.7869 (M=-0.657, F=-0.917), z4=-0.5525`
+    - **`RouteA_v6_p4_P2` (glottal 0–5, `a=1.00`)**: `UV2=2.8942 (M=3.1035, F=2.6848), WER=5.00%, z5=-0.6842 (M=-0.651, F=-0.718!), z4=-0.4070 (M=-0.521, F=-0.293!)` — **`+0.246 z5` vs `Iter4`, `+0.103 z5 / +0.146 z4` vs `v6_p3`, `+0.305 z4` vs `B0`!**
+  - **`dev48`**:
+    - `B0_pure_fdtd`: `UV2=2.7610, WER=10.02%, z5=-0.6001 (M=-0.549, F=-0.651), z4=-0.6140`
+    - `RouteA_Iter4_v5`: `UV2=2.9400, WER=5.94%, z5=-0.8368 (M=-0.732, F=-0.941), z4=-0.3166`
+    - `RouteA_v6_p3`: `UV2=3.0719 (M=3.2060, F=2.9378), WER=5.77%, z5=-0.7051 (M=-0.681, F=-0.730), z4=-0.4774`
+    - **`RouteA_v6_p4_P2`**: `UV2=3.0136 (M=3.1269, F=2.9003), WER=6.96%, z5=-0.6076 (M=-0.660, F=-0.555!), z4=-0.3312 (M=-0.481, F=-0.182!)` — Female beats `B0` Female on `z5` by `+0.096`!
+- **3× AB+BA Dual-Order `dev48` Blind Audits (`8M+8F`, unprimed)**:
+  - **`dev48_s16_v6p4_vs_b0`** (`Slot B-A=+0.047, ties=5/16`): **`RouteA_v6_p4_P2` CRUSHED `B0` `9–2`**, `ov=3.14 vs 2.94 (+0.20, timb +0.23, artf +0.27)`! **Female `6–0` (`ov 3.031 vs 2.656, +0.375!`), Male `3–2` (`ov 3.250 vs 3.219`)** — completely overturned `v6_p2`'s `1–4` Male loss to `B0`!
+  - **`dev48_s16_v6p4_vs_v6p3`** (`Slot B-A=+0.172, ties=12/16`): **`RouteA_v6_p4_P2` edged `v6_p3` `3–1`** (`ov 3.12 vs 3.17`). **Female `3–1` (`timb 2.812 vs 2.688`), Male `0–0` (`8` ties, `ov 3.125 vs 3.312`)**.
+  - **`dev48_s16_v6p4_vs_i4`** (`Slot B-A=+0.047, ties=10/16`): **DEAD TIE `3–3` (`ov 3.14 vs 3.16`)** (vs `v6_p2`'s `1–4` loss!). **Female `2–1` (`ov 3.062 vs 3.000`), Male `1–2` (`ov 3.219 vs 3.312`, narrowing `v6_p2`'s `0–3` loss without `Iter4`'s deep/muddy `+10%` tract elongation)**.
+- **Clean 5-Column HTML Gallery**: live at `https://protest-nuclear-empirical-june.trycloudflare.com` (`UV2 + WER` only, zero old `Loss/GAN`).
+- **Takeaway / Open Opportunity**: `P2MotorNet (glottal 0–5)` was a **huge win on Female** (`6–0` vs `B0`, `3–1` vs `v6_p3`, `2–1` vs `Iter4`, `z5 +0.199` on `held16`!), whereas on Male `v6_p3` (`ov 3.312`) + slight residual `P2` flutter left `1–2` vs `Iter4`. Handing back to planning model to decide whether to run a clean Male-vs-Female hybrid / dedicated `glottal-only` `P2MotorNet v2` + `v6_p3` blind check!
