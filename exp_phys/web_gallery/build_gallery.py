@@ -30,9 +30,15 @@ ARM_META = {
         "color": "#10b981",
         "note": "disable_cavity=true · Iter1 physical calibration (0 neural vocoder, 0 text leakage)",
     },
+    "RouteA_Iter2_perc": {
+        "label": "RouteA Iter2-Perc (Pure FDTD)",
+        "badge": "100% 纯物理 · 48D 感知梯度+CMA-ES",
+        "color": "#06b6d4",
+        "note": "disable_cavity=true · WavLM+MR-STFT+Mel+LTAS+P2V+WER 优化（Track 2/3 快照）",
+    },
     "RouteA_Iter2": {
         "label": "RouteA Iter2 (Pure FDTD+)",
-        "badge": "100% Pure Physics",
+        "badge": "100% 纯物理",
         "color": "#06b6d4",
         "note": "disable_cavity=true · upgraded physics / optimization",
     },
@@ -75,14 +81,26 @@ def fmt_wer_delta(val: float, base: float) -> str:
     return f'<span class="delta {cls}">{d:+.2f}pp</span>'
 
 
+def fmt_lower_delta(val: float, base: float, digits: int = 4, suffix: str = "") -> str:
+    d = val - base
+    cls = "pos" if d < 0 else ("neg" if d > 0 else "neu")
+    return f'<span class="delta {cls}">{d:+.{digits}f}{suffix}</span>'
+
+
 def build_html(arms: list[str], extra_note: str = "") -> str:
     panel = json.loads(PANEL_PATH.read_text())
     metrics: dict[str, dict[str, Any]] = {}
+    pg_metrics: dict[str, dict[str, Any]] = {}
     for arm in arms:
         mp = RUNS_DIR / arm / "metrics.json"
         if not mp.exists():
             raise FileNotFoundError(f"Missing metrics.json for arm {arm}: {mp}")
         metrics[arm] = json.loads(mp.read_text())
+        pgp = RUNS_DIR / arm / "perceptual_gan.json"
+        if pgp.exists():
+            pg_metrics[arm] = json.loads(pgp.read_text())
+
+    has_pg = len(pg_metrics) == len(arms)
 
     # Convert all WAVs to FLAC
     media_map: dict[tuple[str, str, str], str] = {}
@@ -94,23 +112,26 @@ def build_html(arms: list[str], extra_note: str = "") -> str:
                     media_map[(arm, sp, it["id"])] = rel
 
     base_arm = arms[0]
-    cfg_html = ""
-    if "RouteA_Iter1" in metrics and metrics["RouteA_Iter1"].get("config"):
-        cfg_json = html.escape(json.dumps(metrics["RouteA_Iter1"]["config"], indent=2))
-        cfg_html = f"""
+    cfg_blocks = []
+    for cfg_arm in ("RouteA_Iter2_perc", "RouteA_Iter2", "RouteA_Iter1"):
+        if cfg_arm in metrics and metrics[cfg_arm].get("config"):
+            cfg_json = html.escape(json.dumps(metrics[cfg_arm]["config"], indent=2, ensure_ascii=False))
+            cfg_blocks.append(f"""
         <details class="cfg-box">
-          <summary>Exact RouteA_Iter1 Pure-Physics Parameter Diff (<code>disable_cavity: true</code>, 0 neural vocoder, 0 text leakage)</summary>
+          <summary>查看 {html.escape(cfg_arm)} 完整纯物理参数（<code>disable_cavity: true</code>，零神经声码器，零文本泄漏）</summary>
           <pre>{cfg_json}</pre>
-        </details>"""
+        </details>""")
+    cfg_html = "\n".join(cfg_blocks)
 
     # Scoreboard per split
     score_sections = []
     for sp, sp_title in [
-        ("held16", "Untouched Test Split — held16 (16 clips: 8M + 8F, NEVER used during tuning)"),
-        ("dev16", "Tuning Split — dev16 (16 clips: 8M + 8F)"),
+        ("held16", "未见测试集 — held16（16 条：8 男 + 8 女，调参期间严格从未接触）"),
+        ("dev16", "调参集 — dev16（16 条：8 男 + 8 女）"),
     ]:
         rows_html = []
         base_sum = metrics[base_arm]["splits"][sp]["summary"]
+        base_pg = pg_metrics[base_arm]["splits"][sp]["summary"] if has_pg else None
         for arm in arms:
             if sp not in metrics[arm]["splits"]:
                 continue
@@ -120,10 +141,31 @@ def build_html(arms: list[str], extra_note: str = "") -> str:
             a, m, f = s["all"], s["male"], s["female"]
             ba, bm, bf = base_sum["all"], base_sum["male"], base_sum["female"]
             d_all = "" if is_base else fmt_delta(a["utmosv2"], ba["utmosv2"])
-            d_m = "" if is_base else fmt_delta(m["utmosv2"], bm["utmosv2"])
-            d_f = "" if is_base else fmt_delta(f["utmosv2"], bf["utmosv2"])
             d_wer = "" if is_base else fmt_wer_delta(a["wer_corpus"], ba["wer_corpus"])
-            rows_html.append(f"""
+            if has_pg and base_pg is not None:
+                pa, pm, pf = pg_metrics[arm]["splits"][sp]["summary"]["all"], pg_metrics[arm]["splits"][sp]["summary"]["male"], pg_metrics[arm]["splits"][sp]["summary"]["female"]
+                bpa = base_pg["all"]
+                d_lp = "" if is_base else fmt_lower_delta(pa["loss_perc"], bpa["loss_perc"])
+                d_gan = "" if is_base else fmt_delta(pa["gan_avg"], bpa["gan_avg"], 3)
+                d_ltas = "" if is_base else fmt_lower_delta(pa["ltas_l1"], bpa["ltas_l1"], 2, " dB")
+                rows_html.append(f"""
+              <tr>
+                <td>
+                  <div class="arm-name"><span class="dot" style="background:{meta['color']}"></span>{html.escape(meta['label'])}</div>
+                  <div class="arm-sub">{html.escape(meta['badge'])}</div>
+                </td>
+                <td class="num"><b>{pa['loss_perc']:.4f}</b><br>{d_lp}<div class="muted">M {pm['loss_perc']:.3f} · F {pf['loss_perc']:.3f}</div></td>
+                <td class="num"><b>{pa['gan_avg']:+.3f}</b><br>{d_gan}<div class="muted">MPD {pa['mpd_logit']:+.2f} · MRD {pa['mrd_logit']:+.2f}</div></td>
+                <td class="num">{pm['mpd_logit']:+.3f} / {pf['mpd_logit']:+.3f}<div class="muted">M / F MPD</div></td>
+                <td class="num">{pa['ltas_l1']:.2f} dB<br>{d_ltas}</td>
+                <td class="num">{pa['p2v_pred']:.2f} dB</td>
+                <td class="num">{a['wer_corpus']*100:.2f}% <span class="muted">({a['wer_errs']}/{a['wer_words']})</span><br>{d_wer}</td>
+                <td class="num">{a['utmosv2']:.4f}<br>{d_all}</td>
+              </tr>""")
+            else:
+                d_m = "" if is_base else fmt_delta(m["utmosv2"], bm["utmosv2"])
+                d_f = "" if is_base else fmt_delta(f["utmosv2"], bf["utmosv2"])
+                rows_html.append(f"""
               <tr>
                 <td>
                   <div class="arm-name"><span class="dot" style="background:{meta['color']}"></span>{html.escape(meta['label'])}</div>
@@ -150,13 +192,19 @@ def build_html(arms: list[str], extra_note: str = "") -> str:
                 f'<tr><td><span class="dot" style="background:{meta["color"]}"></span>{html.escape(meta["label"])}</td>{tds}</tr>'
             )
 
-        score_sections.append(f"""
-        <section class="panel">
-          <h2>{html.escape(sp_title)}</h2>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
+        thead_html = (
+            """<tr>
+                  <th>系统</th>
+                  <th class="num">感知 Loss (↓)</th>
+                  <th class="num">真实人声 GAN (↑)</th>
+                  <th class="num">MPD 周期 (↑)</th>
+                  <th class="num">LTAS 误差 (↓)</th>
+                  <th class="num">峰谷差 P2V</th>
+                  <th class="num">Whisper WER (↓)</th>
+                  <th class="num">DET-UV2 (辅助)</th>
+                </tr>"""
+            if has_pg
+            else """<tr>
                   <th>System</th>
                   <th class="num">DET-UV2 All</th>
                   <th class="num">Male</th>
@@ -165,16 +213,23 @@ def build_html(arms: list[str], extra_note: str = "") -> str:
                   <th class="num">Crest</th>
                   <th class="num">Tilt</th>
                   <th class="num">SFM (0.5–4k)</th>
-                </tr>
-              </thead>
+                </tr>"""
+        )
+
+        score_sections.append(f"""
+        <section class="panel">
+          <h2>{html.escape(sp_title)}</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>{thead_html}</thead>
               <tbody>{''.join(rows_html)}</tbody>
             </table>
           </div>
           <details class="ltas-box">
-            <summary>6-Band Relative LTAS Energy (dB re total active power, {sp})</summary>
+            <summary>6 频段相对 LTAS 能量（dB re 总有效功率，{sp}）</summary>
             <div class="table-wrap">
               <table>
-                <thead><tr><th>System</th>{''.join(f'<th class="num">{bl}</th>' for bl in BAND_LABELS)}</tr></thead>
+                <thead><tr><th>系统</th>{''.join(f'<th class="num">{bl}</th>' for bl in BAND_LABELS)}</tr></thead>
                 <tbody>{''.join(band_rows)}</tbody>
               </table>
             </div>
@@ -190,6 +245,11 @@ def build_html(arms: list[str], extra_note: str = "") -> str:
             for arm in arms
             if sp in metrics[arm]["splits"]
         }
+        by_arm_pg = {
+            arm: {r["id"]: r for r in pg_metrics[arm]["splits"][sp]["items"]}
+            for arm in arms
+            if has_pg and sp in pg_metrics[arm]["splits"]
+        }
         for it in panel[sp]:
             uid = it["id"]
             arm_blocks = []
@@ -198,19 +258,31 @@ def build_html(arms: list[str], extra_note: str = "") -> str:
                 rel = media_map.get((arm, sp, uid))
                 if not r or not rel:
                     continue
+                pg_r = by_arm_pg.get(arm, {}).get(uid)
                 meta = ARM_META.get(arm, {"label": arm, "color": "#38bdf8", "badge": ""})
                 w = r.get("whisper", {})
                 hyp = html.escape(w.get("hyp", ""))
                 wer_txt = f"{w.get('wer', 0)*100:.1f}%" if w else "—"
+                if pg_r:
+                    pills_html = (
+                        f'<span class="pill" title="Perceptual Loss (↓)">Loss <b>{pg_r["loss_perc"]:.3f}</b></span>'
+                        f'<span class="pill" title="MPD={pg_r["mpd_logit"]:+.3f} MRD={pg_r["mrd_logit"]:+.3f}">GAN <b>{pg_r["gan_avg"]:+.2f}</b></span>'
+                        f'<span class="pill">WER {wer_txt}</span>'
+                        f'<span class="pill muted">UV2 {r["utmosv2"]:.2f}</span>'
+                    )
+                else:
+                    pills_html = (
+                        f'<span class="pill">UV2 <b>{r["utmosv2"]:.3f}</b></span>'
+                        f'<span class="pill">WER {wer_txt}</span>'
+                    )
                 arm_blocks.append(f"""
                 <div class="arm-card" style="border-top:3px solid {meta['color']}">
                   <div class="arm-card-head">
                     <span class="arm-card-title">{html.escape(meta['label'])}</span>
-                    <span class="pill">UV2 <b>{r['utmosv2']:.3f}</b></span>
-                    <span class="pill">WER {wer_txt}</span>
+                    {pills_html}
                   </div>
                   <audio controls preload="none" src="{rel}"></audio>
-                  <div class="hyp" title="Whisper transcription">{hyp}</div>
+                  <div class="hyp" title="Whisper 转写">{hyp}</div>
                 </div>""")
             cards_html.append(f"""
             <article class="utt-card" data-split="{sp}" data-body="{it['body']}" data-cat="{it['cat']}">
@@ -291,8 +363,8 @@ def build_html(arms: list[str], extra_note: str = "") -> str:
 <body>
 <div class="wrap">
   <header>
-    <h1>Universal Throat — Pure-Physics Synthesis (Route A) Comparison</h1>
-    <p>100% pure physical FDTD (<code>disable_cavity: true</code>, zero neural vocoder, zero text/phoneme leakage into audio) before vs. after Iter1 calibration, alongside offline neural reference <code>CHCV0008</code> (red-line calibration only).</p>
+    <h1>Universal Throat — 纯物理发声（Route A）多版本对比</h1>
+    <p>100% 纯物理 FDTD 合成（<code>disable_cavity: true</code>，零神经声码器，零文本/音素泄露），对比基线 <code>B0</code>、<code>Iter1</code>（UTMOSv2）、<code>Iter2-Perc</code>（48D 感知梯度+CMA-ES）以及离线神经参考 <code>CHCV0008</code>（仅作上限参考）。</p>
     {extra_banner}
   </header>
 
