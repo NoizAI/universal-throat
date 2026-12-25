@@ -24,8 +24,21 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
-REPO = Path("/mnt/noiz-code/pengjun/universal-throat")
-DEFAULT_BIN = Path("/var/tmp/ut-target/release/chimera")
+REPO = Path(__file__).resolve().parent.parent
+
+
+def _default_chimera_bin() -> Path:
+    for p in (
+        Path("/workspace/ut-phys/target/release/chimera"),
+        Path("/opt/dlami/nvme/ut-target/release/chimera"),
+        Path("/var/tmp/ut-target/release/chimera"),
+    ):
+        if p.exists():
+            return p
+    return Path("/var/tmp/ut-target/release/chimera")
+
+
+DEFAULT_BIN = _default_chimera_bin()
 DEFAULT_PANEL = REPO / "exp_phys/panel.json"
 DEFAULT_RUNS = REPO / "exp_phys/runs"
 DEFAULT_CONFORMER = REPO / "web/public/data/prosody-en.chcf.gz"
@@ -284,7 +297,14 @@ class ChimeraDaemon:
 
 
 class Scorer:
-    def __init__(self, need_whisper: bool = True):
+    def __init__(
+        self,
+        need_whisper: bool = True,
+        device: str = "auto",
+        whisper_device: str = "auto",
+        batch_size: int = 0,
+        num_workers: int = -1,
+    ):
         import random
         import torch
         import utmosv2
@@ -305,14 +325,45 @@ class Scorer:
         np.random.seed(42)
         torch.manual_seed(42)
 
-        torch.set_num_threads(min(4, os.cpu_count() or 4))
+        if device == "auto":
+            self.device = "cuda:0" if torch.cuda.is_available() else "cpu"
+        else:
+            self.device = device
+        self.is_cuda = self.device.startswith("cuda")
+        if self.is_cuda:
+            torch.cuda.manual_seed_all(42)
+            torch.set_num_threads(min(8, os.cpu_count() or 4))
+            self.batch_size = batch_size if batch_size > 0 else 16
+            self.num_workers = num_workers if num_workers >= 0 else 4
+        else:
+            torch.set_num_threads(min(4, os.cpu_count() or 4))
+            self.batch_size = batch_size if batch_size > 0 else 8
+            self.num_workers = num_workers if num_workers >= 0 else 0
+
         self.utmos = utmosv2.create_model(pretrained=True)
+        if self.is_cuda:
+            self.utmos = self.utmos.to(self.device)
         self.utmos.eval()
+
         self.whisper = None
+        self.whisper_device = "cpu"
         if need_whisper:
             from faster_whisper import WhisperModel
 
-            self.whisper = WhisperModel("small.en", device="cpu", compute_type="int8", cpu_threads=8)
+            try_cuda = whisper_device == "cuda" or (whisper_device == "auto" and self.is_cuda)
+            if try_cuda:
+                try:
+                    self.whisper = WhisperModel("small.en", device="cuda", compute_type="float16")
+                    self.whisper_device = "cuda"
+                except Exception as exc:
+                    if whisper_device == "cuda":
+                        raise
+                    print(f"[Scorer] Whisper CUDA unavailable ({exc}); falling back to CPU int8", flush=True)
+                    self.whisper = None
+            if self.whisper is None:
+                n_thr = min(16, os.cpu_count() or 8)
+                self.whisper = WhisperModel("small.en", device="cpu", compute_type="int8", cpu_threads=n_thr)
+                self.whisper_device = "cpu"
 
     def score_utmos_dir(self, wav_dir: Path, items: list[dict[str, Any]]) -> dict[str, float]:
         # Call deterministic center-crop UTMOSv2 prediction (0.0000 jitter across repeats)
@@ -323,14 +374,16 @@ class Scorer:
         random.seed(42)
         np.random.seed(42)
         torch.manual_seed(42)
+        if self.is_cuda:
+            torch.cuda.manual_seed_all(42)
 
         sig = inspect.signature(self.utmos.predict)
         kwargs: dict[str, Any] = {
             "input_dir": str(wav_dir),
             "val_list": [it["id"] for it in items],
-            "device": "cpu",
-            "num_workers": 0,
-            "batch_size": 8,
+            "device": self.device,
+            "num_workers": self.num_workers,
+            "batch_size": self.batch_size,
         }
         if "remove_silent_section" in sig.parameters:
             kwargs["remove_silent_section"] = False
@@ -347,7 +400,14 @@ class Scorer:
 
     def score_whisper(self, wav_path: Path, ref_text: str) -> dict[str, Any]:
         assert self.whisper is not None
-        segs, _ = self.whisper.transcribe(str(wav_path), language="en", beam_size=1, vad_filter=False)
+        import soxr
+
+        audio, sr = sf.read(str(wav_path), dtype="float32")
+        if audio.ndim > 1:
+            audio = audio.mean(axis=1)
+        if sr != 16000:
+            audio = soxr.resample(audio, sr, 16000).astype(np.float32)
+        segs, _ = self.whisper.transcribe(audio, language="en", beam_size=1, vad_filter=False)
         hyp_text = " ".join(s.text.strip() for s in segs).strip()
         ref = normalize_text(ref_text)
         hyp = normalize_text(hyp_text)
@@ -403,12 +463,16 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-id", required=True)
     ap.add_argument("--splits", default="dev16,held16")
-    ap.add_argument("--bin", type=Path, default=DEFAULT_BIN)
+    ap.add_argument("--bin", "--chimera-bin", dest="bin", type=Path, default=DEFAULT_BIN)
     ap.add_argument("--panel", type=Path, default=DEFAULT_PANEL)
     ap.add_argument("--disable-cavity", type=int, default=1)
     ap.add_argument("--no-cavity-spans", type=int, default=0)
     ap.add_argument("--config-json", type=Path, default=None, help="Optional JSON with profile_male/female, v2_male/female, two_mass_male/female")
     ap.add_argument("--skip-whisper", action="store_true")
+    ap.add_argument("--device", default="auto", choices=["auto", "cuda", "cuda:0", "cpu"])
+    ap.add_argument("--whisper-device", default="auto", choices=["auto", "cuda", "cpu"])
+    ap.add_argument("--batch-size", type=int, default=0)
+    ap.add_argument("--num-workers", type=int, default=-1)
     ap.add_argument("--jobs", type=int, default=8)
     args = ap.parse_args()
 
@@ -420,10 +484,18 @@ def main() -> None:
     run_dir.mkdir(parents=True, exist_ok=True)
 
     daemon = ChimeraDaemon(bin_path=args.bin, jobs=args.jobs)
-    scorer = Scorer(need_whisper=not args.skip_whisper)
+    scorer = Scorer(
+        need_whisper=not args.skip_whisper,
+        device=args.device,
+        whisper_device=args.whisper_device,
+        batch_size=args.batch_size,
+        num_workers=args.num_workers,
+    )
     report: dict[str, Any] = {
         "run_id": args.run_id,
         "bin": str(args.bin),
+        "device": scorer.device,
+        "whisper_device": scorer.whisper_device,
         "disable_cavity": bool(args.disable_cavity),
         "no_cavity_spans": bool(args.no_cavity_spans),
         "config": cfg,
@@ -445,8 +517,10 @@ def main() -> None:
                 two_mass_male=cfg.get("two_mass_male"),
                 two_mass_female=cfg.get("two_mass_female"),
             )
-            ts = time.monotonic()
+            tu0 = time.monotonic()
             uv2 = scorer.score_utmos_dir(wav_dir, items)
+            tu = time.monotonic() - tu0
+            tw0 = time.monotonic()
             per_item = []
             for it in items:
                 wp = wav_dir / f"{it['id']}.wav"
@@ -460,10 +534,13 @@ def main() -> None:
                 if not args.skip_whisper:
                     rec["whisper"] = scorer.score_whisper(wp, it["text"])
                 per_item.append(rec)
-            st = time.monotonic() - ts
+            tw = time.monotonic() - tw0
+            st = tu + tw
             summary = summarize_items(per_item)
             report["splits"][sp] = {
                 "render_s": round(rt, 2),
+                "utmos_s": round(tu, 2),
+                "whisper_s": round(tw, 2),
                 "score_s": round(st, 2),
                 "summary": summary,
                 "items": per_item,
@@ -475,7 +552,7 @@ def main() -> None:
             print(
                 f"[{args.run_id} / {sp}] UV2={a['utmosv2']:.4f} (M={m['utmosv2']:.4f}, F={f['utmosv2']:.4f})"
                 f"{wer_str} crest={a['crest_db']:.2f}dB tilt={a['tilt_db']:.2f}dB sfm={a['sfm_0k5_4k']:.4f}"
-                f" render={rt:.1f}s score={st:.1f}s",
+                f" render={rt:.2f}s utmos={tu:.2f}s whisper={tw:.2f}s total={rt+st:.2f}s",
                 flush=True,
             )
     finally:

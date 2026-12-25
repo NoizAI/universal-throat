@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""Build self-contained HTML comparison gallery for Universal Throat Route A pure-physics."""
+from __future__ import annotations
+
+import argparse
+import html
+import json
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import soundfile as sf
+
+REPO = Path(__file__).resolve().parent.parent.parent
+PANEL_PATH = REPO / "exp_phys/panel.json"
+RUNS_DIR = REPO / "exp_phys/runs"
+GALLERY_DIR = REPO / "exp_phys/web_gallery"
+MEDIA_DIR = GALLERY_DIR / "media"
+
+ARM_META = {
+    "B0_pure_fdtd": {
+        "label": "B0 Pure FDTD (Baseline)",
+        "badge": "100% Pure Physics",
+        "color": "#64748b",
+        "note": "disable_cavity=true · stock unmodified parameters",
+    },
+    "RouteA_Iter1": {
+        "label": "RouteA Iter1 (Pure FDTD)",
+        "badge": "100% Pure Physics",
+        "color": "#10b981",
+        "note": "disable_cavity=true · Iter1 physical calibration (0 neural vocoder, 0 text leakage)",
+    },
+    "RouteA_Iter2": {
+        "label": "RouteA Iter2 (Pure FDTD+)",
+        "badge": "100% Pure Physics",
+        "color": "#06b6d4",
+        "note": "disable_cavity=true · upgraded physics / optimization",
+    },
+    "B_ref_chcv0008": {
+        "label": "B_ref CHCV0008 (Red-Line Ref)",
+        "badge": "Neural Resynth (Ref Only)",
+        "color": "#f59e0b",
+        "note": "disable_cavity=false · offline upper-bound reference ONLY (violates red lines)",
+    },
+}
+
+BAND_NAMES = ["0_300", "300_1k", "1k_3k5", "3k5_8k", "8k_16k", "16k_24k"]
+BAND_LABELS = ["0–300 Hz", "300–1k", "1k–3.5k", "3.5k–8k", "8k–16k", "16k–24k"]
+
+
+def ensure_flac(run_id: str, split: str, item_id: str) -> str | None:
+    wav_path = RUNS_DIR / run_id / split / f"{item_id}.wav"
+    flac_path = MEDIA_DIR / run_id / split / f"{item_id}.flac"
+    rel = f"media/{run_id}/{split}/{item_id}.flac"
+    if flac_path.exists() and flac_path.stat().st_size > 1000:
+        return rel
+    if not wav_path.exists():
+        return None
+    flac_path.parent.mkdir(parents=True, exist_ok=True)
+    x, sr = sf.read(str(wav_path), dtype="float32")
+    x = np.clip(x, -1.0, 1.0)
+    sf.write(str(flac_path), x, sr, format="FLAC", subtype="PCM_16")
+    return rel
+
+
+def fmt_delta(val: float, base: float, digits: int = 4, suffix: str = "") -> str:
+    d = val - base
+    cls = "pos" if d > 0 else ("neg" if d < 0 else "neu")
+    return f'<span class="delta {cls}">{d:+.{digits}f}{suffix}</span>'
+
+
+def fmt_wer_delta(val: float, base: float) -> str:
+    d = (val - base) * 100.0
+    cls = "pos" if d < 0 else ("neg" if d > 0 else "neu")
+    return f'<span class="delta {cls}">{d:+.2f}pp</span>'
+
+
+def build_html(arms: list[str], extra_note: str = "") -> str:
+    panel = json.loads(PANEL_PATH.read_text())
+    metrics: dict[str, dict[str, Any]] = {}
+    for arm in arms:
+        mp = RUNS_DIR / arm / "metrics.json"
+        if not mp.exists():
+            raise FileNotFoundError(f"Missing metrics.json for arm {arm}: {mp}")
+        metrics[arm] = json.loads(mp.read_text())
+
+    # Convert all WAVs to FLAC
+    media_map: dict[tuple[str, str, str], str] = {}
+    for arm in arms:
+        for sp in ("dev16", "held16"):
+            for it in panel[sp]:
+                rel = ensure_flac(arm, sp, it["id"])
+                if rel:
+                    media_map[(arm, sp, it["id"])] = rel
+
+    base_arm = arms[0]
+    cfg_html = ""
+    if "RouteA_Iter1" in metrics and metrics["RouteA_Iter1"].get("config"):
+        cfg_json = html.escape(json.dumps(metrics["RouteA_Iter1"]["config"], indent=2))
+        cfg_html = f"""
+        <details class="cfg-box">
+          <summary>Exact RouteA_Iter1 Pure-Physics Parameter Diff (<code>disable_cavity: true</code>, 0 neural vocoder, 0 text leakage)</summary>
+          <pre>{cfg_json}</pre>
+        </details>"""
+
+    # Scoreboard per split
+    score_sections = []
+    for sp, sp_title in [
+        ("held16", "Untouched Test Split — held16 (16 clips: 8M + 8F, NEVER used during tuning)"),
+        ("dev16", "Tuning Split — dev16 (16 clips: 8M + 8F)"),
+    ]:
+        rows_html = []
+        base_sum = metrics[base_arm]["splits"][sp]["summary"]
+        for arm in arms:
+            if sp not in metrics[arm]["splits"]:
+                continue
+            s = metrics[arm]["splits"][sp]["summary"]
+            meta = ARM_META.get(arm, {"label": arm, "badge": "Run", "color": "#38bdf8", "note": ""})
+            is_base = arm == base_arm
+            a, m, f = s["all"], s["male"], s["female"]
+            ba, bm, bf = base_sum["all"], base_sum["male"], base_sum["female"]
+            d_all = "" if is_base else fmt_delta(a["utmosv2"], ba["utmosv2"])
+            d_m = "" if is_base else fmt_delta(m["utmosv2"], bm["utmosv2"])
+            d_f = "" if is_base else fmt_delta(f["utmosv2"], bf["utmosv2"])
+            d_wer = "" if is_base else fmt_wer_delta(a["wer_corpus"], ba["wer_corpus"])
+            rows_html.append(f"""
+              <tr>
+                <td>
+                  <div class="arm-name"><span class="dot" style="background:{meta['color']}"></span>{html.escape(meta['label'])}</div>
+                  <div class="arm-sub">{html.escape(meta['badge'])}</div>
+                </td>
+                <td class="num"><b>{a['utmosv2']:.4f}</b><br>{d_all}</td>
+                <td class="num">{m['utmosv2']:.4f}<br>{d_m}</td>
+                <td class="num">{f['utmosv2']:.4f}<br>{d_f}</td>
+                <td class="num">{a['wer_corpus']*100:.2f}% <span class="muted">({a['wer_errs']}/{a['wer_words']})</span><br>{d_wer}</td>
+                <td class="num">{a['crest_db']:.2f} dB</td>
+                <td class="num">{a['tilt_db']:.2f} dB</td>
+                <td class="num">{a['sfm_0k5_4k']:.4f}</td>
+              </tr>""")
+
+        # 6-band LTAS table
+        band_rows = []
+        for arm in arms:
+            if sp not in metrics[arm]["splits"]:
+                continue
+            a = metrics[arm]["splits"][sp]["summary"]["all"]
+            meta = ARM_META.get(arm, {"label": arm, "color": "#38bdf8"})
+            tds = "".join(f'<td class="num">{a["band_db"][bn]:.2f}</td>' for bn in BAND_NAMES)
+            band_rows.append(
+                f'<tr><td><span class="dot" style="background:{meta["color"]}"></span>{html.escape(meta["label"])}</td>{tds}</tr>'
+            )
+
+        score_sections.append(f"""
+        <section class="panel">
+          <h2>{html.escape(sp_title)}</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>System</th>
+                  <th class="num">DET-UV2 All</th>
+                  <th class="num">Male</th>
+                  <th class="num">Female</th>
+                  <th class="num">Whisper WER</th>
+                  <th class="num">Crest</th>
+                  <th class="num">Tilt</th>
+                  <th class="num">SFM (0.5–4k)</th>
+                </tr>
+              </thead>
+              <tbody>{''.join(rows_html)}</tbody>
+            </table>
+          </div>
+          <details class="ltas-box">
+            <summary>6-Band Relative LTAS Energy (dB re total active power, {sp})</summary>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>System</th>{''.join(f'<th class="num">{bl}</th>' for bl in BAND_LABELS)}</tr></thead>
+                <tbody>{''.join(band_rows)}</tbody>
+              </table>
+            </div>
+          </details>
+        </section>""")
+
+    # Per-utterance cards
+    cats = sorted({it["cat"] for sp in ("dev16", "held16") for it in panel[sp]})
+    cards_html = []
+    for sp in ("held16", "dev16"):
+        by_arm_item = {
+            arm: {r["id"]: r for r in metrics[arm]["splits"][sp]["items"]}
+            for arm in arms
+            if sp in metrics[arm]["splits"]
+        }
+        for it in panel[sp]:
+            uid = it["id"]
+            arm_blocks = []
+            for arm in arms:
+                r = by_arm_item.get(arm, {}).get(uid)
+                rel = media_map.get((arm, sp, uid))
+                if not r or not rel:
+                    continue
+                meta = ARM_META.get(arm, {"label": arm, "color": "#38bdf8", "badge": ""})
+                w = r.get("whisper", {})
+                hyp = html.escape(w.get("hyp", ""))
+                wer_txt = f"{w.get('wer', 0)*100:.1f}%" if w else "—"
+                arm_blocks.append(f"""
+                <div class="arm-card" style="border-top:3px solid {meta['color']}">
+                  <div class="arm-card-head">
+                    <span class="arm-card-title">{html.escape(meta['label'])}</span>
+                    <span class="pill">UV2 <b>{r['utmosv2']:.3f}</b></span>
+                    <span class="pill">WER {wer_txt}</span>
+                  </div>
+                  <audio controls preload="none" src="{rel}"></audio>
+                  <div class="hyp" title="Whisper transcription">{hyp}</div>
+                </div>""")
+            cards_html.append(f"""
+            <article class="utt-card" data-split="{sp}" data-body="{it['body']}" data-cat="{it['cat']}">
+              <div class="utt-head">
+                <span class="tag tag-{sp}">{sp}</span>
+                <span class="tag tag-{it['body']}">{it['body']}</span>
+                <span class="tag tag-cat">{html.escape(it['cat'])}</span>
+                <span class="utt-id">{html.escape(uid)}</span>
+              </div>
+              <p class="ref-text">“{html.escape(it['text'])}”</p>
+              <div class="arm-grid">{''.join(arm_blocks)}</div>
+            </article>""")
+
+    cat_opts = "".join(f'<option value="{html.escape(c)}">{html.escape(c)}</option>' for c in cats)
+    extra_banner = f'<p class="note-banner">{html.escape(extra_note)}</p>' if extra_note else ""
+
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Universal Throat — Route A Pure-Physics A/B Gallery</title>
+<style>
+  :root {{
+    --bg: #0b1120; --surface: #111827; --surface2: #1e293b; --border: #26334a;
+    --text: #e2e8f0; --muted: #94a3b8; --pos: #34d399; --neg: #fb7185; --accent: #38bdf8;
+  }}
+  * {{ box-sizing: border-box; }}
+  body {{ margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.45; }}
+  .wrap {{ max-width: 1320px; margin: 0 auto; padding: 24px 18px 60px; }}
+  header h1 {{ margin: 0 0 6px; font-size: 1.65rem; letter-spacing: -0.02em; }}
+  header p {{ margin: 0; color: var(--muted); font-size: 0.94rem; }}
+  .note-banner {{ margin-top: 10px; padding: 10px 14px; background: rgba(56,189,248,0.1); border: 1px solid rgba(56,189,248,0.3); border-radius: 10px; font-size: 0.88rem; color: #bae6fd; }}
+  .panel {{ margin-top: 22px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }}
+  .panel h2 {{ margin: 0 0 12px; font-size: 1.05rem; color: #f8fafc; }}
+  .table-wrap {{ overflow-x: auto; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 0.9rem; }}
+  th, td {{ padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }}
+  th {{ text-align: left; color: var(--muted); font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }}
+  .num {{ text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }}
+  .arm-name {{ font-weight: 600; display: flex; align-items: center; gap: 8px; }}
+  .arm-sub {{ font-size: 0.78rem; color: var(--muted); margin-left: 18px; }}
+  .dot {{ width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex-shrink: 0; }}
+  .delta {{ font-size: 0.78rem; font-weight: 600; }}
+  .delta.pos {{ color: var(--pos); }}
+  .delta.neg {{ color: var(--neg); }}
+  .delta.neu {{ color: var(--muted); }}
+  .muted {{ color: var(--muted); font-size: 0.8rem; }}
+  details {{ margin-top: 12px; background: rgba(15,23,42,0.7); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }}
+  summary {{ cursor: pointer; font-size: 0.86rem; color: var(--accent); font-weight: 500; }}
+  pre {{ margin: 10px 0 0; overflow-x: auto; font-size: 0.82rem; color: #cbd5e1; }}
+  .controls {{ display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 22px 0 14px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }}
+  .controls label {{ font-size: 0.82rem; color: var(--muted); display: flex; align-items: center; gap: 6px; }}
+  select, button {{ background: var(--surface2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 0.84rem; }}
+  button {{ cursor: pointer; }}
+  button:hover {{ border-color: var(--accent); }}
+  .utt-card {{ background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px; margin-bottom: 14px; }}
+  .utt-head {{ display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }}
+  .tag {{ font-size: 0.74rem; padding: 2px 8px; border-radius: 999px; font-weight: 600; text-transform: uppercase; }}
+  .tag-held16 {{ background: rgba(16,185,129,0.16); color: #6ee7b7; }}
+  .tag-dev16 {{ background: rgba(56,189,248,0.16); color: #7dd3fc; }}
+  .tag-male {{ background: rgba(99,102,241,0.18); color: #a5b4fc; }}
+  .tag-female {{ background: rgba(244,114,182,0.18); color: #f9a8d4; }}
+  .tag-cat {{ background: var(--surface2); color: var(--muted); }}
+  .utt-id {{ font-family: ui-monospace, monospace; font-size: 0.8rem; color: var(--muted); margin-left: auto; }}
+  .ref-text {{ margin: 4px 0 12px; font-size: 1rem; color: #f1f5f9; }}
+  .arm-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }}
+  .arm-card {{ background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }}
+  .arm-card-head {{ display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }}
+  .arm-card-title {{ font-size: 0.82rem; font-weight: 600; margin-right: auto; }}
+  .pill {{ font-size: 0.75rem; background: var(--surface2); padding: 2px 7px; border-radius: 6px; color: #cbd5e1; font-variant-numeric: tabular-nums; }}
+  audio {{ width: 100%; height: 34px; }}
+  .hyp {{ margin-top: 6px; font-size: 0.78rem; color: var(--muted); font-style: italic; }}
+  .hidden {{ display: none !important; }}
+  .count {{ margin-left: auto; font-size: 0.82rem; color: var(--muted); }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Universal Throat — Pure-Physics Synthesis (Route A) Comparison</h1>
+    <p>100% pure physical FDTD (<code>disable_cavity: true</code>, zero neural vocoder, zero text/phoneme leakage into audio) before vs. after Iter1 calibration, alongside offline neural reference <code>CHCV0008</code> (red-line calibration only).</p>
+    {extra_banner}
+  </header>
+
+  {''.join(score_sections)}
+  {cfg_html}
+
+  <div class="controls">
+    <label>Split
+      <select id="f-split"><option value="all">All (32)</option><option value="held16">held16 (unseen 16)</option><option value="dev16">dev16 (tuning 16)</option></select>
+    </label>
+    <label>Voice
+      <select id="f-body"><option value="all">All</option><option value="male">Male</option><option value="female">Female</option></select>
+    </label>
+    <label>Category
+      <select id="f-cat"><option value="all">All</option>{cat_opts}</select>
+    </label>
+    <button id="btn-stop" type="button">Stop all audio</button>
+    <span class="count" id="shown-count"></span>
+  </div>
+
+  <main id="cards">{''.join(cards_html)}</main>
+</div>
+<script>
+  const cards = [...document.querySelectorAll('.utt-card')];
+  const fSplit = document.getElementById('f-split');
+  const fBody = document.getElementById('f-body');
+  const fCat = document.getElementById('f-cat');
+  const countEl = document.getElementById('shown-count');
+
+  function applyFilters() {{
+    let n = 0;
+    for (const c of cards) {{
+      const ok = (fSplit.value === 'all' || c.dataset.split === fSplit.value)
+              && (fBody.value === 'all' || c.dataset.body === fBody.value)
+              && (fCat.value === 'all' || c.dataset.cat === fCat.value);
+      c.classList.toggle('hidden', !ok);
+      if (ok) n++;
+    }}
+    countEl.textContent = `Showing ${{n}} / ${{cards.length}} utterances`;
+  }}
+  [fSplit, fBody, fCat].forEach(el => el.addEventListener('change', applyFilters));
+  document.addEventListener('play', e => {{
+    if (e.target.tagName !== 'AUDIO') return;
+    document.querySelectorAll('audio').forEach(a => {{ if (a !== e.target) a.pause(); }});
+  }}, true);
+  document.getElementById('btn-stop').addEventListener('click', () => {{
+    document.querySelectorAll('audio').forEach(a => {{ a.pause(); a.currentTime = 0; }});
+  }});
+  applyFilters();
+</script>
+</body>
+</html>
+"""
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--arms", default="B0_pure_fdtd,RouteA_Iter1,B_ref_chcv0008")
+    ap.add_argument("--extra-arm", action="append", default=[])
+    ap.add_argument("--note", default="")
+    args = ap.parse_args()
+
+    arms = [a.strip() for a in args.arms.split(",") if a.strip()]
+    for ea in args.extra_arm:
+        if ea not in arms:
+            if "B_ref_chcv0008" in arms:
+                arms.insert(arms.index("B_ref_chcv0008"), ea)
+            else:
+                arms.append(ea)
+    GALLERY_DIR.mkdir(parents=True, exist_ok=True)
+    out = GALLERY_DIR / "index.html"
+    out.write_text(build_html(arms, extra_note=args.note), encoding="utf-8")
+    print(f"Built gallery: {out} ({out.stat().st_size} bytes), arms={arms}")
+
+
+if __name__ == "__main__":
+    main()

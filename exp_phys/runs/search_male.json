@@ -1,0 +1,208 @@
+{
+  "body": "male",
+  "best_cfg": {
+    "v2": {
+      "propMidDb": 1.5,
+      "propHpHz": 80.0
+    },
+    "profile": {
+      "directivityDb": 0.0,
+      "mucosaR": 1.45,
+      "oralMucosa": 0.0,
+      "zipperWedgeMs": 0.46,
+      "returnFilletMs": 0.14
+    }
+  },
+  "best_res": {
+    "utmosv2": 3.3576,
+    "tilt_db": -16.73,
+    "crest_db": 18.87,
+    "sfm": 0.0619,
+    "rms_db": -24.44,
+    "sec": 48.5,
+    "wer": 0.04959,
+    "wer_errs": 6,
+    "wer_words": 121
+  },
+  "history": [
+    {
+      "step": "init",
+      "cfg": {},
+      "res": {
+        "utmosv2": 3.054,
+        "tilt_db": -14.34,
+        "crest_db": 18.33,
+        "sfm": 0.0792,
+        "rms_db": -25.34,
+        "sec": 154.0,
+        "wer": 0.08264,
+        "wer_errs": 10,
+        "wer_words": 121
+      }
+    },
+    {
+      "step": "r1:v2.propMidDb=1.5",
+      "cfg": {
+        "v2": {
+          "propMidDb": 1.5
+        }
+      },
+      "res": {
+        "utmosv2": 3.0761,
+        "tilt_db": -14.9,
+        "crest_db": 18.94,
+        "sfm": 0.077,
+        "rms_db": -24.24,
+        "sec": 53.3,
+        "wer": 0.08264,
+        "wer_errs": 10,
+        "wer_words": 121
+      }
+    },
+    {
+      "step": "r1:v2.propHpHz=80.0",
+      "cfg": {
+        "v2": {
+          "propMidDb": 1.5,
+          "propHpHz": 80.0
+        }
+      },
+      "res": {
+        "utmosv2": 3.2995,
+        "tilt_db": -14.66,
+        "crest_db": 19.47,
+        "sfm": 0.0758,
+        "rms_db": -24.52,
+        "sec": 51.4,
+        "wer": 0.08264,
+        "wer_errs": 10,
+        "wer_words": 121
+      }
+    },
+    {
+      "step": "r1:profile.directivityDb=0.0",
+      "cfg": {
+        "v2": {
+          "propMidDb": 1.5,
+          "propHpHz": 80.0
+        },
+        "profile": {
+          "directivityDb": 0.0
+        }
+      },
+      "res": {
+        "utmosv2": 3.3027,
+        "tilt_db": -15.18,
+        "crest_db": 19.4,
+        "sfm": 0.0748,
+        "rms_db": -24.65,
+        "sec": 50.0,
+        "wer": 0.08264,
+        "wer_errs": 10,
+        "wer_words": 121
+      }
+    },
+    {
+      "step": "r1:profile.mucosaR=1.45",
+      "cfg": {
+        "v2": {
+          "propMidDb": 1.5,
+          "propHpHz": 80.0
+        },
+        "profile": {
+          "directivityDb": 0.0,
+          "mucosaR": 1.45
+        }
+      },
+      "res": {
+        "utmosv2": 3.3413,
+        "tilt_db": -16.01,
+        "crest_db": 19.01,
+        "sfm": 0.0699,
+        "rms_db": -23.9,
+        "sec": 50.7,
+        "wer": 0.04959,
+        "wer_errs": 6,
+        "wer_words": 121
+      }
+    },
+    {
+      "step": "r1:profile.oralMucosa=0.0",
+      "cfg": {
+        "v2": {
+          "propMidDb": 1.5,
+          "propHpHz": 80.0
+        },
+        "profile": {
+          "directivityDb": 0.0,
+          "mucosaR": 1.45,
+          "oralMucosa": 0.0
+        }
+      },
+      "res": {
+        "utmosv2": 3.3462,
+        "tilt_db": -16.03,
+        "crest_db": 18.99,
+        "sfm": 0.0693,
+        "rms_db": -23.84,
+        "sec": 50.9,
+        "wer": 0.04959,
+        "wer_errs": 6,
+        "wer_words": 121
+      }
+    },
+    {
+      "step": "r1:profile.zipperWedgeMs=0.46",
+      "cfg": {
+        "v2": {
+          "propMidDb": 1.5,
+          "propHpHz": 80.0
+        },
+        "profile": {
+          "directivityDb": 0.0,
+          "mucosaR": 1.45,
+          "oralMucosa": 0.0,
+          "zipperWedgeMs": 0.46
+        }
+      },
+      "res": {
+        "utmosv2": 3.3539,
+        "tilt_db": -16.49,
+        "crest_db": 18.89,
+        "sfm": 0.0642,
+        "rms_db": -24.14,
+        "sec": 52.6,
+        "wer": 0.04132,
+        "wer_errs": 5,
+        "wer_words": 121
+      }
+    },
+    {
+      "step": "r1:profile.returnFilletMs=0.14",
+      "cfg": {
+        "v2": {
+          "propMidDb": 1.5,
+          "propHpHz": 80.0
+        },
+        "profile": {
+          "directivityDb": 0.0,
+          "mucosaR": 1.45,
+          "oralMucosa": 0.0,
+          "zipperWedgeMs": 0.46,
+          "returnFilletMs": 0.14
+        }
+      },
+      "res": {
+        "utmosv2": 3.3576,
+        "tilt_db": -16.73,
+        "crest_db": 18.87,
+        "sfm": 0.0619,
+        "rms_db": -24.44,
+        "sec": 48.5,
+        "wer": 0.04959,
+        "wer_errs": 6,
+        "wer_words": 121
+      }
+    }
+  ]
+}

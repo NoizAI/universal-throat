@@ -1,0 +1,20 @@
+{
+  "profile_female": {
+    "mucosaR": 0.95,
+    "zipperWedgeMs": 0.34
+  },
+  "v2_female": {
+    "propHpHz": 145.0
+  },
+  "profile_male": {
+    "directivityDb": 0.0,
+    "mucosaR": 1.45,
+    "oralMucosa": 0.0,
+    "zipperWedgeMs": 0.46,
+    "returnFilletMs": 0.14
+  },
+  "v2_male": {
+    "propMidDb": 1.5,
+    "propHpHz": 80.0
+  }
+}
