@@ -221,8 +221,21 @@ function LeftScreen() {
   );
 }
 
+/** optional initial mode from `?mode=speak|beatbox|bestiary` deep-links */
+function urlMode(): Mode | null {
+  const m = new URLSearchParams(window.location.search).get("mode");
+  if (m === "speak" || m === "beatbox" || m === "bestiary" || m === "play" || m === "sing") return m;
+  return null;
+}
+
 export function App() {
   const mode = useStore((s) => s.mode);
+  const setMode = useStore((s) => s.setMode);
+  useEffect(() => {
+    const initial = urlMode();
+    if (initial && !inPlugin) setMode(initial);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const show = showId();
   if (show)
     return (
@@ -230,9 +243,9 @@ export function App() {
         <DuetPage id={show} />
       </Suspense>
     );
-  // Standalone web app keeps the dedicated SpeakStudio UI (with in-place 3D creature morphing)
-  // for Speak & Bestiary; DAW plugin and other modes use Wall.
-  if (!inPlugin && (mode === "speak" || mode === "bestiary")) return <SpeakStudio />;
+  // Standalone web app keeps the dedicated SpeakStudio UI (with in-place 3D creature & FDTD beatbox)
+  // for Speak, Bestiary & Beatbox; DAW plugin and other modes use Wall.
+  if (!inPlugin && (mode === "speak" || mode === "bestiary" || mode === "beatbox")) return <SpeakStudio />;
   return <Wall />;
 }
 

@@ -2210,12 +2210,373 @@
   gap: 8px;
 }
 
+/* ---------- Top-Bar 3-Mode Switcher (Speak / Beatbox / 8 Species) */
+.st-mode-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.st-mode-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.st-mode-tab:hover {
+  color: var(--ivory);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.st-mode-tab.on {
+  color: var(--ivory);
+  background: var(--coral-soft);
+  border-color: var(--coral-border);
+}
+
+/* ---------- 1-Click Quick-Try Onboarding Strip */
+.st-quicktry {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.st-quicktry-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--quiet);
+}
+
+.st-quicktry-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.st-quicktry-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ivory);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: border-color 140ms ease, background 140ms ease, transform 120ms ease;
+}
+
+.st-quicktry-btn:hover {
+  border-color: var(--line-mid);
+  background: var(--surface-hover);
+  transform: translateY(-1px);
+}
+
+.st-quicktry-btn.accent {
+  border-color: var(--coral-border);
+  background: var(--coral-soft);
+}
+
+.st-quicktry-btn.on {
+  border-color: var(--coral-hot);
+  background: var(--coral-soft);
+  box-shadow: 0 0 0 1px rgba(255, 107, 129, 0.22);
+}
+
+.st-play-tri {
+  font-size: 9px;
+  opacity: 0.65;
+  margin-right: 4px;
+}
+
+.st-emotion-bar.subtle {
+  opacity: 0.72;
+  padding-top: 2px;
+}
+
+.st-emotion-bar.subtle:hover,
+.st-emotion-bar.subtle:focus-within {
+  opacity: 1;
+}
+
+/* ---------- 1-Click 5s Mic Clone Recorder & .voice.json Export */
+.st-clone-mic-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.st-clone-mic-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--coral-border);
+  background: var(--coral-soft);
+  color: var(--ivory);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.st-clone-mic-btn:hover:not(:disabled) {
+  background: rgba(255, 107, 129, 0.24);
+  border-color: var(--coral-hot);
+}
+
+.st-clone-mic-btn.recording {
+  background: rgba(230, 57, 70, 0.3);
+  border-color: #ff5c6c;
+  box-shadow: 0 0 0 2px rgba(255, 92, 108, 0.24);
+}
+
+.st-clone-mic-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.st-clone-mic-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--coral-hot);
+  flex-shrink: 0;
+}
+
+.st-clone-mic-btn.recording .st-clone-mic-dot {
+  animation: st-mic-pulse 900ms ease-in-out infinite;
+}
+
+@keyframes st-mic-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.75);
+  }
+}
+
+.st-clone-mic-hint {
+  font-size: 11px;
+  color: var(--quiet);
+  line-height: 1.35;
+}
+
+.st-voice-dl {
+  position: absolute;
+  top: 6px;
+  right: 26px;
+  appearance: none;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 2px 5px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.st-voice-dl:hover {
+  color: var(--ivory);
+  border-color: var(--coral-border);
+}
+
+/* ---------- In-Place Pure-FDTD Beatbox Studio Cards */
+.st-beat-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.st-beat-sliders {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.st-beat-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.st-beat-pads {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.st-beat-pad {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ivory);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 90ms ease, border-color 110ms ease, background 110ms ease;
+}
+
+.st-beat-pad:hover {
+  border-color: var(--line-mid);
+  background: var(--surface-hover);
+}
+
+.st-beat-pad.lit,
+.st-beat-pad:active {
+  transform: scale(0.96);
+  border-color: var(--coral-hot);
+  background: var(--coral-soft);
+}
+
+.st-beat-pad-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.st-beat-pad-sym {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--coral-hot);
+}
+
+.st-beat-pad-key {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--quiet);
+  padding: 1px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+}
+
+.st-beat-pad-name {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.st-beat-seq {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.st-beat-seq-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+
+.st-beat-seq-lbl {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  text-align: right;
+}
+
+.st-beat-seq-cells {
+  display: grid;
+  gap: 3px;
+}
+
+.st-beat-cell {
+  appearance: none;
+  height: 18px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  cursor: pointer;
+  transition: background 90ms ease, border-color 90ms ease;
+}
+
+.st-beat-cell.downbeat {
+  border-color: var(--line-mid);
+}
+
+.st-beat-cell.on {
+  background: var(--coral);
+  border-color: var(--coral-hot);
+}
+
+.st-beat-cell.now {
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.72);
+}
+
+@media (max-width: 640px) {
+  .st-mode-tabs {
+    order: 3;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .st-mode-tab {
+    flex: 1;
+    text-align: center;
+    padding: 6px 8px;
+  }
+  .st-quicktry-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .st-beat-pads {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .st-beat-sliders {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .st-bulb-a,
   .st-bulb-b,
   .st-bulb-c,
   .st-dl-dot,
-  .st-dl-fill.indeterminate {
+  .st-dl-fill.indeterminate,
+  .st-clone-mic-btn.recording .st-clone-mic-dot {
     animation: none;
   }
   .st-creature-fab {

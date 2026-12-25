@@ -39,6 +39,8 @@ import { ScoreView } from "./components/ScoreView.tsx";
 import { TubeView } from "./components/TubeView.tsx";
 import { Stroboscope } from "./components/Stroboscope.tsx";
 import { speechInfo, speechSlots, speechWords } from "./components/SpeakPanel.tsx";
+import type { InfoFn, SlotsFn } from "./components/AnatomyView.tsx";
+import { V } from "./colors.ts";
 import {
   currentPlan,
   DEFAULT_PLANNER_TUNING,
@@ -53,7 +55,7 @@ import {
   useSpeech,
 } from "./speech.ts";
 import { skippedLines } from "./skipped.ts";
-import { CREATURES, creatureById, getAssetDownloadState, subscribeAssetDownload, tokenizeIpa, type CreatureDef, type Emotion } from "../wasm/engine.ts";
+import { BEAT_PRESETS, BEAT_SOUNDS, CREATURES, creatureById, getAssetDownloadState, subscribeAssetDownload, tokenizeIpa, type CreatureDef, type Emotion } from "../wasm/engine.ts";
 import { orderedCreatures } from "./creatureVisuals.ts";
 import { useLiveCreature } from "./creatureLive.ts";
 import { setUiLang, uiText, useUiLang, type UiLang } from "./i18n.ts";
@@ -91,6 +93,33 @@ function CreatureSwitchIcon() {
     </svg>
   );
 }
+
+function useLiveBeatStep(active: boolean): number {
+  const [step, setStep] = useState(-1);
+  useEffect(() => {
+    if (!active) {
+      setStep(-1);
+      return;
+    }
+    let raf = 0;
+    const loop = () => {
+      const s = engine.latest?.beatStep ?? -1;
+      setStep((prev) => (prev === s ? prev : s));
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [active]);
+  return step;
+}
+
+const studioBeatSlots: SlotsFn = (_m, a, f) => [
+  { label: "Jaw", value: a.jaw.toFixed(1), unit: "cm", color: V.red },
+  { label: "Lips", value: a.lipAp < 0.05 ? "Sealed" : a.lipWidth < 0.55 ? "Round" : "Open", color: V.pink },
+  { label: "Larynx", value: `${a.larynx >= 0 ? "+" : ""}${a.larynx.toFixed(1)}`, unit: "cm", color: V.green },
+  { label: "Soft palate", value: f.velumPort > 0.02 ? "Open" : "Shut", color: V.white },
+];
+const studioBeatInfo: InfoFn = () => [];
 
 function formatCreatureParam(v: number, p: CreatureDef["params"][number]): string {
   const digits = p.digits ?? (p.max - p.min <= 2 ? 2 : v < 100 && p.log ? 1 : 0);
@@ -192,9 +221,11 @@ interface VoiceCardButtonProps {
   onSelect: () => void;
   onDelete?: () => void;
   deleteTitle?: string;
+  onDownload?: () => void;
+  downloadTitle?: string;
 }
 
-function VoiceCardButton({ preset, active, uiLang, genderLabel, onSelect, onDelete, deleteTitle }: VoiceCardButtonProps) {
+function VoiceCardButton({ preset, active, uiLang, genderLabel, onSelect, onDelete, deleteTitle, onDownload, downloadTitle }: VoiceCardButtonProps) {
   const meta = parseVoiceCard(preset, uiLang);
   return (
     <div className={`st-voice-card${active ? " active" : ""}${preset.custom ? " custom" : ""}`}>
@@ -207,12 +238,26 @@ function VoiceCardButton({ preset, active, uiLang, genderLabel, onSelect, onDele
           <span className={`st-voice-dot${active ? " on" : ""}`} aria-hidden="true" />
         </div>
         <div className="st-voice-card-meta">
-          <span className="st-voice-desc">{preset.custom ? "WebGPU" : meta.desc || genderLabel}</span>
+          <span className="st-voice-desc">{preset.custom ? "WebGPU · ~700B" : meta.desc || genderLabel}</span>
           <span className="st-voice-tag">
             {genderLabel} · {meta.pitch}
           </span>
         </div>
       </button>
+      {onDownload && (
+        <button
+          type="button"
+          className="st-voice-dl"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDownload();
+          }}
+          title={downloadTitle}
+          aria-label={downloadTitle}
+        >
+          JSON
+        </button>
+      )}
       {onDelete && (
         <button
           type="button"
@@ -253,10 +298,22 @@ export function SpeakStudio() {
   const setCParam = useStore((s) => s.setCParam);
   const playCall = useStore((s) => s.playCall);
   const toggleBreath = useStore((s) => s.toggleBreath);
+  const beat = useStore((s) => s.beat);
+  const mic = useStore((s) => s.mic);
+  const setBeatPlaying = useStore((s) => s.setBeatPlaying);
+  const loadBeatPreset = useStore((s) => s.loadBeatPreset);
+  const beatHit = useStore((s) => s.beatHit);
+  const toggleBeatStep = useStore((s) => s.toggleBeatStep);
+  const setBeatTempo = useStore((s) => s.setBeatTempo);
+  const setMic = useStore((s) => s.setMic);
   const isBestiary = mode === "bestiary";
+  const isBeatbox = mode === "beatbox";
   const activeCreature = creatureById(creature);
   const liveCreature = useLiveCreature(isBestiary ? creature : "");
   const creatureSounding = isBestiary && Boolean(liveCreature?.call || (liveCreature && liveCreature.gate > 0.05));
+  const beatStepNow = useLiveBeatStep(isBeatbox);
+  const [litPad, setLitPad] = useState<string | null>(null);
+  const litPadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const start = useStore((s) => s.start);
   const uiLang = useUiLang();
   const t = uiText(uiLang);
@@ -298,6 +355,13 @@ export function SpeakStudio() {
   const [cloneStatus, setCloneStatus] = useState<string | null>(null);
   const [cloneError, setCloneError] = useState<string | null>(null);
   const cloneInputRef = useRef<HTMLInputElement>(null);
+  const [micRecState, setMicRecState] = useState<"idle" | "recording">("idle");
+  const [micSecLeft, setMicSecLeft] = useState(5);
+  const micRecorderRef = useRef<MediaRecorder | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const micChunksRef = useRef<Blob[]>([]);
+  const micTickRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const micAutoStopRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [viewPinned, setViewPinned] = useState(false);
@@ -421,10 +485,55 @@ export function SpeakStudio() {
     }
   };
 
+  const clearMicTimers = () => {
+    if (micTickRef.current !== null) {
+      clearInterval(micTickRef.current);
+      micTickRef.current = null;
+    }
+    if (micAutoStopRef.current !== null) {
+      clearTimeout(micAutoStopRef.current);
+      micAutoStopRef.current = null;
+    }
+  };
+
+  const cleanupMicStream = () => {
+    clearMicTimers();
+    micStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+    micStreamRef.current = null;
+    micRecorderRef.current = null;
+  };
+
   useEffect(() => () => {
     cancelLabClose();
     cancelViewClose();
+    cleanupMicStream();
+    if (litPadTimerRef.current !== null) clearTimeout(litPadTimerRef.current);
   }, []);
+
+  const triggerBeatPad = (id: string) => {
+    beatHit(id);
+    setLitPad(id);
+    if (litPadTimerRef.current !== null) clearTimeout(litPadTimerRef.current);
+    litPadTimerRef.current = setTimeout(() => setLitPad(null), 160);
+  };
+  const triggerBeatPadRef = useRef(triggerBeatPad);
+  triggerBeatPadRef.current = triggerBeatPad;
+
+  useEffect(() => {
+    if (!isBeatbox) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT")) return;
+      const idx = "1234567890".indexOf(e.key);
+      if (idx >= 0 && idx < BEAT_SOUNDS.length) {
+        triggerBeatPadRef.current(BEAT_SOUNDS[idx].id);
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isBeatbox]);
 
   const getStageCanvases = (): HTMLCanvasElement[] => {
     const vp = stageViewportRef.current;
@@ -680,13 +789,12 @@ export function SpeakStudio() {
     );
   }, [tuning, baseTuning, f0, defaultF0Val, accent, baseAccent, phraseTaper, baseTaper]);
 
-  const handleCloneSubmit = async () => {
-    if (!cloneFiles.length || cloneBusy) return;
+  const runCloneClips = async (clips: { blob: Blob; filename: string }[], autoSpeak = false) => {
+    if (!clips.length || cloneBusy) return;
     setCloneBusy(true);
     setCloneError(null);
     setCloneStatus(null);
     try {
-      const clips = cloneFiles.slice(0, 6).map((f) => ({ blob: f, filename: f.name }));
       const res = await cloneVoiceFromClips(clips, {
         mode: "fast",
         sex: "auto",
@@ -699,11 +807,117 @@ export function SpeakStudio() {
       setCloneName("");
       if (cloneInputRef.current) cloneInputRef.current.value = "";
       setCloneStatus(formatCloneDiagnostics(saved, { durationSec: res.durationSec, elapsedSec: res.elapsedSec }));
+      if (autoSpeak) {
+        const sampleText =
+          lang === "zh" || lang === "ja"
+            ? EXAMPLES.en[2]
+            : useSpeech.getState().text.trim() || EXAMPLES.en[2];
+        edit({ text: sampleText, lang: "en", ipa: false });
+        void speakTextNow(sampleText, "en");
+      }
     } catch (err) {
       setCloneError(err instanceof Error ? err.message : String(err));
     } finally {
       setCloneBusy(false);
     }
+  };
+
+  const handleCloneSubmit = async () => {
+    if (!cloneFiles.length || cloneBusy) return;
+    const clips = cloneFiles.slice(0, 6).map((f) => ({ blob: f, filename: f.name }));
+    await runCloneClips(clips, true);
+  };
+
+  const stopMicClone = () => {
+    clearMicTimers();
+    const rec = micRecorderRef.current;
+    if (rec && rec.state !== "inactive") {
+      try {
+        rec.stop();
+      } catch {
+        cleanupMicStream();
+        setMicRecState("idle");
+      }
+    } else {
+      cleanupMicStream();
+      setMicRecState("idle");
+    }
+  };
+
+  const startMicClone = async () => {
+    if (cloneBusy) return;
+    if (micRecState === "recording") {
+      stopMicClone();
+      return;
+    }
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setCloneError(t.cloneMicUnsupported);
+      return;
+    }
+    setCloneError(null);
+    setCloneStatus(null);
+    stopSpeaking();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      micStreamRef.current = stream;
+      micChunksRef.current = [];
+      const preferred = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find(
+        (m) => typeof MediaRecorder.isTypeSupported === "function" && MediaRecorder.isTypeSupported(m),
+      );
+      const rec = preferred ? new MediaRecorder(stream, { mimeType: preferred }) : new MediaRecorder(stream);
+      micRecorderRef.current = rec;
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) micChunksRef.current.push(ev.data);
+      };
+      rec.onstop = () => {
+        const chunks = micChunksRef.current.slice();
+        const mime = rec.mimeType || "audio/webm";
+        cleanupMicStream();
+        setMicRecState("idle");
+        if (!chunks.length) return;
+        const ext = mime.includes("mp4") ? "m4a" : "webm";
+        const blob = new Blob(chunks, { type: mime });
+        void runCloneClips([{ blob, filename: `mic-clone.${ext}` }], true);
+      };
+      rec.start();
+      setMicRecState("recording");
+      const startedAt = Date.now();
+      const DURATION_MS = 5200;
+      setMicSecLeft(5);
+      micTickRef.current = setInterval(() => {
+        const left = Math.max(1, Math.ceil((DURATION_MS - (Date.now() - startedAt)) / 1000));
+        setMicSecLeft(left);
+      }, 200);
+      micAutoStopRef.current = setTimeout(() => stopMicClone(), DURATION_MS);
+    } catch (err) {
+      cleanupMicStream();
+      setMicRecState("idle");
+      setCloneError(err instanceof Error ? err.message : t.cloneMicUnsupported);
+    }
+  };
+
+  const downloadVoiceProfile = (preset: VoicePresetItem) => {
+    const payload = JSON.stringify(
+      {
+        name: preset.labelEn ?? preset.label,
+        body: preset.body,
+        f0Hz: preset.f0Hz,
+        accent: preset.accent,
+        profile: preset.profile,
+      },
+      null,
+      2,
+    );
+    const blob = new Blob([payload], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const slug = (preset.labelEn ?? preset.id).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "voice";
+    a.href = url;
+    a.download = `${slug}.voice.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleDeleteClone = (target: VoicePresetItem) => {
@@ -724,7 +938,7 @@ export function SpeakStudio() {
     setCloneError(null);
   };
 
-  const speak = async () => {
+  const speakTextNow = async (overrideText?: string, overrideLang?: StudioLang) => {
     const seq = ++speakSeqRef.current;
     setBusy(true);
     try {
@@ -732,9 +946,9 @@ export function SpeakStudio() {
       if (seq !== speakSeqRef.current || !useStore.getState().started) return;
       const st = useStore.getState();
       const sp = useSpeech.getState();
-      await speakText(sp.text, {
-        ipa: sp.ipa,
-        lang: sp.lang,
+      await speakText(overrideText ?? sp.text, {
+        ipa: overrideText !== undefined ? false : sp.ipa,
+        lang: overrideLang ?? sp.lang,
         body: st.body,
         rate: sp.rate,
         f0: st.source.f0,
@@ -746,6 +960,8 @@ export function SpeakStudio() {
       if (seq === speakSeqRef.current) setBusy(false);
     }
   };
+
+  const speak = () => speakTextNow();
 
   const isSpeaking = live.speaking;
 
@@ -848,6 +1064,31 @@ export function SpeakStudio() {
     }
   };
 
+  const onQuickTryAgeMorph = () => {
+    const nextAge = ageYears <= 12 ? 30 : 7;
+    const nextChild = Math.round(((AGE_MAX - nextAge) / (AGE_MAX - AGE_MIN)) * 100) / 100;
+    setBody({ female: body.female, child: nextChild });
+    void speakTextNow();
+  };
+
+  const onQuickTryXray = () => {
+    const turnOn = !(view.partsMap && view.calipers);
+    setView({ style: "realistic", threeD: true, partsMap: turnOn, calipers: turnOn });
+    if (turnOn && !isSpeaking && !busy) {
+      void speakTextNow();
+    }
+  };
+
+  const onQuickTryBeatbox = () => {
+    setMode("beatbox");
+    setBeatPlaying(true);
+  };
+
+  const onQuickTryMicClone = () => {
+    setCloneOpen(true);
+    void startMicClone();
+  };
+
   return (
     <div className={`studio${realistic ? " style-realistic" : " is-vector"}${christmas ? " is-christmas" : ""}`}>
       {/* ---- Clean Minimal Top Bar ---- */}
@@ -864,6 +1105,36 @@ export function SpeakStudio() {
           </span>
           <span className="st-brand-sub">{t.brandLead}</span>
         </div>
+
+        <nav className="st-mode-tabs" role="tablist" aria-label="Studio Mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "speak"}
+            className={`st-mode-tab${mode === "speak" ? " on" : ""}`}
+            onClick={() => setMode("speak")}
+          >
+            {t.modeSpeakShort}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isBeatbox}
+            className={`st-mode-tab${isBeatbox ? " on" : ""}`}
+            onClick={() => setMode("beatbox")}
+          >
+            {t.modeBeatboxShort}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isBestiary}
+            className={`st-mode-tab${isBestiary ? " on" : ""}`}
+            onClick={() => setMode("bestiary")}
+          >
+            {t.modeSpeciesShort}
+          </button>
+        </nav>
 
         <div className="st-right-bar">
           <label className="st-vol" title={t.volumeFull}>
@@ -929,14 +1200,16 @@ export function SpeakStudio() {
             <Suspense fallback={null}>
               {isBestiary ? (
                 view.threeD ? <CreatureView3D /> : <CreatureView />
+              ) : isBeatbox ? (
+                <Face slots={studioBeatSlots} info={studioBeatInfo} showFormants={false} />
               ) : (
                 <Face slots={speechSlots} info={speechInfo} overlay={speechWords} />
               )}
             </Suspense>
-            {christmas && <ChristmasSnowCanvas speaking={isBestiary ? creatureSounding : isSpeaking} />}
+            {christmas && <ChristmasSnowCanvas speaking={isBestiary ? creatureSounding : isBeatbox ? beat.playing : isSpeaking} />}
 
-            {/* Minimal live indicator — only visible while speaking / calling */}
-            {(isBestiary ? creatureSounding : isSpeaking) && (
+            {/* Minimal live indicator — only visible while speaking / beating / calling */}
+            {(isBestiary ? creatureSounding : isBeatbox ? beat.playing : isSpeaking) && (
               <div className="st-stage-live" aria-live="polite">
                 <span className="st-live-dot" />
                 <span>{t.live}</span>
@@ -1225,7 +1498,11 @@ export function SpeakStudio() {
                         key={c.id}
                         type="button"
                         className={`st-creature-card${active ? " active" : ""}`}
-                        onClick={() => setCreature(c.id)}
+                        onClick={() => {
+                          setCreature(c.id);
+                          const firstCall = c.calls[0];
+                          if (firstCall) playCall(firstCall.id);
+                        }}
                         aria-pressed={active}
                         title={c.blurb}
                       >
@@ -1283,8 +1560,187 @@ export function SpeakStudio() {
                 </div>
               </section>
             </>
+          ) : isBeatbox ? (
+            <>
+              <section className="st-card st-beat-hero" aria-label={t.beatboxTitle}>
+                <div className="st-section-head">
+                  <div className="st-section-title-group">
+                    <h2 className="st-section-title">{t.beatboxTitle}</h2>
+                    <span className="st-section-sub">96–192 kHz FDTD</span>
+                  </div>
+                  <button
+                    type="button"
+                    className={`st-chip${mic ? " on" : ""}`}
+                    onClick={() => setMic(!mic)}
+                    title={t.beatboxMicFxTitle}
+                    aria-pressed={mic}
+                  >
+                    {t.beatboxMicFx}
+                  </button>
+                </div>
+                <p className="st-creature-blurb">{t.beatboxBlurb}</p>
+                <div className="st-beat-actions">
+                  <button
+                    type="button"
+                    className={`st-speak-btn${beat.playing ? " playing" : ""}`}
+                    onClick={() => setBeatPlaying(!beat.playing)}
+                  >
+                    {beat.playing ? t.beatboxStop : t.beatboxPlay}
+                  </button>
+                  <div className="st-beat-sliders">
+                    <label className="st-rate">
+                      <span>{t.beatboxTempo}</span>
+                      <input
+                        className="st-slider"
+                        type="range"
+                        min={60}
+                        max={200}
+                        step={1}
+                        value={Math.round(beat.bpm)}
+                        style={{ "--pct": `${((beat.bpm - 60) / 140) * 100}%` } as React.CSSProperties}
+                        onChange={(e) => setBeatTempo({ bpm: Number(e.target.value) })}
+                      />
+                      <span className="st-rate-val">{Math.round(beat.bpm)}</span>
+                    </label>
+                    <label className="st-rate">
+                      <span>{t.beatboxSwing}</span>
+                      <input
+                        className="st-slider"
+                        type="range"
+                        min={0}
+                        max={60}
+                        step={1}
+                        value={Math.round(beat.swing * 100)}
+                        style={{ "--pct": `${(beat.swing / 0.6) * 100}%` } as React.CSSProperties}
+                        onChange={(e) => setBeatTempo({ swing: Number(e.target.value) / 100 })}
+                      />
+                      <span className="st-rate-val">{Math.round(beat.swing * 100)}%</span>
+                    </label>
+                  </div>
+                </div>
+              </section>
+
+              <section className="st-card st-beat-presets-card" aria-label={t.beatboxPresetsTitle}>
+                <div className="st-section-head">
+                  <h2 className="st-section-title">{t.beatboxPresetsTitle}</h2>
+                </div>
+                <div className="st-beat-presets">
+                  {BEAT_PRESETS.map((p) => {
+                    const active = beat.preset === p.name;
+                    return (
+                      <button
+                        key={p.name}
+                        type="button"
+                        className={`st-example-chip${active ? " on" : ""}`}
+                        onClick={() => {
+                          loadBeatPreset(p.name);
+                          setBeatPlaying(true);
+                        }}
+                      >
+                        <span className="st-play-tri" aria-hidden="true">▶</span>
+                        <span>{p.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <section className="st-card st-beat-pads-card" aria-label={t.beatboxPadsTitle}>
+                <div className="st-section-head">
+                  <div className="st-section-title-group">
+                    <h2 className="st-section-title">{t.beatboxPadsTitle}</h2>
+                    <span className="st-section-sub">{t.beatboxPadsHint}</span>
+                  </div>
+                </div>
+                <div className="st-beat-pads">
+                  {BEAT_SOUNDS.map((s, i) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      className={`st-beat-pad${litPad === s.id ? " lit" : ""}`}
+                      onPointerDown={() => triggerBeatPad(s.id)}
+                      title={s.hint}
+                    >
+                      <span className="st-beat-pad-top">
+                        <span className="st-beat-pad-sym">{s.id}</span>
+                        <span className="st-beat-pad-key">{(i + 1) % 10}</span>
+                      </span>
+                      <span className="st-beat-pad-name">{s.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              <section className="st-card st-beat-seq-card" aria-label={t.beatboxSeqTitle}>
+                <div className="st-section-head">
+                  <h2 className="st-section-title">{t.beatboxSeqTitle}</h2>
+                </div>
+                <div className="st-beat-seq" role="grid" aria-label={t.beatboxSeqTitle}>
+                  {BEAT_SOUNDS.slice(0, 7).map((s) => (
+                    <div key={s.id} className="st-beat-seq-row" role="row">
+                      <span className="st-beat-seq-lbl" title={s.name}>{s.id}</span>
+                      <div className="st-beat-seq-cells" style={{ gridTemplateColumns: `repeat(${beat.steps.length}, minmax(0, 1fr))` }}>
+                        {beat.steps.map((st, idx) => {
+                          const on = st?.id === s.id;
+                          return (
+                            <button
+                              key={idx}
+                              type="button"
+                              role="gridcell"
+                              className={`st-beat-cell${on ? " on" : ""}${idx === beatStepNow ? " now" : ""}${idx % 4 === 0 ? " downbeat" : ""}`}
+                              onClick={() => toggleBeatStep(idx, s.id)}
+                              aria-pressed={on}
+                              aria-label={`${s.name} step ${idx + 1}`}
+                            />
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </>
           ) : (
             <>
+          {/* 0. Instant 1-Click Discovery Strip */}
+          <section className="st-quicktry" aria-label={t.quickTryLabel}>
+            <span className="st-quicktry-label">{t.quickTryLabel}</span>
+            <div className="st-quicktry-row">
+              <button
+                type="button"
+                className={`st-quicktry-btn accent${micRecState === "recording" ? " on" : ""}`}
+                onClick={onQuickTryMicClone}
+              >
+                <span aria-hidden="true">🎙</span>
+                <span>{t.quickTryMicClone}</span>
+              </button>
+              <button
+                type="button"
+                className="st-quicktry-btn"
+                onClick={onQuickTryAgeMorph}
+              >
+                <span aria-hidden="true">⏳</span>
+                <span>{t.quickTryAgeMorph}</span>
+              </button>
+              <button
+                type="button"
+                className={`st-quicktry-btn${view.partsMap && view.calipers ? " on" : ""}`}
+                onClick={onQuickTryXray}
+              >
+                <span aria-hidden="true">🔬</span>
+                <span>{t.quickTryXray}</span>
+              </button>
+              <button
+                type="button"
+                className="st-quicktry-btn"
+                onClick={onQuickTryBeatbox}
+              >
+                <span aria-hidden="true">🥁</span>
+                <span>{t.quickTryBeatbox}</span>
+              </button>
+            </div>
+          </section>
+
           {/* 1. Core Speech Composer */}
           <section className="st-card st-composer" aria-label={t.synthTitle}>
             <div className="st-input-wrap">
@@ -1313,13 +1769,16 @@ export function SpeakStudio() {
               </button>
             </div>
 
-            {/* Quick clickable example prompts */}
+            {/* Quick clickable example prompts (click = instant speak!) */}
             <div className="st-examples" role="group" aria-label={t.examplesPlaceholder}>
               {christmas && (
                 <button
                   type="button"
                   className={`st-example-chip festive${!ipa && text === t.christmasExample ? " on" : ""}`}
-                  onClick={() => edit({ text: t.christmasExample, ipa: false })}
+                  onClick={() => {
+                    edit({ text: t.christmasExample, ipa: false });
+                    void speakTextNow(t.christmasExample, studioLang);
+                  }}
                 >
                   <SnowflakeIcon className="st-example-icon" />
                   <span>{t.christmasExample}</span>
@@ -1330,9 +1789,13 @@ export function SpeakStudio() {
                   key={ex}
                   type="button"
                   className={`st-example-chip${!ipa && text === ex ? " on" : ""}`}
-                  onClick={() => edit({ text: ex, ipa: false })}
+                  onClick={() => {
+                    edit({ text: ex, ipa: false });
+                    void speakTextNow(ex, studioLang);
+                  }}
                 >
-                  {ex}
+                  <span className="st-play-tri" aria-hidden="true">▶</span>
+                  <span>{ex}</span>
                 </button>
               ))}
             </div>
@@ -1431,9 +1894,9 @@ export function SpeakStudio() {
               </div>
             </div>
 
-            {/* Emotion pills (English reading) */}
+            {/* Quiet Emotion selector (English reading) */}
             {!ipa && studioLang === "en" && (
-              <div className="st-emotion-bar">
+              <div className="st-emotion-bar subtle">
                 <div className="st-emotion-pills" role="group" aria-label={t.emotionLabel}>
                   {(["neutral", "happy", "angry", "sad", "surprise"] as const).map((emo) => (
                     <button
@@ -1502,6 +1965,19 @@ export function SpeakStudio() {
                   <button type="button" className="st-text-btn" onClick={() => setCloneOpen(false)}>
                     {t.cloneClose}
                   </button>
+                </div>
+
+                <div className="st-clone-mic-box">
+                  <button
+                    type="button"
+                    className={`st-clone-mic-btn${micRecState === "recording" ? " recording" : ""}`}
+                    disabled={cloneBusy}
+                    onClick={() => void startMicClone()}
+                  >
+                    <span className="st-clone-mic-dot" aria-hidden="true" />
+                    <span>{micRecState === "recording" ? t.cloneMicRecording(micSecLeft) : t.cloneMicBtn}</span>
+                  </button>
+                  <span className="st-clone-mic-hint">{t.cloneMicPrompt}</span>
                 </div>
 
                 <input
@@ -1596,6 +2072,8 @@ export function SpeakStudio() {
                       uiLang={uiLang}
                       genderLabel={t.voiceGender[p.body]}
                       onSelect={() => pickVoicePreset(p.id)}
+                      onDownload={() => downloadVoiceProfile(p)}
+                      downloadTitle={t.cloneDownloadJson}
                       onDelete={() => handleDeleteClone(p)}
                       deleteTitle={t.cloneDelete}
                     />

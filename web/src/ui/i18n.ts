@@ -278,6 +278,33 @@ export interface StudioStrings {
   recNoAudio: string;
   recNoCanvas: string;
   recRebuiltNotice: string;
+  // Guided onboarding, in-place FDTD Beatbox & 5s Mic Voice Cloning
+  modeSpeakShort: string;
+  modeBeatboxShort: string;
+  modeSpeciesShort: string;
+  quickTryLabel: string;
+  quickTryMicClone: string;
+  quickTryAgeMorph: string;
+  quickTryXray: string;
+  quickTryBeatbox: string;
+  cloneMicBtn: string;
+  cloneMicRecording: (secLeft: number) => string;
+  cloneMicStopNow: string;
+  cloneMicPrompt: string;
+  cloneMicUnsupported: string;
+  cloneDownloadJson: string;
+  beatboxTitle: string;
+  beatboxBlurb: string;
+  beatboxPlay: string;
+  beatboxStop: string;
+  beatboxMicFx: string;
+  beatboxMicFxTitle: string;
+  beatboxPresetsTitle: string;
+  beatboxPadsTitle: string;
+  beatboxPadsHint: string;
+  beatboxSeqTitle: string;
+  beatboxTempo: string;
+  beatboxSwing: string;
 }
 
 const STRINGS: Record<UiLang, StudioStrings> = {
@@ -463,6 +490,32 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     recNoAudio: "音频引擎未就绪，无法采集声音",
     recNoCanvas: "未找到可录制的舞台画布",
     recRebuiltNotice: "音频采样率已自动调整，当前录制已保存。",
+    modeSpeakShort: "说话",
+    modeBeatboxShort: "口技",
+    modeSpeciesShort: "8 种生灵",
+    quickTryLabel: "10 秒上手玩法",
+    quickTryMicClone: "5 秒克隆我的声音",
+    quickTryAgeMorph: "6↔30 岁声道变声",
+    quickTryXray: "透视 13 层器官",
+    quickTryBeatbox: "听纯物理口技",
+    cloneMicBtn: "麦克风录 5 秒（自动克隆）",
+    cloneMicRecording: (secLeft) => `录音中 · 剩余 ${secLeft}s（点击提前结束）`,
+    cloneMicStopNow: "停止并开始克隆",
+    cloneMicPrompt: "自然朗读即可，例如：“The bright, clear river runs over there.”",
+    cloneMicUnsupported: "当前浏览器不支持麦克风录制，请改为上传音频文件。",
+    cloneDownloadJson: "下载 700B .voice.json 声道配方",
+    beatboxTitle: "纯物理 FDTD 口技",
+    beatboxBlurb: "无采样鼓机——底鼓、军鼓、内吸擦音与唇贝斯全部由实时 FDTD 声道闭塞与气流爆破算出。",
+    beatboxPlay: "▶ 播放节奏",
+    beatboxStop: "■ 停止节奏",
+    beatboxMicFx: "贴麦增强",
+    beatboxMicFxTitle: "模拟嘴唇贴近动圈麦克风时的近讲低频与动态压缩",
+    beatboxPresetsTitle: "一键节奏预设",
+    beatboxPadsTitle: "实时敲击垫",
+    beatboxPadsHint: "点击或按数字键 1–0 即时发声",
+    beatboxSeqTitle: "步进音序器",
+    beatboxTempo: "速度",
+    beatboxSwing: "摇摆",
   },
   en: {
     brandLead: "VOCAL PHYSICS ENGINE",
@@ -646,6 +699,32 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     recNoAudio: "Audio engine is not ready for capture",
     recNoCanvas: "Stage canvas not found",
     recRebuiltNotice: "Audio rate changed; recording saved.",
+    modeSpeakShort: "Speak",
+    modeBeatboxShort: "Beatbox",
+    modeSpeciesShort: "8 Species",
+    quickTryLabel: "Try in 1 Click",
+    quickTryMicClone: "Clone My Voice (5s)",
+    quickTryAgeMorph: "Age 6↔30 Morph",
+    quickTryXray: "13-Part X-Ray",
+    quickTryBeatbox: "FDTD Beatbox",
+    cloneMicBtn: "Record 5s from Mic (Auto-Clone)",
+    cloneMicRecording: (secLeft) => `Recording · ${secLeft}s left (click to finish)`,
+    cloneMicStopNow: "Stop & Clone",
+    cloneMicPrompt: 'Speak naturally, e.g. "The bright, clear river runs over there."',
+    cloneMicUnsupported: "Microphone recording is unavailable here — upload an audio clip instead.",
+    cloneDownloadJson: "Download ~700B .voice.json anatomy",
+    beatboxTitle: "Pure-FDTD Beatbox",
+    beatboxBlurb: "Zero drum samples — kicks, snares, inward hits & nasal bass computed live from airway closures and airflow bursts.",
+    beatboxPlay: "▶ Play Beat",
+    beatboxStop: "■ Stop Beat",
+    beatboxMicFx: "Close-Mic FX",
+    beatboxMicFxTitle: "Proximity bass & lip-mic compression effect",
+    beatboxPresetsTitle: "Instant Grooves",
+    beatboxPadsTitle: "Live Articulation Pads",
+    beatboxPadsHint: "Tap or press keys 1–0",
+    beatboxSeqTitle: "Step Sequencer",
+    beatboxTempo: "Tempo",
+    beatboxSwing: "Swing",
   },
   ja: {
     brandLead: "声道物理エンジン",
@@ -829,6 +908,32 @@ const STRINGS: Record<UiLang, StudioStrings> = {
     recNoAudio: "音声エンジンの準備ができていません",
     recNoCanvas: "録画対象のステージが見つかりません",
     recRebuiltNotice: "サンプルレート変更のため録画を保存しました。",
+    modeSpeakShort: "発話",
+    modeBeatboxShort: "口技",
+    modeSpeciesShort: "8 種の生物",
+    quickTryLabel: "ワンクリック体験",
+    quickTryMicClone: "5 秒で自分の声をクローン",
+    quickTryAgeMorph: "6↔30 歳 声道変形",
+    quickTryXray: "13 部位 X 線表示",
+    quickTryBeatbox: "純物理ビートボックス",
+    cloneMicBtn: "マイクで 5 秒録音（自動クローン）",
+    cloneMicRecording: (secLeft) => `録音中 · 残り ${secLeft}秒（クリックで完了）`,
+    cloneMicStopNow: "停止してクローン",
+    cloneMicPrompt: "自然に話してください（例：「The bright, clear river runs over there.」）",
+    cloneMicUnsupported: "このブラウザではマイク録音を利用できません。音声ファイルをアップロードしてください。",
+    cloneDownloadJson: "700B .voice.json 声道データを保存",
+    beatboxTitle: "純物理 FDTD ビートボックス",
+    beatboxBlurb: "ドラムサンプルゼロ——キック、スネア、インワード、リップベースをリアルタイム FDTD 気流閉鎖で生成。",
+    beatboxPlay: "▶ ビート再生",
+    beatboxStop: "■ 停止",
+    beatboxMicFx: "近接マイク",
+    beatboxMicFxTitle: "口元に近づけたマイクの低域強調・コンプ効果",
+    beatboxPresetsTitle: "ワンクリック・ビート",
+    beatboxPadsTitle: "ライブ調音パッド",
+    beatboxPadsHint: "クリックまたは数字キー 1–0",
+    beatboxSeqTitle: "ステップシーケンサー",
+    beatboxTempo: "テンポ",
+    beatboxSwing: "スウィング",
   },
 };
 
