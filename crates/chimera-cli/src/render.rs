@@ -96,7 +96,13 @@ fn load_conformer_flag(a: &[String]) -> Result<Option<ConformerModel>, String> {
         _ => repo_path("web/public/data/prosody-en.chcf.gz"),
     };
     let bytes = gunzip_bytes(&path)?;
-    let mut model = ConformerModel::from_bytes(&bytes).map_err(|e| format!("{path}: {e}"))?;
+    let no_cavity = a.iter().any(|s| s == "--no-cavity");
+    let mut model = if no_cavity {
+        ConformerModel::from_bytes_without_cavity(&bytes)
+    } else {
+        ConformerModel::from_bytes(&bytes)
+    }
+    .map_err(|e| format!("{path}: {e}"))?;
     if let Some(spos) = a.iter().position(|s| s == "--semantic") {
         let spath = match a.get(spos + 1).map(|s| s.as_str()) {
             Some(p) if !p.starts_with("--") => p.to_string(),
@@ -1219,11 +1225,12 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         .map(|f| f.clamp(16000.0, 96000.0))
         .unwrap_or(FS);
     let os = chimera::voice::human_voice::oversample_for(fs_out);
+    let no_cavity_flag = a.iter().any(|s| s == "--no-cavity");
     let g = g2p()?;
     let mut conformer = load_conformer_flag(a)?;
-    let cjk_lora = load_cjk_lora_flag(a)?;
-    let zh_cavity = load_zh_cavity_flag(a)?;
-    let ja_cavity = load_ja_cavity_flag(a)?;
+    let cjk_lora = if no_cavity_flag { None } else { load_cjk_lora_flag(a)? };
+    let zh_cavity = if no_cavity_flag { None } else { load_zh_cavity_flag(a)? };
+    let ja_cavity = if no_cavity_flag { None } else { load_ja_cavity_flag(a)? };
     let cjk_prosody = load_cjk_prosody_bundle(a);
     let mut plans: HashMap<String, CachedPlan> = HashMap::new();
     let stdout = std::io::stdout();
@@ -1453,6 +1460,36 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                 }
                 out_lock.flush().map_err(|e| e.to_string())?;
             }
+            "cached_plan_info" => {
+                let Some(ids) = req.get("plan_ids").and_then(|v| v.as_array()) else {
+                    writeln!(out_lock, "{{\"ok\":false,\"error\":\"missing plan_ids array\"}}").map_err(|e| e.to_string())?;
+                    out_lock.flush().map_err(|e| e.to_string())?;
+                    continue;
+                };
+                let mut res_items: Vec<serde_json::Value> = Vec::with_capacity(ids.len());
+                let mut err: Option<String> = None;
+                for v in ids {
+                    let Some(pid) = v.as_str() else {
+                        err = Some("plan_id must be string".to_string());
+                        break;
+                    };
+                    let Some(cached) = plans.get(pid) else {
+                        err = Some(format!("unknown plan_id: {pid}"));
+                        break;
+                    };
+                    res_items.push(serde_json::json!({
+                        "id": pid,
+                        "end": cached.plan.end,
+                        "segments": cached.plan.segments,
+                    }));
+                }
+                if let Some(e) = err {
+                    writeln!(out_lock, "{}", serde_json::json!({"ok": false, "error": e})).map_err(|e| e.to_string())?;
+                } else {
+                    writeln!(out_lock, "{}", serde_json::json!({"ok": true, "items": res_items})).map_err(|e| e.to_string())?;
+                }
+                out_lock.flush().map_err(|e| e.to_string())?;
+            }
             "render" => {
                 let Some(out_dir) = req.get("out_dir").and_then(|v| v.as_str()) else {
                     writeln!(out_lock, "{{\"ok\":false,\"error\":\"missing out_dir\"}}").map_err(|e| e.to_string())?;
@@ -1580,10 +1617,11 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                 if let Some(prof) = job_profile.as_ref() {
                                     voice.apply_voice_profile(prof);
                                 }
-                                if let Some(v2_val) = job.get("v2") {
-                                    if let Ok(v2) = serde_json::from_value::<SpokenV2Tuning>(v2_val.clone()) {
-                                        voice.set_v2_tuning(v2);
-                                    }
+                                let job_v2: Option<SpokenV2Tuning> = job
+                                    .get("v2")
+                                    .and_then(|v| serde_json::from_value::<SpokenV2Tuning>(v.clone()).ok());
+                                if let Some(v2) = job_v2 {
+                                    voice.set_v2_tuning(v2);
                                 }
                                 if let Some(tm_val) = job.get("two_mass") {
                                     let on = tm_val.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
@@ -1626,6 +1664,9 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                         || job_override.is_some()
                                         || job_post_override.is_some()
                                         || job_emo_prosody.is_some()
+                                        || job_v2.as_ref().is_some_and(|v| {
+                                            v.epilarynx_fix > 0.5 || v.vot_fix > 0.5 || v.final_burst_fix > 0.5
+                                        })
                                         || clamped.as_ref().is_some_and(|p| {
                                             p.vowel_affine().is_some()
                                                 || p.phone_shift.as_ref().is_some_and(|m| !m.is_empty())
@@ -1680,6 +1721,8 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                         vowel_space: p.and_then(|x| x.vowel_space),
                                         breath_dyn: p.and_then(|x| x.breath_dyn).or(Some(0.05598)),
                                         breath_span: p.and_then(|x| x.breath_span).or(Some(1.09243)),
+                                        vot_fix: job_v2.as_ref().is_some_and(|v| v.vot_fix > 0.5),
+                                        final_burst_fix: job_v2.as_ref().is_some_and(|v| v.final_burst_fix > 0.5),
                                         ..Default::default()
                                     }) {
                                         Ok(o) => o,
@@ -1692,6 +1735,20 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                     if let Some(ov) = job_override.as_ref().or(cached.align.external_override.as_ref()) {
                                         apply_external_override(&mut pl, ov);
                                     } else {
+                                        let epi_fix = job_v2.as_ref().map_or(0.0, |v| v.epilarynx_fix);
+                                        let pc_opt = if epi_fix > 0.5 {
+                                            let mut pc = job_prosody.clone().unwrap_or_default();
+                                            if epi_fix >= 1.5 {
+                                                pc.skip_epilarynx_spline = true;
+                                            } else {
+                                                pc.epilarynx_base = Some(p.and_then(|x| x.epilarynx).unwrap_or(
+                                                    if mix.female >= 0.5 || f0_eff > 145.0 { 0.59 } else { 0.8397 },
+                                                ));
+                                            }
+                                            Some(pc)
+                                        } else {
+                                            job_prosody.clone()
+                                        };
                                         apply_conformer_opt(
                                             conformer.as_ref(),
                                             &cached.phrases,
@@ -1700,7 +1757,7 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                             f0_eff,
                                             p.and_then(|x| x.end_breath),
                                             p.and_then(|x| x.f0_gain),
-                                            job_prosody.as_ref(),
+                                            pc_opt.as_ref(),
                                         );
                                     }
                                     if let Some(ep) = job_emo_prosody.as_ref() {

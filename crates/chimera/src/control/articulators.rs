@@ -69,6 +69,8 @@ pub struct ArticulatorBank {
     zeta: [f64; N_ARTIC],
     /// effective targets used in the last step (base blended with gestures), for telemetry
     pub effective: HumanArtic,
+    /// opt-in sub-stepping when semi-implicit Euler would exceed stability threshold
+    stable_substep: bool,
 }
 
 impl Default for ArticulatorBank {
@@ -79,7 +81,7 @@ impl Default for ArticulatorBank {
 
 impl ArticulatorBank {
     pub fn new() -> Self {
-        let mut b = ArticulatorBank { x: NEUTRAL, v: [0.0; N_ARTIC], target: NEUTRAL, tip_free: true, speed: [1.0; N_ARTIC], omega: ARTIC_SPECS.map(|s| 2.0 * PI * s.hz), zeta: [1.0; N_ARTIC], effective: NEUTRAL };
+        let mut b = ArticulatorBank { x: NEUTRAL, v: [0.0; N_ARTIC], target: NEUTRAL, tip_free: true, speed: [1.0; N_ARTIC], omega: ARTIC_SPECS.map(|s| 2.0 * PI * s.hz), zeta: [1.0; N_ARTIC], effective: NEUTRAL, stable_substep: false };
         let tip = rest_tip(NEUTRAL.jaw, NEUTRAL.tb_x, NEUTRAL.tb_y);
         b.x.tt_x = tip.x;
         b.target.tt_x = tip.x;
@@ -111,6 +113,11 @@ impl ArticulatorBank {
     /// Damping ratio last set for `k`.
     pub fn zeta(&self, k: ArticKey) -> f64 {
         self.zeta[k.index()]
+    }
+
+    /// Enable or disable bounded sub-stepping when semi-implicit Euler exceeds stability limits.
+    pub fn set_stable_substep(&mut self, on: bool) {
+        self.stable_substep = on;
     }
 
     /// Jump immediately (no dynamics), e.g. on voice creation.
@@ -156,11 +163,25 @@ impl ArticulatorBank {
             }
             self.effective.set(k, tgt);
             let w = self.omega[i] * sp;
-            // semi-implicit Euler on x'' = w²(T − x) − 2ζw x'  (ζ = 1 is critical; stable for w·dt < 1)
-            let x = self.x.get(k);
-            let acc = w * w * (tgt - x) - 2.0 * self.zeta[i] * w * self.v[i];
-            self.v[i] += acc * dt;
-            let mut nx = x + self.v[i] * dt;
+            let z = self.zeta[i];
+            let h = w * dt;
+            // semi-implicit Euler on x'' = w²(T − x) − 2ζw x'  (ζ = 1 is critical; stable for h²+4ζh < 4)
+            let mut nx = self.x.get(k);
+            let mut nv = self.v[i];
+            if self.stable_substep && h * h + 4.0 * z * h >= 3.0 {
+                let n_sub = js_min(16.0, js_max(2.0, ((h * (1.0 + 2.0 * z)) / 0.8) + 0.999999)) as usize;
+                let sub_dt = dt / n_sub as f64;
+                for _ in 0..n_sub {
+                    let acc = w * w * (tgt - nx) - 2.0 * z * w * nv;
+                    nv += acc * sub_dt;
+                    nx += nv * sub_dt;
+                }
+            } else {
+                let acc = w * w * (tgt - nx) - 2.0 * z * w * nv;
+                nv += acc * dt;
+                nx += nv * dt;
+            }
+            self.v[i] = nv;
             // an articulator sent to zero (the velum raised, the tongue's sides back up) arrives
             // asymptotically, which in floating point means among the denormals, for good
             // (see `AirwayNetwork::flush_tiny`): once it is there to all purposes, it is there
@@ -169,6 +190,30 @@ impl ArticulatorBank {
             }
             crate::airway::network::tiny(&mut self.v[i]);
             self.x.set(k, nx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn articulator_substep_stable_fast_flap() {
+        let mut bank = ArticulatorBank::new();
+        bank.tip_free = false;
+        bank.set_zeta_all(1.65);
+        bank.set_stable_substep(true);
+        let mut t = ArticPatch::default();
+        t.set(ArticKey::TtY, 9.2);
+        bank.set_target(&t);
+        let mut blend = [Blended::default(); crate::control::score::N_CONTROL];
+        blend[ArticKey::TtY.index()] = Blended { value: 9.2, weight: 40.0, speed: 6.0 * 1.42 };
+        let dt = 1.0 / 480.0;
+        for _ in 0..80 {
+            bank.step(dt, Some(&blend), 0.05);
+            let y = bank.x.get(ArticKey::TtY);
+            assert!(y.is_finite() && y.abs() < 15.0, "unstable tt_y={y}");
         }
     }
 }

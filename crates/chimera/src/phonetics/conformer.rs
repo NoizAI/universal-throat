@@ -1694,10 +1694,11 @@ impl ConformerModel {
         // Build 10 ms spline grid
         let mut grid_t = Vec::new();
         let mut tg = 0.05;
+        let f0_dt = cfg.f0_dt.max(1e-4);
         let t_limit = plan.end + 0.01;
         while tg < t_limit - 1e-9 {
             grid_t.push(tg);
-            tg += cfg.f0_dt;
+            tg += f0_dt;
         }
         if grid_t.len() < 2 {
             return false;
@@ -1984,7 +1985,12 @@ impl ConformerModel {
             if !ssplines.is_empty() {
                 apply_external_override(
                     plan,
-                    &ExternalProsodyOverride { seg_splines: Some(ssplines), ..Default::default() },
+                    &ExternalProsodyOverride {
+                        seg_splines: Some(ssplines),
+                        epilarynx_base: cfg.epilarynx_base,
+                        skip_epilarynx_spline: cfg.skip_epilarynx_spline,
+                        ..Default::default()
+                    },
                 );
             }
         }
@@ -2113,6 +2119,8 @@ pub struct ProsodyConfig {
     pub src_all_sonorants: bool,
     pub src_uncenter: f64,
     pub q_art_unlock: bool,
+    pub epilarynx_base: Option<f64>,
+    pub skip_epilarynx_spline: bool,
 }
 
 impl Default for ProsodyConfig {
@@ -2145,6 +2153,8 @@ impl Default for ProsodyConfig {
             src_all_sonorants: false,
             src_uncenter: 0.20,
             q_art_unlock: false,
+            epilarynx_base: None,
+            skip_epilarynx_spline: false,
         }
     }
 }
@@ -3347,6 +3357,12 @@ pub struct ExternalProsodyOverride {
     /// Defaults to None so English stays bit-identical.
     #[serde(default)]
     pub src_spans: Option<Vec<[f64; 5]>>,
+    /// Speaker resting Epilarynx baseline used when a target omits Epilarynx (None = NEUTRAL 0.0).
+    #[serde(default)]
+    pub epilarynx_base: Option<f64>,
+    /// Skip applying neural Epilarynx residual deltas on segment splines.
+    #[serde(default)]
+    pub skip_epilarynx_spline: bool,
 }
 
 /// Monotonic continuous piecewise-linear time warp of a [`Plan`] from per-segment duration multipliers.
@@ -3503,8 +3519,17 @@ pub fn apply_external_override(plan: &mut Plan, ov: &ExternalProsodyOverride) {
             let build_tgt = |ds: [f64; 8], ext: Option<[f64; 4]>| {
                 let mut tg = g.targets;
                 for (j, &(ak, lo, hi)) in skeys.iter().enumerate() {
+                    if ak == ArticKey::Epilarynx && ov.skip_epilarynx_spline {
+                        continue;
+                    }
                     if ds[j].abs() > 1e-6 {
-                        let base_v = tg.get(ak).unwrap_or_else(|| NEUTRAL.get(ak));
+                        let base_v = tg.get(ak).unwrap_or_else(|| {
+                            if ak == ArticKey::Epilarynx {
+                                ov.epilarynx_base.unwrap_or_else(|| NEUTRAL.get(ak))
+                            } else {
+                                NEUTRAL.get(ak)
+                            }
+                        });
                         if !sp.allow_consonant && ak == ArticKey::Velum && base_v >= 0.25 {
                             continue;
                         }
@@ -3689,4 +3714,56 @@ pub fn refine_english_phrases_for_neural(phrases: &[Phrase]) -> Vec<Phrase> {
         out.push(p.clone());
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::anatomy::human::ArticKey;
+    use crate::phonetics::PlannedSegment;
+
+    #[test]
+    fn epilarynx_fix_preserves_speaker_baseline() {
+        let mk_plan = || {
+            let mut tg = Targets::default();
+            tg.set(ArticKey::TbX, 2.8);
+            let g = Gesture::new(0.10, 0.25, 0.02, 0.02, 1.0, tg).label("ɑ");
+            Plan {
+                gestures: vec![g],
+                segments: vec![PlannedSegment { ipa: "ɑ".into(), t0: 0.10, t1: 0.25, stress: Some(1), kind: "vowel".into() }],
+                end: 0.30,
+                src_spans: Vec::new(),
+                cavity_spans: Vec::new(),
+            }
+        };
+        let sp = ExternalSegSpline {
+            seg_idx: 0,
+            d_on: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.10, 0.0],
+            d_mid: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.10, 0.0],
+            d_off: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.10, 0.0],
+            ..Default::default()
+        };
+        let mut p1 = mk_plan();
+        apply_external_override(
+            &mut p1,
+            &ExternalProsodyOverride {
+                seg_splines: Some(vec![sp.clone()]),
+                epilarynx_base: Some(0.85),
+                ..Default::default()
+            },
+        );
+        let e1 = p1.gestures[0].targets.get(ArticKey::Epilarynx).unwrap();
+        assert!((e1 - 0.75).abs() < 1e-6, "expected 0.75, got {e1}");
+
+        let mut p2 = mk_plan();
+        apply_external_override(
+            &mut p2,
+            &ExternalProsodyOverride {
+                seg_splines: Some(vec![sp]),
+                skip_epilarynx_spline: true,
+                ..Default::default()
+            },
+        );
+        assert!(p2.gestures[0].targets.get(ArticKey::Epilarynx).is_none());
+    }
 }

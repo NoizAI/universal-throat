@@ -234,6 +234,8 @@ pub struct NoiseSource {
     hp_coef: f64,
     /// P1-C: power-bounded vortex envelope state (0 when jet_vortex == 0).
     vortex_env: f64,
+    /// Latched jet flow direction sign (+1 fwd, -1 bwd) when jet_vortex is active.
+    vortex_dir: f64,
     /// last amplitude (telemetry)
     pub level: f64,
 }
@@ -403,6 +405,8 @@ pub struct AirwayNetwork {
     sheen_vortex_env: f64,
     jet_att_coef: f64,
     jet_rel_coef: f64,
+    // --- Opt-in closed-node/open-port mass conservation fix (false = legacy bit-identical) ---
+    closed_port_fix: bool,
 
     // --- sources/boundaries ---
     noise: Vec<NoiseSource>,
@@ -460,6 +464,8 @@ pub struct AirwayNetwork {
     rlc_r: [f64; 3],
     rlc_k: [f64; 3],
     rlc_scale: [f64; 3],
+    rlc_g: [f64; 3],
+    rlc_cv: [f64; 3],
     rlc_area_lo: f64,
     rlc_area_hi: f64,
     rlc_w: [Vec<f64>; 3],
@@ -478,6 +484,7 @@ pub struct AirwayNetwork {
     wall_nodes: Vec<usize>,
     wall_num_v: Vec<f64>,
     wall_den: Vec<f64>,
+    wall_surface: Vec<f64>,
     muc_nodes: Vec<usize>,
     rlc_node_mask: Vec<u8>,
     node_changed: Vec<u8>,
@@ -610,6 +617,7 @@ impl AirwayNetwork {
             sheen_vortex_env: 0.0,
             jet_att_coef: 1.0 - exp(-1.0 / (0.00035 * fs)),
             jet_rel_coef: 1.0 - exp(-1.0 / (0.0014 * fs)),
+            closed_port_fix: false,
             noise: Vec::with_capacity(16),
             noise_next: Vec::with_capacity(16),
             rng: Rng::new(12345),
@@ -652,6 +660,8 @@ impl AirwayNetwork {
             rlc_r: [0.0; 3],
             rlc_k: [0.0; 3],
             rlc_scale: [1.0; 3],
+            rlc_g: [0.0; 3],
+            rlc_cv: [0.0; 3],
             rlc_area_lo: 0.22,
             rlc_area_hi: 0.58,
             rlc_w: [Vec::new(), Vec::new(), Vec::new()],
@@ -669,6 +679,7 @@ impl AirwayNetwork {
             wall_nodes: Vec::new(),
             wall_num_v: Vec::new(),
             wall_den: Vec::new(),
+            wall_surface: Vec::new(),
             muc_nodes: Vec::new(),
             rlc_node_mask: Vec::new(),
             node_changed: Vec::new(),
@@ -971,7 +982,10 @@ impl AirwayNetwork {
         self.wall_nodes = Vec::with_capacity(n);
         self.wall_num_v = zf(n);
         self.wall_den = zf(n);
+        self.wall_surface = zf(n);
         for k in 0..n {
+            let sa = if self.area[k] > self.min_node_area { sqrt(self.area[k]) } else { self.sqrt_min_a };
+            self.wall_surface[k] = self.wall_perim[k] * sa * self.dx[k];
             if self.has_wall[k] {
                 self.wall_nodes.push(k);
                 self.wall_num_v[k] = self.wall_m[k] * self.inv_t - 0.5 * self.wall_r[k];
@@ -1292,12 +1306,18 @@ impl AirwayNetwork {
             self.rlc_m[slot] = m;
             self.rlc_r[slot] = r;
             self.rlc_k[slot] = k;
+            let two_m_it = 2.0 * m * self.inv_t;
+            let half_kt = 0.5 * k * self.t;
+            self.rlc_g[slot] = 1.0 / (r + two_m_it + half_kt);
+            self.rlc_cv[slot] = r - two_m_it + half_kt;
             self.rlc_on[slot] = true;
         } else {
             self.rlc_on[slot] = false;
             self.rlc_m[slot] = 0.0;
             self.rlc_r[slot] = 0.0;
             self.rlc_k[slot] = 0.0;
+            self.rlc_g[slot] = 0.0;
+            self.rlc_cv[slot] = 0.0;
         }
         let bit = 1u8 << slot;
         for i in 0..self.n_nodes {
@@ -1314,6 +1334,11 @@ impl AirwayNetwork {
         if slot < 3 {
             self.rlc_scale[slot] = clamp(scale, 0.0, 1.5);
         }
+    }
+
+    /// Enable or disable closed-node gating for independent ports (mass conservation fix).
+    pub fn set_closed_port_fix(&mut self, on: bool) {
+        self.closed_port_fix = on;
     }
 
     /// Set open-tract area smoothstep thresholds (`cm²`) for area-gated RLC slots.
@@ -1611,7 +1636,7 @@ impl AirwayNetwork {
         let per_branch = [&self.u, &self.mom, &self.visc_hi_u, &self.rad_ul, &self.rad_u];
         let arrays = per_node.iter().chain(per_branch.iter()).map(|a| a.iter().filter(|x| is_denormal(**x)).count()).sum::<usize>();
         let noise = self.noise.iter().map(|s| [s.hp, s.lp1, s.lp2, s.lp3, s.lp4, s.vortex_env, s.level].iter().filter(|x| is_denormal(**x)).count()).sum::<usize>();
-        let sheen = [self.sheen_hp, self.sheen_lp1, self.sheen_lp2, self.sheen_lp3, self.sheen_lp4, self.sheen_vortex_env].iter().filter(|x| is_denormal(**x)).count();
+        let sheen = [self.sheen_hp, self.sheen_lp1, self.sheen_lp2, self.sheen_lp3, self.sheen_lp4, self.sheen_vortex_env, self.asp_hp, self.asp_lp1, self.asp_lp2].iter().filter(|x| is_denormal(**x)).count();
         let rlc_d: usize = (0..3)
             .map(|s| {
                 self.rlc_v[s].iter().filter(|x| is_denormal(**x)).count()
@@ -1671,6 +1696,10 @@ impl AirwayNetwork {
         tiny(&mut self.sheen_lp3);
         tiny(&mut self.sheen_lp4);
         tiny(&mut self.sheen_vortex_env);
+        tiny(&mut self.asp_hp);
+        tiny(&mut self.asp_lp1);
+        tiny(&mut self.asp_lp2);
+        tiny(&mut self.wall_rad_hp_lp);
         tiny(&mut self.nose_lp);
     }
 
@@ -1696,6 +1725,7 @@ impl AirwayNetwork {
                 lp4_coef: 1.0 - exp((-2.0 * PI * js_min(s.lowpass_hz * 1.48, 0.44 * self.fs)) / self.fs),
                 hp_coef: exp((-2.0 * PI * s.highpass_hz) / self.fs),
                 vortex_env: prev.map_or(0.0, |p| p.vortex_env),
+                vortex_dir: prev.map_or(1.0, |p| p.vortex_dir),
                 level: 0.0,
             });
         }
@@ -1773,6 +1803,7 @@ impl AirwayNetwork {
             let half_l = &mut self.half_l[..n];
             let half_r = &mut self.half_r[..n];
             let wall_perim = &self.wall_perim[..n];
+            let wall_surface = &mut self.wall_surface[..n];
             let visc_f = &self.visc_f[..n];
             let vol = &mut self.vol[..n];
             let vol_scale = &self.vol_scale[..n];
@@ -1809,6 +1840,8 @@ impl AirwayNetwork {
                     inv_amin[k] = 1.0 / (if amk > 1e-6 { amk } else { 1e-6 });
                     let sa = sqrt(a);
                     sqrt_a[k] = sa;
+                    let sa_floor = if a > min_a { sa } else { sqrt_min_a };
+                    wall_surface[k] = wall_perim[k] * sa_floor * d;
                     half_l[k] = d * ia;
                     half_r[k] = wall_perim[k] * d * sa * ia * ia * visc_f[k];
                     let v = (if a > min_a { a } else { min_a }) * d;
@@ -1907,8 +1940,10 @@ impl AirwayNetwork {
             let node_changed = &self.node_changed[..n];
             let is_j = &self.is_junction[..n];
             let p = &self.p[..n];
+            let fixed = &self.fixed[..n];
             let flow_sum = &mut self.flow_sum[..n];
             let inv_lsum = &mut self.inv_lsum[..n];
+            let closed_port_fix = self.closed_port_fix;
             let (b_a, b_b, b_kind, b_act) = (&self.b_a[..nb], &self.b_b[..nb], &self.b_kind[..nb], &self.branch_active[..nb]);
             let (u_arr, mom, l_prev, psrc) = (&mut self.u[..nb], &mut self.mom[..nb], &mut self.l_prev[..nb], &self.psrc[..nb]);
             let branch_area = &mut self.branch_area[..nb];
@@ -2008,6 +2043,15 @@ impl AirwayNetwork {
                         branch_area[j] = ap;
                         continue;
                     }
+                    if closed_port_fix
+                        && ((!fixed[a] && (area[a] < closed || amin[a] < closed))
+                            || (!fixed[b] && (area[b] < closed || amin[b] < closed)))
+                    {
+                        u_arr[j] = 0.0;
+                        mom[j] = 0.0;
+                        branch_area[j] = ap;
+                        continue;
+                    }
                     let ip = 1.0 / ap;
                     let len = port_len[j];
                     let mut ll = RHO * len * ip;
@@ -2074,22 +2118,18 @@ impl AirwayNetwork {
             let wall_num_v = &self.wall_num_v[..n];
             let wall_den = &self.wall_den[..n];
             let wall_k = &self.wall_k[..n];
-            let wall_perim = &self.wall_perim[..n];
+            let wall_surface = &self.wall_surface[..n];
             let wall_rad = &self.wall_rad[..n];
             let wall_v = &mut self.wall_v[..n];
             let wall_y = &mut self.wall_y[..n];
             let wall_u = &mut self.wall_u[..n];
             let p = &self.p[..n];
-            let area = &self.area[..n];
-            let sqrt_a = &self.sqrt_a[..n];
-            let dx = &self.dx[..n];
             let flow_sum = &mut self.flow_sum[..n];
             for &k in wall_nodes {
                 let v = (wall_num_v[k] * wall_v[k] + p[k] - wall_k[k] * wall_y[k]) / wall_den[k];
                 wall_v[k] = v;
                 wall_y[k] += t * v;
-                let sa = if area[k] > min_a { sqrt_a[k] } else { sqrt_min_a };
-                let uw = wall_perim[k] * sa * dx[k] * v;
+                let uw = wall_surface[k] * v;
                 wall_u[k] = uw;
                 flow_sum[k] -= uw;
                 wall_rad_sum += uw * wall_rad[k];
@@ -2108,18 +2148,14 @@ impl AirwayNetwork {
             let muc_v = &mut self.muc_v[..n];
             let muc_y = &mut self.muc_y[..n];
             let p = &self.p[..n];
-            let area = &self.area[..n];
-            let sqrt_a = &self.sqrt_a[..n];
-            let wall_perim = &self.wall_perim[..n];
-            let dx = &self.dx[..n];
+            let wall_surface = &self.wall_surface[..n];
             let flow_sum = &mut self.flow_sum[..n];
             for &k in muc_nodes {
                 let w = muc_weight[k];
                 let v = (num_v * muc_v[k] + p[k] - kk * muc_y[k]) / den;
                 muc_v[k] = v;
                 muc_y[k] += t * v;
-                let sa = if area[k] > min_a { sqrt_a[k] } else { sqrt_min_a };
-                let uw = wall_perim[k] * sa * dx[k] * v * w;
+                let uw = wall_surface[k] * v * w;
                 flow_sum[k] -= uw;
             }
         }
@@ -2135,22 +2171,14 @@ impl AirwayNetwork {
         let mut rad_total = wall_rad_out;
         let mut rad_direct = 0.0;
         let cl = self.closed_area;
-        let rlc_any = (self.rlc_on[0] && self.rlc_scale[0] > 1e-6)
-            || (self.rlc_on[1] && self.rlc_scale[1] > 1e-6)
-            || (self.rlc_on[2] && self.rlc_scale[2] > 1e-6);
-        let mut rlc_g = [0.0f64; 3];
-        let mut rlc_cv = [0.0f64; 3];
-        if rlc_any {
-            for s in 0..3 {
-                if self.rlc_on[s] && self.rlc_scale[s] > 1e-6 {
-                    let r_s = self.rlc_r[s];
-                    let two_m_it = 2.0 * self.rlc_m[s] * inv_t;
-                    let half_kt = 0.5 * self.rlc_k[s] * t;
-                    rlc_g[s] = 1.0 / (r_s + two_m_it + half_kt);
-                    rlc_cv[s] = r_s - two_m_it + half_kt;
-                }
-            }
-        }
+        let rlc_g = self.rlc_g;
+        let rlc_cv = self.rlc_cv;
+        let rlc_active = [
+            self.rlc_on[0] && self.rlc_scale[0] > 1e-6,
+            self.rlc_on[1] && self.rlc_scale[1] > 1e-6,
+            self.rlc_on[2] && self.rlc_scale[2] > 1e-6,
+        ];
+        let rlc_any = rlc_active[0] || rlc_active[1] || rlc_active[2];
         for k in 0..n {
             if self.fixed[k] {
                 continue;
@@ -2159,9 +2187,13 @@ impl AirwayNetwork {
             // branches are closed too, and compressing its remaining volume would trap pressure)
             if self.area[k] < cl || self.amin[k] < cl {
                 if rlc_any {
-                    for s in 0..3 {
-                        if rlc_g[s] > 0.0 && self.rlc_w[s][k] > 0.0 {
-                            self.rlc_v[s][k] *= 0.96;
+                    let mask = self.rlc_node_mask[k];
+                    if mask != 0 {
+                        for s in 0..3 {
+                            if (mask & (1u8 << s)) != 0 && rlc_active[s] {
+                                self.rlc_v[s][k] *= 0.96;
+                                self.rlc_y[s][k] *= 0.96;
+                            }
                         }
                     }
                 }
@@ -2218,8 +2250,7 @@ impl AirwayNetwork {
                 continue;
             }
             let sa_th = if th_active || th2_active {
-                let sa = if self.area[k] > min_a { self.sqrt_a[k] } else { sqrt_min_a };
-                self.wall_perim[k] * sa * self.dx[k]
+                self.wall_surface[k]
             } else {
                 0.0
             };
@@ -2229,22 +2260,21 @@ impl AirwayNetwork {
             let mut i_eq_tot = 0.0;
             let mut sk_slot = [0.0f64; 3];
             let mut veq_slot = [0.0f64; 3];
-            if rlc_any && self.rlc_node_mask[k] != 0 {
+            let rlc_mask = self.rlc_node_mask[k];
+            if rlc_any && rlc_mask != 0 {
                 let p_old_k = self.p[k];
                 let vol_w = self.vol[k];
                 let gate = smoothstep(self.rlc_area_lo, self.rlc_area_hi, self.area[k]);
                 for s in 0..3 {
+                    if (rlc_mask & (1u8 << s)) == 0 || !rlc_active[s] {
+                        continue;
+                    }
                     let g_i = rlc_g[s];
-                    if g_i <= 0.0 {
-                        continue;
-                    }
                     let w = self.rlc_w[s][k];
-                    if w <= 0.0 {
-                        continue;
-                    }
                     let sc = vol_w * w * self.rlc_scale[s] * if self.rlc_area_gated[s] { gate } else { 1.0 };
                     if sc <= 0.0 {
                         self.rlc_v[s][k] *= 0.96;
+                        self.rlc_y[s][k] *= 0.96;
                         continue;
                     }
                     let v_eq = g_i * (p_old_k - rlc_cv[s] * self.rlc_v[s][k] - 2.0 * self.rlc_k[s] * self.rlc_y[s][k]);
@@ -2450,6 +2480,9 @@ impl AirwayNetwork {
                 let p_diss = js_max(0.0, dp * u);
                 let p_ok = smoothstep(30.0, 260.0, sqrt(p_diss));
                 let amp_p = amp * p_ok;
+                if amp_p > 1e-9 {
+                    s.vortex_dir = if u >= 0.0 { 1.0 } else { -1.0 };
+                }
                 let coef = if amp_p > s.vortex_env { self.jet_att_coef } else { self.jet_rel_coef };
                 s.vortex_env += coef * (amp_p - s.vortex_env);
                 amp = amp + self.jet_vortex * (s.vortex_env - amp);
@@ -2482,7 +2515,8 @@ impl AirwayNetwork {
                 continue;
             }
             let v = amp * filt;
-            if u >= 0.0 {
+            let pos_dir = if self.jet_vortex > 0.0 { s.vortex_dir >= 0.0 } else { u >= 0.0 };
+            if pos_dir {
                 self.psrc[s.fwd] += v;
             } else {
                 self.psrc[s.bwd] -= v;
@@ -2575,12 +2609,30 @@ impl AirwayNetwork {
         self.l_prev.fill(0.0);
         self.visc_hi_u.fill(0.0);
         self.sheen_vortex_env = 0.0;
+        self.sheen_hp = 0.0;
+        self.sheen_lp1 = 0.0;
+        self.sheen_lp2 = 0.0;
+        self.sheen_lp3 = 0.0;
+        self.sheen_lp4 = 0.0;
+        self.asp_hp = 0.0;
+        self.asp_lp1 = 0.0;
+        self.asp_lp2 = 0.0;
         for s in self.noise.iter_mut() {
+            s.hp = 0.0;
+            s.lp1 = 0.0;
+            s.lp2 = 0.0;
+            s.lp3 = 0.0;
+            s.lp4 = 0.0;
             s.vortex_env = 0.0;
+            s.vortex_dir = 1.0;
+            s.level = 0.0;
         }
         self.wall_y.fill(0.0);
         self.wall_v.fill(0.0);
+        self.vol_src1.fill(0.0);
+        self.vol_src2.fill(0.0);
         self.rad_ul.fill(0.0);
+        self.rad_u.fill(0.0);
         self.rad_l_prev.fill(0.0);
         self.rad_prev_total = 0.0;
         self.nose_lp = 0.0;
@@ -2589,6 +2641,10 @@ impl AirwayNetwork {
         self.wall_rad_hp_lp = 0.0;
         self.muc_y.fill(0.0);
         self.muc_v.fill(0.0);
+        for s in 0..3 {
+            self.rlc_v[s].fill(0.0);
+            self.rlc_y[s].fill(0.0);
+        }
     }
 }
 

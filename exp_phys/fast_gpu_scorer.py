@@ -16,7 +16,7 @@ for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXP
 import multiprocessing as mp
 import random
 import time
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +25,8 @@ import soundfile as sf
 import soxr
 import torch
 from torch.utils.data.dataloader import default_collate
+from torchvision.transforms import functional as TVF
+from torchvision.transforms.functional import InterpolationMode
 
 from eval_harness import acoustic_stats, edit_ops, normalize_text
 
@@ -52,7 +54,7 @@ def _patch_utmos_center_crop() -> None:
     _ut_ssl.select_random_start = _center_crop
 
 
-def _init_worker(cfg_pickle: Any) -> None:
+def _init_worker() -> None:
     global _W_CFG, _W_GET_DATASET, _W_ITEM_CLS, _W_ORIG_REMOVE_SILENT
     for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
         os.environ[_v] = "1"
@@ -61,10 +63,11 @@ def _init_worker(cfg_pickle: Any) -> None:
     np.random.seed(42)
     torch.manual_seed(42)
     _patch_utmos_center_crop()
+    import utmosv2
     from utmosv2.dataset._schema import DatasetItem
     from utmosv2.utils import get_dataset
 
-    _W_CFG = cfg_pickle
+    _W_CFG = utmosv2.create_model(pretrained=False)._cfg
     _W_GET_DATASET = get_dataset
     _W_ITEM_CLS = DatasetItem
     _W_ORIG_REMOVE_SILENT = getattr(_W_CFG.dataset, "remove_silent_section", None)
@@ -86,6 +89,28 @@ def _extract_one(arg: tuple[str, str]) -> tuple[Any, ...]:
     return tuple(out)
 
 
+def _extend_and_center_crop(y: np.ndarray, length: int) -> np.ndarray:
+    if y.shape[0] <= length:
+        if y.shape[0] == 0:
+            return np.zeros(length, dtype=np.float32)
+        n = length // y.shape[0] + 1
+        y = np.tile(y, n)
+    if y.shape[0] <= length:
+        return y.astype(np.float32, copy=False)
+    start = (y.shape[0] - length) // 2
+    return y[start : start + length].astype(np.float32, copy=False)
+
+
+def _load_16k_mono(path_str: str) -> np.ndarray:
+    x, sr = sf.read(path_str, dtype="float32")
+    if x.ndim > 1:
+        x = x.mean(axis=1)
+    x = np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
+    if sr != 16000:
+        x = soxr.resample(x, sr, 16000).astype(np.float32)
+    return x
+
+
 class FastGPUScorer:
     def __init__(
         self,
@@ -95,8 +120,10 @@ class FastGPUScorer:
         whisper_device: str = "auto",
         batch_size: int = 32,
         io_procs: int = 10,
+        gpu_preprocess: bool = True,
     ):
         import utmosv2
+        from utmosv2.dataset._utils import get_dataset_map
 
         _patch_utmos_center_crop()
         random.seed(42)
@@ -114,7 +141,26 @@ class FastGPUScorer:
         self._cfg = self.utmos._cfg
         self.batch_size = batch_size
         self.io_procs = io_procs
+        self.gpu_preprocess = bool(gpu_preprocess and self.is_cuda)
         self._orig_remove_silent = getattr(self._cfg.dataset, "remove_silent_section", None)
+
+        self._dataset_map = get_dataset_map(self._cfg)
+        self._num_datasets = len(self._dataset_map)
+        self._ssl_len = int(self._cfg.dataset.ssl.duration * self._cfg.sr)
+        self._spec_len = int(self._cfg.dataset.spec_frames.frame_sec * self._cfg.sr)
+        self._spec_cfgs = list(self._cfg.dataset.specs)
+        self._num_frames = int(self._cfg.dataset.spec_frames.num_frames)
+        self._gpu_mel_fb: torch.Tensor | None = None
+        self._gpu_wins: dict[int, torch.Tensor] = {}
+        if self.gpu_preprocess:
+            import librosa
+
+            mel_np = librosa.filters.mel(sr=int(self._cfg.sr), n_fft=4096, n_mels=512).astype(np.float32)
+            self._gpu_mel_fb = torch.from_numpy(mel_np).to(self.device)
+            for sc in self._spec_cfgs:
+                wl = int(sc.win_length)
+                if wl not in self._gpu_wins:
+                    self._gpu_wins[wl] = torch.hann_window(wl, periodic=True, device=self.device, dtype=torch.float32)
 
         from utmosv2.dataset._schema import DatasetItem
         from utmosv2.utils import get_dataset
@@ -122,13 +168,12 @@ class FastGPUScorer:
         self._get_dataset = get_dataset
         self._DatasetItem = DatasetItem
         self._pool: ProcessPoolExecutor | None = None
-        if io_procs > 1:
+        if not self.gpu_preprocess and io_procs > 1:
             ctx = mp.get_context("spawn")
             self._pool = ProcessPoolExecutor(
                 max_workers=io_procs,
                 mp_context=ctx,
                 initializer=_init_worker,
-                initargs=(self._cfg,),
             )
 
         self.whisper = None
@@ -154,9 +199,72 @@ class FastGPUScorer:
             self._pool.shutdown(wait=False, cancel_futures=True)
             self._pool = None
 
+    @torch.no_grad()
+    def score_utmos_wavs_16k(self, wavs_16k: list[np.ndarray], predict_dataset: str = "sarulab") -> list[float]:
+        """GPU-batched in-memory UTMOSv2 scoring (deterministic center-crop, zero disk/librosa I/O)."""
+        if not wavs_16k:
+            return []
+        if not self.gpu_preprocess or self._gpu_mel_fb is None:
+            raise RuntimeError("score_utmos_wavs_16k requires gpu_preprocess=True on CUDA")
+        ds_idx = self._dataset_map[predict_dataset]
+        mel_fb = self._gpu_mel_fb
+        preds: list[float] = []
+        for start in range(0, len(wavs_16k), self.batch_size):
+            chunk = wavs_16k[start : start + self.batch_size]
+            bsz = len(chunk)
+            x_ssl_np = np.stack([_extend_and_center_crop(w, self._ssl_len) for w in chunk], axis=0)
+            x_spec_np = np.stack([_extend_and_center_crop(w, self._spec_len) for w in chunk], axis=0)
+            x_ssl = torch.from_numpy(x_ssl_np).to(self.device, non_blocking=True)
+            x_sp = torch.from_numpy(x_spec_np).to(self.device, non_blocking=True)
+
+            scale_tensors: list[torch.Tensor] = []
+            for sc in self._spec_cfgs:
+                n_fft = int(sc.n_fft)
+                hop = int(sc.hop_length)
+                wl = int(sc.win_length)
+                norm = sc.norm
+                win = self._gpu_wins[wl]
+                Z = torch.stft(
+                    x_sp,
+                    n_fft=n_fft,
+                    hop_length=hop,
+                    win_length=wl,
+                    window=win,
+                    center=True,
+                    pad_mode="constant",
+                    return_complex=True,
+                )
+                S = Z.real.square() + Z.imag.square()
+                M = torch.einsum("mf,bft->bmt", mel_fb, S)
+                ref_v = M.amax(dim=(-2, -1), keepdim=True).clamp_min(1e-10)
+                db = 10.0 * torch.log10(M.clamp_min(1e-10)) - 10.0 * torch.log10(ref_v)
+                db = torch.maximum(db, db.amax(dim=(-2, -1), keepdim=True) - 80.0)
+                spec = (db + 80.0) / norm if norm is not None else db
+                # (B, 1, 512, T) -> bilinear antialias resize to (B, 1, 512, 512) -> (B, 3, 512, 512)
+                spec_r = TVF.resize(spec.unsqueeze(1), [512, 512], interpolation=InterpolationMode.BILINEAR, antialias=True)
+                scale_tensors.append(spec_r.expand(-1, 3, -1, -1).contiguous())
+
+            # Deterministic center-crop makes all num_frames identical (single STFT per scale, repeat!).
+            one_frame = torch.stack(scale_tensors, dim=1)  # (B, n_scales, 3, 512, 512)
+            x_specs = one_frame.repeat(1, self._num_frames, 1, 1, 1) if self._num_frames > 1 else one_frame
+            d = torch.zeros((bsz, self._num_datasets), dtype=torch.float32, device=self.device)
+            d[:, ds_idx] = 1.0
+            with torch.amp.autocast("cuda"):
+                out = self.utmos._model(x_ssl, x_specs, d).squeeze(1)
+            preds.extend(float(v) for v in out.float().cpu().numpy().tolist())
+        return preds
+
     def score_utmos_paths(self, wav_paths: list[Path], predict_dataset: str = "sarulab") -> list[float]:
         if not wav_paths:
             return []
+        if self.gpu_preprocess:
+            pstrs = [str(p) for p in wav_paths]
+            if len(pstrs) > 1:
+                with ThreadPoolExecutor(max_workers=min(4, len(pstrs))) as ex:
+                    wavs_16k = list(ex.map(_load_16k_mono, pstrs))
+            else:
+                wavs_16k = [_load_16k_mono(pstrs[0])]
+            return self.score_utmos_wavs_16k(wavs_16k, predict_dataset=predict_dataset)
         if self._pool is not None and len(wav_paths) > 1:
             tasks = [(str(p), predict_dataset) for p in wav_paths]
             raw_samples = list(self._pool.map(_extract_one, tasks, chunksize=max(1, len(tasks) // (self.io_procs * 2))))
@@ -242,13 +350,14 @@ def _self_test() -> None:
     ap.add_argument("--split", default="dev16")
     ap.add_argument("--device", default="cuda:0")
     ap.add_argument("--io-procs", type=int, default=10)
+    ap.add_argument("--cpu-preprocess", action="store_true")
     args = ap.parse_args()
 
     panel = json.loads((Path(__file__).resolve().parent / "panel.json").read_text())[args.split]
     ref_items = json.loads(args.ref_metrics.read_text())["splits"][args.split]["items"]
     ref_map = {r["id"]: r["utmosv2"] for r in ref_items}
 
-    scorer = FastGPUScorer(device=args.device, need_whisper=True, batch_size=32, io_procs=args.io_procs)
+    scorer = FastGPUScorer(device=args.device, need_whisper=True, batch_size=32, io_procs=args.io_procs, gpu_preprocess=not args.cpu_preprocess)
     try:
         # Warm up workers + CUDA kernels
         _ = scorer.score_utmos_dir(args.wav_dir, panel)

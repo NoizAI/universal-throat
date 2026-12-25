@@ -590,7 +590,7 @@ impl HumanAirway {
             seal_hi: 0.4,
             seal_ease: 0.03,
             lip_open_rate: 7.0,
-            base: None,
+            base: Some([vec![0.0; n_ph], vec![0.0; n_or], vec![0.0; n_ph], vec![0.0; n_or]]),
             base_dt: 0.0,
             noise_list: Vec::with_capacity(8),
             scratch_frame: HumanFrame::with_capacity(),

@@ -40,4 +40,23 @@ Hard Red Lines: `disable_cavity: true`, ZERO neural networks at or after phonati
 4. 105-slot `VoiceProfile` already exposes `sonorantShadeScale`, `foldOpenPhaseBias`, `brightness`, `skew2`, `tension`, `sheenBandScale`, `directivityDb ±6`, `tbXOffset/jawOffset`; adding `mod0Scale` lets the optimizer directly tune or disable the 1760/2950 Hz RLC hole.
 
 ### Active Background Pipeline
-- **Multi-domain `gan_data_v4 → disc_v4.pt`** (`PIPELINE_PID=37394` on Vast `67922476`): ~4,500 clips across `LibriTTS-R train-clean-100` (restored, half speakers) + `Original LibriTTS train-clean-100` (unrestored, disjoint speakers) + `LJSpeech-1.1` (300 clips) + unseen val (`test-clean` 200 + `dev-clean` 200), 5-bucket diverse FDTD fakes.
+- **Completed**: Multi-domain `gan_data_v4 → disc_v4.pt` (`4,500` clips, `245` train / `77` val speakers, `overlap=0`, `val_auroc=0.9990`) and `VCTK 48 kHz` (`1,600` studio clips, `98/10` speakers, `overlap=0`).
+
+### 2026-12-25 17:59 UTC — `RouteA_Iter4_v5` (Track 9b Male + Track 10a Female)
+- **Changes**: `chimera_v5` / `chimera_v5_fast` (69D Male / 73D Female, `0.000e+00` bit-identical hot-path optimizations: `wall_surface` cache, precomputed `rlc_g`/`rlc_cv`, monotone `resample()` cursor, `TwoMass` constants, `HumanAirway::base` pre-alloc, `cached_plan_info`), 5 bugfixes fixed ON (`srcDriftFix`, `epilarynxFix`, `articStable`, `closedPortFix`, `finalBurstFix`), Female Liberation (`mod0B2Scale/B3Scale`, `hfAirHz`, `sonorantShadeScale`, `femaleContactWiden`), `disc_v4.pt` with bounded `tanh` z-score, 48 kHz `hf48` supervision (`w=0.15`), `UTMOSv2` soft floor (`2.95/2.75`), tight `WER` cap.
+- **Shootout selection (`dev16`)**:
+  - Male `track9b_male_v5/cma_g29`: `UV2=3.1511`, `WER=3.31%`, `hf48=1.53 dB`, `z_gan=-0.360`.
+  - Female `track10a_female_v5/cma_g28`: `UV2=2.8958`, `WER=4.84%`, `loss=4.7098`, `mpd=+0.057`, `mod0B2=0.00/B3=0.12`, `hfAir=21551 Hz`, `son=0.38`, `dir=+1.83 dB`, `femaleContactWiden=0.00`.
+- **Untouched `held16` Verified Metrics (100% Pure FDTD, `disable_cavity=true`)**:
+  - **`UTMOSv2`**: **`2.9248`** (M=`2.8479`, **F=`3.0017` [+0.758 vs Iter3 `2.244`! First time Female > 3.00!]**) vs `Iter3 2.595`.
+  - **`WER`**: **`5.42%`** (13/240; M=`8.06%` [10/124], **F=`2.59%` [3/116]**).
+  - **Female bands**: `1–3.5 kHz` **`-13.65 → -11.67 dB` (`+1.98 dB`)**, `8–16 kHz` **`-22.40 → -19.13 dB` (`+3.27 dB`)** (vs `B_ref -16.02 dB`).
+  - **`disc_v4 z_gan`**: **`-0.324`** (M=`-0.282`, F=`-0.366`) vs `Iter3 -0.904`, `Iter2_v2gan -0.822`, `Iter1 -0.487`, `B0 -0.632` (**best pure-physics EVER**).
+  - **New `EnCodec-48kHz` + `CTC` diagnostic discovery**: Female `loss_ctc` dropped **`1.297 → 1.137`** (best Female ever!), while **`hf_mrd48` (8–22 kHz)** jumped from `0.90` (`Iter1`) / `1.37` (`Iter3`) → **`2.10`** (`M=2.01, F=2.19`) and `loss_abs` rose `0.314 → 0.434`, pinpointing high-band overshoot when `hfAirHz` is pushed to 20–21.5 kHz without shape-aware 48 kHz supervision.
+- **Gallery**: Live 7-column comparison gallery updated at `https://protest-nuclear-empirical-june.trycloudflare.com` (HTTP 200 & HTTP 206 FLAC verified).
+
+### 2026-12-25 18:00 UTC — Acceleration Suite + 4 New Optimization Upgrades (Verified)
+- **GPU-Batched In-Memory `UTMOSv2`** (`exp_phys/fast_gpu_scorer.py`): `32 clips: 165.93s → 0.79–1.15s` (**145–210×** faster), Spearman `1.000000`, diff `-0.00195` on identical input length.
+- **`chimera_v5_fast`**: clean idle median `5.618s → 5.465s` (`-2.7%`), `max_abs_diff = 0.000e+00`, 100% Rust tests + `core_alloc 0B` passed.
+- **4 Upgrades**: `physical_observables.py` (AbS: 4-band SFM, F1–F4, CPP/HNR, tilt), `codec_scorer.py` (`facebook/encodec_48khz` + 8–22 kHz MR-STFT), `phoneme_scorer.py` (exact `cached_plan_info` 4-class conditional scoring + `wav2vec2-base-960h` continuous CTC), `opt_turbo_blocks.py` (GPU Exact ARD-GP TuRBO + 4 disjoint physical blocks, 69D/73D verified). Full-stack smoke test `task-1877` passed (`score_s: ~5.2 → 1.46–1.91 s/cand` even with all 4 new judges enabled!).
+- **Next Action**: Launch Wave-2 (`Track 11a/11b` Male + `Track 12a/12b` Female) on 4× RTX 3090 using `chimera_v5_fast` + all 4 upgrades + `TuRBO-Blocks`, seeded from `RouteA_Iter4_v5`, specifically targeting `hf_mrd48` overshoot (`codec48_weight=0.35/0.50`) and Male `held16 WER` (`wer_cap_max=0.038`).

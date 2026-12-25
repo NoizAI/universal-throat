@@ -186,6 +186,7 @@ class ChimeraDaemon:
         conformer: Path = DEFAULT_CONFORMER,
         semantic: Path = DEFAULT_SEMANTIC,
         jobs: int = 8,
+        no_cavity: bool = False,
     ):
         cmd = [
             str(bin_path),
@@ -200,6 +201,8 @@ class ChimeraDaemon:
             "--semantic",
             str(semantic),
         ]
+        if no_cavity:
+            cmd.append("--no-cavity")
         self.proc = subprocess.Popen(
             cmd,
             cwd=str(REPO),
@@ -246,6 +249,11 @@ class ChimeraDaemon:
             self._call({"cmd": "plan", "plans": todo})
             for it in todo:
                 self.planned.add(it["id"])
+
+    def get_cached_plan_info(self, items: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        self.ensure_plans(items)
+        resp = self._call({"cmd": "cached_plan_info", "plan_ids": [it["id"] for it in items]})
+        return {row["id"]: row for row in resp["items"]}
 
     def render_batch(
         self,

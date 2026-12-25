@@ -199,6 +199,7 @@ def _write_real_rows(
             "id": stem,
             "utt_id": utt_stem,
             "domain": domain,
+            "canonical_speaker": spk,
             "speaker": f"{domain}:{spk}",
             "text": text,
             "split": split,
@@ -353,10 +354,13 @@ def main() -> None:
 
     assert len(rows) > 0, "No audio extracted! Check downloads directory."
 
-    # Verify zero speaker overlap between train and val
-    tr_spks = {r["speaker"] for r in rows if r["split"] == "train"}
-    va_spks = {r["speaker"] for r in rows if r["split"] == "val"}
-    assert tr_spks.isdisjoint(va_spks), f"Speaker leak! overlap={tr_spks & va_spks}"
+    # Verify zero canonical speaker overlap between train and val (and between restored/unrestored train100)
+    tr_canon = {r["canonical_speaker"] for r in rows if r["split"] == "train"}
+    va_canon = {r["canonical_speaker"] for r in rows if r["split"] == "val"}
+    assert tr_canon.isdisjoint(va_canon), f"Canonical speaker leak! overlap={sorted(tr_canon & va_canon)[:10]}"
+    tr_r100 = {r["canonical_speaker"] for r in rows if r["domain"] == "librittsr_train100"}
+    tr_o100 = {r["canonical_speaker"] for r in rows if r["domain"] == "libritts_orig_train100"}
+    assert tr_r100.isdisjoint(tr_o100), f"train100 cross-domain speaker overlap! {sorted(tr_r100 & tr_o100)[:10]}"
 
     if not args.skip_fakes:
         _render_diverse_fakes(rows, args.data_dir, args.bin, args.jobs, args.iter3_config)

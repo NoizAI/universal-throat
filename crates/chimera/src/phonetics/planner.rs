@@ -572,6 +572,12 @@ pub struct PlanOptions {
     /// keep the question's [`SPOKEN_DECL`] instead of stepping to [`STMT_DECL`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub question_chain: bool,
+    /// Use exact `min(1, weight/2)` + `strength=6` aspiration threshold inversion (false = legacy).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vot_fix: bool,
+    /// Keep utterance-final stop burst breath window un-clipped past `breath_end` (false = legacy).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub final_burst_fix: bool,
 }
 
 fn is_zero_usize(n: &usize) -> bool {
@@ -1078,8 +1084,23 @@ fn plan_timed_inner<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanO
                 }
             }
             if let (Some(d), Some(shift)) = (s.def.as_mut(), o.phone_shift.as_ref().filter(|_| spoken).and_then(|m| m.get(s.ipa))) {
+                let deferred_sonorant = d.voicing == Voicing::Voiced
+                    && matches!(d.manner, Manner::Approximant | Manner::Lateral | Manner::Nasal);
                 for (k, dx) in shift {
                     if let Some(k) = ArticKey::from_name(k) {
+                        if deferred_sonorant
+                            && matches!(
+                                k,
+                                ArticKey::TbX
+                                    | ArticKey::TbY
+                                    | ArticKey::Jaw
+                                    | ArticKey::LipProt
+                                    | ArticKey::Root
+                                    | ArticKey::Larynx
+                            )
+                        {
+                            continue;
+                        }
                         if let Some(x) = d.targets.get(k) {
                             d.targets.set(k, x + dx);
                         }
@@ -2356,7 +2377,7 @@ fn plan_timed_inner<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanO
                 // alone, and so is singing.
                 if aspirated && s.vot.is_none() && s.short_ramp != Some(true) && o.english_speech && spoken && o.open_end != Some(true) {
                     if let Some(vdur) = unstressed_nucleus_dur(&segs, &times, i) {
-                        let (p, r) = unstressed_aspiration_tail(vdur, rate);
+                        let (p, r) = unstressed_aspiration_tail(vdur, rate, o.vot_fix);
                         past = p;
                         ramp_out = r;
                     }
@@ -2773,7 +2794,7 @@ fn plan_timed_inner<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanO
     // "faced us" and "parked". Hold breath through that closure and release, then let the
     // plateau fade the voiced tail. Citation words and non-statements are not on this path.
     if connected_en && (steep_fade || short_tail) {
-        push_final_burst_breath(gestures, &segs, &times, breath_a, breath_end);
+        push_final_burst_breath(gestures, &segs, &times, breath_a, breath_end, o.final_burst_fix);
     }
     // Experiment 226: spoken English eases a vowel or sonorant ending out with a tiny abduction
     // (0.025 cm² over the last 90 ms) before the exhale, instead of holding a pressed closure
@@ -4094,7 +4115,7 @@ fn fit_short_english_ramps(gestures: &mut [Gesture], segs: &[Seg<'_>], times: &[
 /// Hold lung pressure through a connected-speech voiceless stop or affricate that would
 /// otherwise release into the steep phrase-final breath fade. The gesture ends with the
 /// burst; the declination plateau underneath still drops the voiced quarter.
-fn push_final_burst_breath(gestures: &mut Vec<Gesture>, segs: &[Seg<'_>], times: &[Span], breath_a: f64, breath_end: f64) {
+fn push_final_burst_breath(gestures: &mut Vec<Gesture>, segs: &[Seg<'_>], times: &[Span], breath_a: f64, breath_end: f64, final_burst_fix: bool) {
     let span = breath_end - breath_a;
     if span < 0.05 {
         return;
@@ -4123,7 +4144,11 @@ fn push_final_burst_breath(gestures: &mut Vec<Gesture>, segs: &[Seg<'_>], times:
         // Ending at the phonological boundary left that window on the 0.66 plateau
         // ("faced us" 2–8 kHz stayed ~0.44 against 0.69 before the fade).
         let bt0 = js_max(breath_a + 0.008, t0);
-        let bt1 = js_min(breath_end - 0.008, t1 + 0.028);
+        let bt1 = if final_burst_fix {
+            t1 + 0.025
+        } else {
+            js_min(breath_end - 0.008, t1 + 0.028)
+        };
         if bt1 <= bt0 + 0.012 {
             continue;
         }
@@ -4207,23 +4232,25 @@ fn unstressed_nucleus_dur(segs: &[Seg<'_>], times: &[Span], i: usize) -> Option<
 /// that tail would leave the nucleus under [`UNSTRESSED_MODAL_LEFT`] of modal voice,
 /// the hold shortens first, down to a 4 ms voiceless burst and a 12 ms close.
 /// The ramp is what `shorten_timing` divides when `rate > 1`; below rate 1 it plays as stored.
-fn unstressed_aspiration_tail(vowel_dur: f64, rate: f64) -> (f64, f64) {
+fn unstressed_aspiration_tail(vowel_dur: f64, rate: f64, vot_fix: bool) -> (f64, f64) {
     let rate = if rate > 1e-6 { rate } else { 1.0 };
-    const PAST0: f64 = 0.0194;
+    // Exact min(1, weight/2) with strength=6 shifts modal/voicing thresholds from 0.641 -> 0.801 (0.08 cm²) and 0.31 -> 0.659 (0.22 cm²).
+    let past0 = if vot_fix { 0.0096 } else { 0.0194 };
+    let modal_frac = if vot_fix { 0.801 } else { ASP_MODAL_FRAC };
     const RAMP0: f64 = 0.028;
-    let mut past = PAST0 / rate;
+    let mut past = past0 / rate;
     let mut ramp_final = if rate > 1.0 { RAMP0 / rate } else { RAMP0 };
-    let modal_at = past + ASP_MODAL_FRAC * ramp_final;
+    let modal_at = past + modal_frac * ramp_final;
     let cap = vowel_dur - UNSTRESSED_MODAL_LEFT;
     if modal_at > cap {
         // 18 ms was the old floor. A ~50 ms unstressed nucleus (TSP's mean) cannot
         // keep 40 ms of modal voice behind an 18 ms close; 12 ms still clears the
         // anti-click floor and leaves the nucleus voiced.
         let min_ramp = if rate > 1.0 { 0.012 / rate } else { 0.012 };
-        past = cap - ASP_MODAL_FRAC * ramp_final;
+        past = cap - modal_frac * ramp_final;
         if past < 0.004 {
             past = 0.004;
-            ramp_final = js_max(min_ramp, (cap - past) / ASP_MODAL_FRAC);
+            ramp_final = js_max(min_ramp, (cap - past) / modal_frac);
         }
     }
     let ramp_store = if rate > 1.0 { ramp_final * rate } else { ramp_final };

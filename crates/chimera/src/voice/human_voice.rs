@@ -250,12 +250,15 @@ struct SpokenPropagation {
     chest_tilt: f64,
     chest_freq_hz: f64,
     directivity_db: f64,
+    hp_hz: f64,
+    hf_air_hz: f64,
     mid_hz: f64,
     mid_db: f64,
     wet: f64,
     ring: Vec<f64>,
     pos: usize,
     taps: [(usize, f64); 12],
+    velvet_base: [f64; 48],
     velvet_taps: [(usize, f64); 48],
     velvet_mix: f64,
     cavity: Option<CausalWolaCavity>,
@@ -334,8 +337,10 @@ impl SpokenPropagation {
             vel_e += *a * *a;
         }
         let vel_scale = if vel_e > 0.0 { sqrt(raw_e / vel_e) } else { 1.0 };
+        let mut velvet_base = [0.0f64; 48];
         for i in 0..48 {
-            velvet_taps[i].1 = WET * raw_v[i] * vel_scale;
+            velvet_base[i] = raw_v[i] * vel_scale;
+            velvet_taps[i].1 = WET * velvet_base[i];
         }
         Self {
             fs_out,
@@ -348,12 +353,15 @@ impl SpokenPropagation {
             chest_tilt: 0.0,
             chest_freq_hz: 200.0,
             directivity_db: 0.0,
+            hp_hz: 0.0,
+            hf_air_hz: 13500.0,
             mid_hz: 950.0,
             mid_db: -2.5,
             wet: WET,
             ring: vec![0.0; ring_len],
             pos: 0,
             taps,
+            velvet_base,
             velvet_taps,
             velvet_mix: 0.0,
             cavity: None,
@@ -561,21 +569,35 @@ impl SpokenPropagation {
         }
     }
     fn set_v2_filters(&mut self, hp_hz: f64, mid_hz: f64, mid_db: f64, wet: f64) {
+        self.hp_hz = hp_hz;
         self.hp.copy_coeffs(Biquad::highpass1(self.fs_out, hp_hz));
         self.mid_hz = clamp(mid_hz, 450.0, 2000.0);
         self.mid_db = clamp(mid_db, -6.0, 3.0);
-        let old_wet = self.wet;
         self.wet = clamp(wet, 0.0, 0.45);
         for (i, &(_, amp)) in Self::RAW_TAPS.iter().enumerate() {
             self.taps[i].1 = self.wet * amp;
         }
-        if old_wet > 1e-9 {
-            let ratio = self.wet / old_wet;
-            for t in &mut self.velvet_taps {
-                t.1 *= ratio;
-            }
+        for i in 0..48 {
+            self.velvet_taps[i].1 = self.wet * self.velvet_base[i];
         }
         self.update_torso();
+    }
+    fn set_hf_air_hz(&mut self, hz: f64) {
+        if hz <= 0.0 {
+            self.hf_air.copy_coeffs(if self.fs_out > 29700.0 {
+                Biquad::lowpass2(self.fs_out, 13500.0)
+            } else {
+                Biquad::bypass()
+            });
+            self.hf_air_hz = 13500.0;
+        } else if hz >= 0.48 * self.fs_out {
+            self.hf_air.copy_coeffs(Biquad::bypass());
+            self.hf_air_hz = hz;
+        } else {
+            let fc = clamp(hz, 6000.0, 0.48 * self.fs_out);
+            self.hf_air.copy_coeffs(Biquad::lowpass2(self.fs_out, fc));
+            self.hf_air_hz = fc;
+        }
     }
     fn set_velvet_mix(&mut self, mix: f64) {
         self.velvet_mix = clamp(mix, 0.0, 1.0);
@@ -781,6 +803,24 @@ pub struct SpokenV2Tuning {
     pub closure_rebound: f64,
     /// P1-C: Power-bounded `max(0, Δp·U)` unsteady jet/burst vortex state blend (`0.0` = off, bit-identical).
     pub jet_vortex: f64,
+    /// V5: Independent scale for passive RLC B2 (1760 Hz) wall notch damper (`None` = default 1.0).
+    pub mod0_b2_scale: Option<f64>,
+    /// V5: Independent scale for passive RLC B3 (2950 Hz) wall notch damper (`None` = default 1.0).
+    pub mod0_b3_scale: Option<f64>,
+    /// V5: SpokenPropagation `hf_air` lowpass corner Hz (`None` = default 13500 Hz; >=0.48*fs = bypass).
+    pub hf_air_hz: Option<f64>,
+    /// V5: Scale on female-only `body.open_phase` zipper contact widening (`None` = default 1.0).
+    pub female_contact_widen: Option<f64>,
+    /// V5: Epilarynx neural residual fix (`0`=legacy NEUTRAL 0.0, `1`=speaker baseline, `2`=skip spline).
+    pub epilarynx_fix: f64,
+    /// V5: Exact `min(1, weight/2)` + `strength=6` aspiration VOT inversion (`>0.5` = on).
+    pub vot_fix: f64,
+    /// V5: Keep utterance-final stop burst breath window un-clipped past `breath_end` (`>0.5` = on).
+    pub final_burst_fix: f64,
+    /// V5: Bounded sub-stepping in `ArticulatorBank` for unstable fast flaps (`>0.5` = on).
+    pub artic_stable: f64,
+    /// V5: Gate independent ports when adjacent non-fixed node is closed (`>0.5` = on).
+    pub closed_port_fix: f64,
 }
 
 /// Closure and skew of the area pulse. The closure steepens only above the speaking effort:
@@ -1488,12 +1528,18 @@ impl HumanVoice {
         self.glottis.params.high_f0_smooth = clamp(t.high_f0_smooth, 0.0, 1.0);
         self.glottis.params.syll_asym_dyn = clamp(t.syll_asym_dyn, -0.5, 0.5);
         if t.prop_hp_hz > 0.0 || t.prop_mid_hz > 100.0 || t.prop_mid_db.is_some() || t.prop_wet.is_some() {
-            let mid_hz = if t.prop_mid_hz > 100.0 { t.prop_mid_hz } else { 950.0 };
-            let mid_db = t.prop_mid_db.unwrap_or(-2.5);
-            let wet = t.prop_wet.unwrap_or(0.17);
-            self.propagation.set_v2_filters(t.prop_hp_hz, mid_hz, mid_db, wet);
+            let hp_hz = if t.prop_hp_hz > 0.0 { t.prop_hp_hz } else { self.propagation.hp_hz };
+            let mid_hz = if t.prop_mid_hz > 100.0 { t.prop_mid_hz } else { self.propagation.mid_hz };
+            let mid_db = t.prop_mid_db.unwrap_or(self.propagation.mid_db);
+            let wet = t.prop_wet.unwrap_or(self.propagation.wet);
+            self.propagation.set_v2_filters(hp_hz, mid_hz, mid_db, wet);
         }
+        self.propagation.set_hf_air_hz(t.hf_air_hz.unwrap_or(0.0));
         self.propagation.set_velvet_mix(t.prop_velvet);
+        self.airway.net.set_rlc_scale(0, t.mod0_b2_scale.unwrap_or(1.0));
+        self.airway.net.set_rlc_scale(1, t.mod0_b3_scale.unwrap_or(1.0));
+        self.artic.set_stable_substep(t.artic_stable > 0.5);
+        self.airway.net.set_closed_port_fix(t.closed_port_fix > 0.5);
         self.airway.net.set_wall_rad_hp(t.wall_rad_hp_hz);
         if t.thermal_lo_scale > 0.0 {
             let lo_hz = if t.thermal_lo_hz > 0.0 { t.thermal_lo_hz } else { 700.0 };
@@ -1634,7 +1680,12 @@ impl HumanVoice {
             self.glottis.params.syll_asym_dyn = 0.0;
             self.glottis.params.vowel_gate = 1.0;
             self.propagation.set_v2_filters(0.0, 950.0, -2.5, 0.17);
+            self.propagation.set_hf_air_hz(0.0);
             self.propagation.set_velvet_mix(0.0);
+            self.airway.net.set_rlc_scale(0, 1.0);
+            self.airway.net.set_rlc_scale(1, 1.0);
+            self.artic.set_stable_substep(false);
+            self.airway.net.set_closed_port_fix(false);
             self.airway.net.set_wall_rad_hp(0.0);
             self.airway.net.set_thermal_loss_lo(0.0, 0.0);
             self.airway.set_v2_organs(0.0, 0.0, 0.0);
@@ -2234,6 +2285,18 @@ impl HumanVoice {
         self.apply_setting_bias(self.artic.x, self.active_voicing())
     }
 
+    /// Current articulation with habitual setting bias and optional high-F0 larynx lift.
+    #[inline]
+    fn effective_artic_for_airway(&self) -> HumanArtic {
+        let mut x = self.effective_artic();
+        if self.spoken && !self.male_presence && self.v2_tuning.high_f0_larynx > 0.0 && self.f0 > 195.0 {
+            let hi_oct = crate::math::log2(self.f0 / 195.0);
+            let lift = clamp(self.v2_tuning.high_f0_larynx * hi_oct, 0.0, 0.45);
+            x.larynx = clamp(x.larynx + lift, -1.6, 1.8);
+        }
+        x
+    }
+
     /// Add gestures (times on the voice clock).
     pub fn schedule(&mut self, gestures: &[Gesture]) {
         if self.spoken {
@@ -2491,15 +2554,10 @@ impl HumanVoice {
         if self.spoken {
             self.airway.set_glottal_drive(self.active_voicing(), self.glottis.params.abduction);
         }
-        let mut x = self.effective_artic();
-        if self.spoken && !self.male_presence && self.v2_tuning.high_f0_larynx > 0.0 && self.f0 > 195.0 {
-            let hi_oct = crate::math::log2(self.f0 / 195.0);
-            let lift = clamp(self.v2_tuning.high_f0_larynx * hi_oct, 0.0, 0.45);
-            x.larynx = clamp(x.larynx + lift, -1.6, 1.8);
-        }
+        let x = self.effective_artic_for_airway();
         self.airway.apply(&x, dt);
         if self.enforce_contacts() {
-            let x = self.effective_artic();
+            let x = self.effective_artic_for_airway();
             self.airway.reapply(&x);
         }
         self.airway.net.begin_block(self.ctrl_every);
@@ -2703,7 +2761,8 @@ impl HumanVoice {
                         // modal/pressed closing-time ratio on /i/ (0.36/0.26,
                         // doi:10.1044/2026_JSLHR-25-00797). Count overlaps only once.
                         let closing = 1.0 - clamp(gp.skew + gp.mucosal_lag, 0.45, 0.80);
-                        let extra = self.airway.body.open_phase * contact;
+                        let widen = clamp(self.v2_tuning.female_contact_widen.unwrap_or(1.0), 0.0, 1.5);
+                        let extra = self.airway.body.open_phase * contact * widen;
                         gp.zipper_wedge = js_min(0.55, gp.zipper_wedge * (1.0 + extra / closing));
                     }
                     if w_sum > 1e-6 {
@@ -2929,5 +2988,20 @@ impl HumanVoice {
             }
         }
         let _ = n_t;
+    }
+}
+
+#[cfg(test)]
+mod v5_tests {
+    use super::*;
+
+    #[test]
+    fn velvet_taps_survive_zero_wet() {
+        let mut p = SpokenPropagation::new(48_000.0);
+        p.set_v2_filters(0.0, 950.0, -2.5, 0.0);
+        assert!(p.velvet_taps.iter().all(|&(_, g)| g == 0.0));
+        p.set_v2_filters(0.0, 950.0, -2.5, 0.2);
+        let max_g = p.velvet_taps.iter().map(|&(_, g)| g.abs()).fold(0.0f64, f64::max);
+        assert!(max_g > 1e-4, "velvet_taps stayed zero after wet 0->0.2: {max_g}");
     }
 }

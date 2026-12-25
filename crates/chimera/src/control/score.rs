@@ -326,6 +326,7 @@ impl GestureScore {
     pub fn clear(&mut self) {
         self.gestures.clear();
         self.end = 0.0;
+        self.dropped = 0;
     }
 
     /// End every gesture with this tag at time t. One not yet begun is dropped; one still ramping
@@ -469,5 +470,18 @@ mod tests {
         let long = "ʃʃʃʃʃʃʃʃʃʃʃʃʃʃ"; // 2 bytes each
         assert_eq!(Label::new(long).as_str().len(), 24);
         assert_eq!(Label::new("aaaaaaaaaaaaaaaaaaaaaaaʃ").as_str(), "aaaaaaaaaaaaaaaaaaaaaaa");
+    }
+
+    #[test]
+    fn gesture_score_clear_resets_dropped() {
+        let mut s = GestureScore::new();
+        let g = Gesture::new(0.0, 0.1, 0.01, 0.01, 1.0, Targets::default());
+        for _ in 0..(GestureScore::CAPACITY + 1) {
+            s.add(g);
+        }
+        assert_eq!(s.dropped, 1);
+        s.clear();
+        assert_eq!(s.dropped, 0);
+        assert_eq!(s.size(), 0);
     }
 }

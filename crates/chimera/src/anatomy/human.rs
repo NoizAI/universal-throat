@@ -1229,7 +1229,12 @@ impl HumanVocalTract {
                 g.area = a_p * pow(g.d, b_p);
             } else if g.region == 2 {
                 let ahead = smoothstep(0.0, 0.4 * k, g.mid.x - tip.x);
-                g.area = lerp(a_o * pow(g.d, b_o), a_h * pow(g.d, b_h), ahead);
+                if b_o == b_h {
+                    let pd = pow(g.d, b_o);
+                    g.area = lerp(a_o * pd, a_h * pd, ahead);
+                } else {
+                    g.area = lerp(a_o * pow(g.d, b_o), a_h * pow(g.d, b_h), ahead);
+                }
             } else {
                 // behind the incisors: dental arch; in front: elliptical lip slit of width lipW
                 let u = clamp((g.mid.x - teeth_x) / (0.45 * k), 0.0, 1.0);
@@ -1341,46 +1346,47 @@ impl HumanVocalTract {
     pub fn resample(&self, a: &HumanArtic, f: &HumanFrame, out_ph: &mut [f64], out_or: &mut [f64], min_ph: Option<&mut [f64]>, min_or: Option<&mut [f64]>) -> (f64, f64) {
         let epi_len = 2.4 * self.k * self.body.pharynx;
         let g = &f.grid;
+        let g_len = g.len();
+        let g_last = g_len - 1;
+        let g0_s = g[0].s;
+        let g0_a = g[0].area;
+        let gl_s = g[g_last].s;
+        let gl_a = g[g_last].area;
         // the epilarynx's last few millimetres flare into the pharynx (no step at its top)
         let flare = 0.1 * epi_len;
-        let area_at = |s: f64| -> f64 {
+        let area_at = |s: f64, cur: &mut usize| -> f64 {
             if s <= epi_len - flare {
                 return self.epilarynx_area(a, s, epi_len);
             }
             if s <= epi_len {
-                return lerp(self.epilarynx_area(a, s, epi_len), g[0].area, (s - (epi_len - flare)) / flare);
+                return lerp(self.epilarynx_area(a, s, epi_len), g0_a, (s - (epi_len - flare)) / flare);
             }
-            if s <= g[0].s {
-                return g[0].area;
+            if s <= g0_s {
+                return g0_a;
             }
-            // binary search
-            let mut lo = 0usize;
-            let mut hi = g.len() - 1;
-            if s >= g[hi].s {
-                return g[hi].area;
+            if s >= gl_s {
+                return gl_a;
             }
-            while hi - lo > 1 {
-                let m = (lo + hi) >> 1;
-                if g[m].s <= s {
-                    lo = m;
-                } else {
-                    hi = m;
-                }
+            let mut lo = *cur;
+            while lo + 1 < g_last && g[lo + 1].s <= s {
+                lo += 1;
             }
+            *cur = lo;
+            let hi = lo + 1;
             let t = (s - g[lo].s) / js_max(1e-9, g[hi].s - g[lo].s);
             lerp(g[lo].area, g[hi].area, t)
         };
-        let fill = |s0: f64, s1: f64, out: &mut [f64], mut mins: Option<&mut [f64]>| {
+        let fill = |s0: f64, s1: f64, out: &mut [f64], mut mins: Option<&mut [f64]>, cur: &mut usize| {
             let n = out.len();
             let d = (s1 - s0) / n as f64;
             let sub = 8;
-            let mut gi = 0usize;
+            let mut gi = *cur;
             for i in 0..n {
                 let mut inv = 0.0;
                 let mut closed = false;
                 let mut mn = f64::INFINITY;
                 for jj in 0..sub {
-                    let area = area_at(s0 + d * (i as f64 + (jj as f64 + 0.5) / sub as f64));
+                    let area = area_at(s0 + d * (i as f64 + (jj as f64 + 0.5) / sub as f64), cur);
                     if area < mn {
                         mn = area;
                     }
@@ -1393,11 +1399,11 @@ impl HumanVocalTract {
                 // actual grid samples inside the section (a point closure must seal the section)
                 let a0 = s0 + d * i as f64;
                 let a1 = s0 + d * (i as f64 + 1.0) + if i == n - 1 { 1e-6 } else { 0.0 };
-                while gi < g.len() && g[gi].s < a0 {
+                while gi < g_len && g[gi].s < a0 {
                     gi += 1;
                 }
                 let mut q = gi;
-                while q < g.len() && g[q].s <= a1 {
+                while q < g_len && g[q].s <= a1 {
                     if g[q].area < mn {
                         mn = g[q].area;
                     }
@@ -1413,8 +1419,9 @@ impl HumanVocalTract {
             }
         };
         let sp = f.pharynx_length;
-        fill(0.0, sp, out_ph, min_ph);
-        fill(sp, f.lip_s, out_or, min_or);
+        let mut cur = 0usize;
+        fill(0.0, sp, out_ph, min_ph, &mut cur);
+        fill(sp, f.lip_s, out_or, min_or, &mut cur);
         (sp, f.lip_s - sp)
     }
 }

@@ -48,6 +48,12 @@ ARM_META = {
         "color": "#ec4899",
         "note": "disable_cavity=true · Track 7/8 (56D + srcDriftFix + MPD/Complex-MRD/WavLM-SSL 在线对抗)",
     },
+    "RouteA_Iter4_v5": {
+        "label": "RouteA Iter4-v5 (Pure FDTD)",
+        "badge": "100% 纯物理 · chimera_v5 69D/73D + disc_v4 + 女声解封",
+        "color": "#3b82f6",
+        "note": "disable_cavity=true · Track 9b/10a (修复 Epilarynx/RLC/13.5kHz 低通/闭口守恒/高 OQ 反弹 + 48kHz hf48 监督 + UTMOSv2 底线)",
+    },
     "RouteA_Iter2": {
         "label": "RouteA Iter2 (Pure FDTD+)",
         "badge": "100% 纯物理",
@@ -125,7 +131,7 @@ def build_html(arms: list[str], extra_note: str = "") -> str:
 
     base_arm = arms[0]
     cfg_blocks = []
-    for cfg_arm in ("RouteA_Iter2_perc", "RouteA_Iter2", "RouteA_Iter1"):
+    for cfg_arm in ("RouteA_Iter4_v5", "RouteA_Iter3_v3ssl", "RouteA_Iter2_v2gan", "RouteA_Iter2_perc", "RouteA_Iter1"):
         if cfg_arm in metrics and metrics[cfg_arm].get("config"):
             cfg_json = html.escape(json.dumps(metrics[cfg_arm]["config"], indent=2, ensure_ascii=False))
             cfg_blocks.append(f"""

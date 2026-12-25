@@ -109,6 +109,20 @@ pub struct TwoMassGlottis {
     eta: f64,
     eta_col: f64,
     inv_sqrt_k: f64,
+    // Precomputed sample-rate & mass-spring constants (zero per-sample exp/sqrt)
+    inv_m1: f64,
+    inv_m2: f64,
+    sqrt_m1k1: f64,
+    sqrt_m2k2: f64,
+    r1_col: f64,
+    r2_col: f64,
+    a_ctrl: f64,
+    a_clos: f64,
+    a_dp: f64,
+    a_q: f64,
+    a_fl: f64,
+    fl_gain: f64,
+    a_env: f64,
 
     /// Mechanical state (cm, cm/s).
     x1: f64,
@@ -150,22 +164,41 @@ impl TwoMassGlottis {
         let k1 = 80_000.0 * k;
         let k2_s = 8_000.0 * k;
         let kc = 25_000.0 * k;
+        let m1 = 0.125 * k3;
+        let m2 = 0.025 * k3;
+        let c1 = 3.0 * k1;
+        let c2 = 3.0 * k2_s;
+        let dt_fs = 1.0 / fs;
+        let a_fl = 1.0 - exp(-dt_fs * 220.0);
         Self {
             params: TwoMassParams::default(),
             fs,
             k,
             lg: 1.4 * k,
             d1: 0.25 * k,
-            m1: 0.125 * k3,
-            m2: 0.025 * k3,
+            m1,
+            m2,
             k1,
             k2: k2_s,
             kc,
-            c1: 3.0 * k1,
-            c2: 3.0 * k2_s,
+            c1,
+            c2,
             eta: 65.0 / k2,
             eta_col: 400.0 / k2,
             inv_sqrt_k: 1.0 / sqrt(k),
+            inv_m1: 1.0 / m1,
+            inv_m2: 1.0 / m2,
+            sqrt_m1k1: sqrt(m1 * k1),
+            sqrt_m2k2: sqrt(m2 * k2_s),
+            r1_col: 2.0 * 0.85 * sqrt(m1 * (k1 + c1)),
+            r2_col: 2.0 * 0.95 * sqrt(m2 * (k2_s + c2)),
+            a_ctrl: 1.0 - exp(-dt_fs / 0.0030),
+            a_clos: 1.0 - exp(-dt_fs / 0.0012),
+            a_dp: 1.0 - exp(-dt_fs / 0.018),
+            a_q: 1.0 - exp(-dt_fs / 0.0012),
+            a_fl,
+            fl_gain: sqrt(js_max(1.0 / js_max(a_fl, 1e-4), 1.0)),
+            a_env: 1.0 - exp(-dt_fs / 0.008),
             x1: 0.0,
             v1: 0.0,
             x2: 0.0,
@@ -287,8 +320,8 @@ impl TwoMassGlottis {
         let p = self.params;
 
         // Smooth mechanical control inputs (fast 1.2 ms closure so 14 ms glottal stops seal cleanly).
-        let a_ctrl = 1.0 - exp(-dt_fs / 0.0030);
-        let a_clos = 1.0 - exp(-dt_fs / 0.0012);
+        let a_ctrl = self.a_ctrl;
+        let a_clos = self.a_clos;
         self.abduct_sm += a_ctrl * (js_max(0.0, p.abduction) - self.abduct_sm);
         self.closure_sm += a_clos * (clamp(p.closure, 0.0, 1.0) - self.closure_sm);
         let adduct_tgt = clamp(p.adduction_bias + 0.09 * p.tail_relax, -0.25, 0.38);
@@ -299,7 +332,7 @@ impl TwoMassGlottis {
         // `f0_unit` lookup so brief oral obstruent back-pressure dips (/z, d/) never cause F0 jumps.
         let dp = clamp(dp_raw, 0.0, 22.0 * CM_H2O);
         let dp_cm = dp / CM_H2O;
-        let a_dp = 1.0 - exp(-dt_fs / 0.018);
+        let a_dp = self.a_dp;
         self.dp_cm_sm += a_dp * (dp_cm - self.dp_cm_sm);
 
         // Q-normalized phase-space time scaling: fast 1.2 ms `q_sm` tracks brisk speech pitch accents
@@ -307,7 +340,7 @@ impl TwoMassGlottis {
         let f0_tgt = clamp(p.f0, 55.0, 420.0);
         let q_open = clamp(f0_tgt / js_max(self.f0_unit(self.dp_cm_sm), 50.0), 0.35, 3.2);
         let q_goal = clamp(q_open * self.q_trim, 0.35, 3.4);
-        let a_q = 1.0 - exp(-dt_fs / 0.0012);
+        let a_q = self.a_q;
         self.q_sm += a_q * (q_goal - self.q_sm);
 
         // Dynamic subglottal-pressure effort (`effort_dp` in -1..+1 around 6.8 cmH2O):
@@ -342,10 +375,10 @@ impl TwoMassGlottis {
 
         // Linear damping with subtle phrase-tail & weak-syllable viscoelastic relaxation.
         let damp = clamp(p.damp * (1.0 + 0.06 * weak_relax + 0.24 * p.tail_relax) * (1.0 - 0.42 * onset_w), 0.35, 2.4);
-        let r1_base = 2.0 * (0.065 * damp) * sqrt(self.m1 * self.k1);
-        let r2_base = 2.0 * (0.38 * damp) * sqrt(self.m2 * self.k2);
-        let r1_col = 2.0 * 0.85 * sqrt(self.m1 * (self.k1 + self.c1));
-        let r2_col = 2.0 * 0.95 * sqrt(self.m2 * (self.k2 + self.c2));
+        let r1_base = 2.0 * (0.065 * damp) * self.sqrt_m1k1;
+        let r2_base = 2.0 * (0.38 * damp) * self.sqrt_m2k2;
+        let r1_col = self.r1_col;
+        let r2_col = self.r2_col;
         let pen_scale = 0.004 * k;
 
         // Adaptive sub-stepping guarantees dt_eff <= 1/96000 s across 16..96 kHz sample rates.
@@ -354,8 +387,8 @@ impl TwoMassGlottis {
 
         // Band-limited ~35 Hz physiological motor-unit / mucosal-wave flutter (Titze 1991)
         // plus high-frequency aerodynamic jet perturbation: breaks clockwork periodicity organically.
-        let a_fl = 1.0 - exp(-dt_fs * 220.0);
-        let fl_gain = sqrt(js_max(1.0 / js_max(a_fl, 1e-4), 1.0));
+        let a_fl = self.a_fl;
+        let fl_gain = self.fl_gain;
         self.flutter_sm += a_fl * (self.rng.bipolar() * fl_gain - self.flutter_sm);
         let turb = clamp(
             p.turb_jitter * sqrt(js_max(dp_cm, 0.0)) * self.rng.bipolar()
@@ -365,8 +398,8 @@ impl TwoMassGlottis {
         );
         let kick_w = onset_w;
 
-        let inv_m1 = 1.0 / self.m1;
-        let inv_m2 = 1.0 / self.m2;
+        let inv_m1 = self.inv_m1;
+        let inv_m2 = self.inv_m2;
         let mut x1 = self.x1;
         let mut v1 = self.v1;
         let mut x2 = self.x2;
@@ -436,7 +469,7 @@ impl TwoMassGlottis {
         self.v2 = v2;
 
         // Track oscillation amplitude envelope (for onset seed & voicing indicator).
-        let a_env = 1.0 - exp(-dt_fs / 0.008);
+        let a_env = self.a_env;
         self.env_x += a_env * (x1.abs() - self.env_x);
         let v_inst = clamp((self.env_x - 0.002 * k) / (0.016 * k), 0.0, 1.0)
             * (1.0 - smoothstep(0.08 * k2, 0.20 * k2, self.abduct_sm));

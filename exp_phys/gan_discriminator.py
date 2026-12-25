@@ -120,13 +120,10 @@ def _diff_augment_batch(x: torch.Tensor) -> torch.Tensor:
     alpha = (torch.rand(b, 1, device=dev) * 0.24 - 0.12)  # -0.12 .. +0.12
     dx = F.pad(y[:, 1:] - y[:, :-1], (1, 0))
     y = y + alpha * dx
-    # Micro time shift (±160 samples ≈ ±6.7 ms)
+    # Micro time shift (±160 samples ≈ ±6.7 ms), vectorized on GPU (zero per-sample .item() sync)
     shifts = torch.randint(-160, 161, (b,), device=dev)
-    out = y.clone()
-    for i in range(b):
-        sh = int(shifts[i].item())
-        if sh != 0:
-            out[i] = torch.roll(y[i], shifts=sh, dims=0)
+    idx = (torch.arange(t, device=dev).unsqueeze(0) - shifts.unsqueeze(1)) % t
+    out = torch.gather(y, 1, idx)
     return out.clamp(-1.0, 1.0)
 
 
@@ -276,11 +273,15 @@ class CropDataset(Dataset):
         train: bool = True,
         n_len: int | None = None,
         hard_fake_files: list[Path] | None = None,
+        hard_fake_ratio: float = 0.5,
+        apply_gain: bool = True,
     ):
         self.real_files = real_files
         self.fake_files = fake_files
         self.hard_fake_files = hard_fake_files or []
+        self.hard_fake_ratio = hard_fake_ratio
         self.train = train
+        self.apply_gain = apply_gain
         self.n_len = n_len or max(len(real_files), len(fake_files))
 
     def __len__(self) -> int:
@@ -297,14 +298,16 @@ class CropDataset(Dataset):
             s = (x.size - CROP_SAMPLES) // 2
             x = x[s : s + CROP_SAMPLES]
         if self.train:
-            gain = 10.0 ** (rng.uniform(-3.0, 3.0) / 20.0)
-            x = x * gain + np.random.normal(0.0, 1e-4, size=x.shape).astype(np.float32)
+            if self.apply_gain:
+                gain = 10.0 ** (rng.uniform(-3.0, 3.0) / 20.0)
+                x = x * gain
+            x = x + np.random.normal(0.0, 1e-4, size=x.shape).astype(np.float32)
         return np.clip(x, -1.0, 1.0).astype(np.float32)
 
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
         rng = random if self.train else random.Random(1000 + idx)
         rp = self.real_files[idx % len(self.real_files)]
-        if self.train and self.hard_fake_files and rng.random() < 0.5:
+        if self.train and self.hard_fake_files and rng.random() < self.hard_fake_ratio:
             fp = self.hard_fake_files[rng.randrange(len(self.hard_fake_files))]
         else:
             fp = self.fake_files[idx % len(self.fake_files)]
@@ -312,12 +315,23 @@ class CropDataset(Dataset):
 
 
 def _auroc(real_s: list[float], fake_s: list[float]) -> float:
-    pairs = [(v, 1) for v in real_s] + [(v, 0) for v in fake_s]
-    pairs.sort(key=lambda t: t[0])
     pos, neg = len(real_s), len(fake_s)
     if pos == 0 or neg == 0:
         return 0.5
-    rank_sum = sum(i for i, (_, lbl) in enumerate(pairs, 1) if lbl == 1)
+    pairs = [(float(v), 1) for v in real_s] + [(float(v), 0) for v in fake_s]
+    pairs.sort(key=lambda t: t[0])
+    rank_sum = 0.0
+    i = 0
+    n = len(pairs)
+    while i < n:
+        j = i + 1
+        vi = pairs[i][0]
+        while j < n and pairs[j][0] == vi:
+            j += 1
+        avg_rank = 0.5 * ((i + 1) + j)
+        pos_cnt = sum(pairs[k][1] for k in range(i, j))
+        rank_sum += pos_cnt * avg_rank
+        i = j
     return (rank_sum - pos * (pos + 1) / 2.0) / (pos * neg)
 
 
@@ -437,6 +451,20 @@ class GANDiscScorer:
         return self.score_wavs_24k([load_24k_file(p) for p in wav_paths], batch_size=batch_size, full_coverage=full_coverage)
 
 
+def _load_val_crop(p: Path, cache: dict[Path, np.ndarray] | None = None) -> np.ndarray:
+    if cache is not None and p in cache:
+        return cache[p]
+    x = load_24k_file(p)
+    if x.size < CROP_SAMPLES:
+        x = np.tile(x, (CROP_SAMPLES // max(1, x.size)) + 1)[:CROP_SAMPLES]
+    else:
+        s = (x.size - CROP_SAMPLES) // 2
+        x = x[s : s + CROP_SAMPLES]
+    if cache is not None:
+        cache[p] = x
+    return x
+
+
 def _eval_disc_val(
     model: nn.Module,
     va_r: list[Path],
@@ -444,18 +472,11 @@ def _eval_disc_val(
     dev: torch.device,
     arch: str,
     wavlm7: nn.Module | None,
+    val_cache: dict[Path, np.ndarray] | None = None,
 ) -> dict[str, Any]:
     model.eval()
     def _run_list(paths: list[Path]) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
-        arr = []
-        for p in paths[:80]:
-            x = load_24k_file(p)
-            if x.size < CROP_SAMPLES:
-                x = np.tile(x, (CROP_SAMPLES // max(1, x.size)) + 1)[:CROP_SAMPLES]
-            else:
-                s = (x.size - CROP_SAMPLES) // 2
-                x = x[s : s + CROP_SAMPLES]
-            arr.append(x)
+        arr = [_load_val_crop(p, val_cache) for p in paths]
         ms, rs, ss = [], [], []
         with torch.no_grad():
             for off in range(0, len(arr), 32):
@@ -671,6 +692,7 @@ def finetune_adversarial_disc(
     lr: float = 5e-5,
     r1_weight: float = 0.01,
     batch_size: int = 16,
+    hard_fake_ratio: float = 0.20,
     shared_wavlm: nn.Module | None = None,
 ) -> dict[str, float]:
     m_path = data_dir / "manifest_f0.json"
@@ -693,7 +715,7 @@ def finetune_adversarial_disc(
     model.load_state_dict(sd["state_dict"] if "state_dict" in sd else sd)
 
     opt = torch.optim.AdamW(model.parameters(), lr=lr, betas=(0.5, 0.9), weight_decay=1e-4)
-    dl_tr = DataLoader(CropDataset(tr_r, tr_f, train=True, hard_fake_files=hard_f), batch_size=batch_size, shuffle=True, num_workers=2, drop_last=True)
+    dl_tr = DataLoader(CropDataset(tr_r, tr_f, train=True, hard_fake_files=hard_f, hard_fake_ratio=hard_fake_ratio, apply_gain=False), batch_size=batch_size, shuffle=True, num_workers=2, drop_last=True)
 
     step = 0
     for _ep in range(1, epochs + 1):
@@ -707,8 +729,7 @@ def finetune_adversarial_disc(
             if arch == "v3":
                 assert wavlm7 is not None
                 with torch.no_grad():
-                    fr = _extract_ssl_feat_from_24k(wavlm7, xr)
-                    ff = _extract_ssl_feat_from_24k(wavlm7, xf)
+                    fr, ff = _extract_ssl_feat_from_24k(wavlm7, torch.cat([xr, xf], dim=0)).chunk(2, dim=0)
                 dr_m, dr_r, dr_s = model.forward_heads(xr, fr)  # type: ignore[operator]
                 df_m, df_r, df_s = model.forward_heads(xf, ff)  # type: ignore[operator]
                 l_mpd = F.relu(1.0 - dr_m).mean() + F.relu(1.0 + df_m).mean()
@@ -758,13 +779,25 @@ def cmd_train(args: argparse.Namespace) -> None:
     print(f"[GAN] trainable params={n_params/1e6:.2f}M on {dev}", flush=True)
 
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, betas=(0.5, 0.9), weight_decay=1e-4)
-    dl_tr = DataLoader(CropDataset(tr_r, tr_f, train=True, hard_fake_files=hard_f), batch_size=args.batch_size, shuffle=True, num_workers=4, drop_last=True)
+    dl_tr = DataLoader(
+        CropDataset(tr_r, tr_f, train=True, hard_fake_files=hard_f, apply_gain=not args.diff_aug),
+        batch_size=args.batch_size,
+        shuffle=True,
+        num_workers=4,
+        drop_last=True,
+    )
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     ckpt_path = args.out_ckpt or (args.out_dir / f"disc_{arch}.pt")
     rep_path = args.out_report or (args.out_dir / f"report_{arch}.json")
     ckpt_path.parent.mkdir(parents=True, exist_ok=True)
     rep_path.parent.mkdir(parents=True, exist_ok=True)
+
+    val_cache: dict[Path, np.ndarray] = {}
+    best_score: tuple[float, float] | None = None
+    best_epoch = 0
+    best_val: dict[str, Any] = {}
+    best_sd: dict[str, torch.Tensor] | None = None
 
     step = 0
     t0 = time.monotonic()
@@ -784,8 +817,7 @@ def cmd_train(args: argparse.Namespace) -> None:
             if arch == "v3":
                 assert wavlm7 is not None
                 with torch.no_grad():
-                    fr = _extract_ssl_feat_from_24k(wavlm7, xr)
-                    ff = _extract_ssl_feat_from_24k(wavlm7, xf)
+                    fr, ff = _extract_ssl_feat_from_24k(wavlm7, torch.cat([xr, xf], dim=0)).chunk(2, dim=0)
                 dr_m, dr_r, dr_s = model.forward_heads(xr, fr)  # type: ignore[operator]
                 df_m, df_r, df_s = model.forward_heads(xf, ff)  # type: ignore[operator]
                 l_mpd = F.relu(1.0 - dr_m).mean() + F.relu(1.0 + df_m).mean()
@@ -813,16 +845,27 @@ def cmd_train(args: argparse.Namespace) -> None:
             n_b += 1
 
         if ep % 2 == 0 or ep == args.epochs:
-            val = _eval_disc_val(model, va_r, va_f, dev, arch, wavlm7)
+            val = _eval_disc_val(model, va_r, va_f, dev, arch, wavlm7, val_cache=val_cache)
+            head_sum = val["val_mpd_auc"] + val["val_mrd_auc"] + (val["val_ssl_auc"] if arch == "v3" else 0.0)
+            cur_score = (val["val_auroc"], head_sum)
+            is_best = best_score is None or cur_score > best_score
+            if is_best:
+                best_score = cur_score
+                best_epoch = ep
+                best_val = val
+                best_sd = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
             print(
                 f"[GAN ep {ep:02d}/{args.epochs}] loss={loss_sum/max(1,n_b):.4f} "
                 f"AUROC={val['val_auroc']:.4f} (mpd={val['val_mpd_auc']:.3f}/gap={val['val_mpd_gap']:+.3f} "
                 f"mrd={val['val_mrd_auc']:.3f}/gap={val['val_mrd_gap']:+.3f}"
                 + (f" ssl={val['val_ssl_auc']:.3f}/gap={val['val_ssl_gap']:+.3f}" if arch == "v3" else "")
-                + f") dt={time.monotonic()-t0:.1f}s",
+                + f"){' *BEST*' if is_best else ''} dt={time.monotonic()-t0:.1f}s",
                 flush=True,
             )
 
+    if best_sd is not None:
+        model.load_state_dict({k: v.to(dev) for k, v in best_sd.items()})
+        val = best_val
     torch.save({
         "arch": arch,
         "state_dict": model.state_dict(),
@@ -833,6 +876,12 @@ def cmd_train(args: argparse.Namespace) -> None:
         "val_ssl_gap": val["val_ssl_gap"],
         "diff_aug": args.diff_aug,
         "r1_weight": args.r1_weight,
+        "best_epoch": best_epoch,
+        "epochs": args.epochs,
+        "lr": args.lr,
+        "batch_size": args.batch_size,
+        "n_train": len(tr_r),
+        "n_val": len(va_r),
     }, str(ckpt_path))
 
     scorer = GANDiscScorer(ckpt_path, device=args.device, shared_wavlm=wavlm7)
@@ -869,6 +918,12 @@ def cmd_train(args: argparse.Namespace) -> None:
         "cal_stats": {k: [round(v[0], 5), round(v[1], 5)] for k, v in val["cal_stats"].items()},
         "diff_aug": args.diff_aug,
         "r1_weight": args.r1_weight,
+        "best_epoch": best_epoch,
+        "epochs": args.epochs,
+        "lr": args.lr,
+        "batch_size": args.batch_size,
+        "n_train": len(tr_r),
+        "n_val": len(va_r),
         "n_params": n_params,
         "full_coverage_eval": True,
         "dev16_scores": arm_report,
