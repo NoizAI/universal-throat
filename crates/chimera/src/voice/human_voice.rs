@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::airway::decimator::Decimator;
 use crate::anatomy::geom::Vec2;
 use crate::anatomy::human::{ArticKey, ArticPatch, BODY_MALE, HumanArtic, HumanBody, N_ARTIC};
-use crate::control::articulators::ArticulatorBank;
+use crate::control::articulators::{ArticulatorBank, artic_spec};
 use crate::control::score::{Blended, ControlKey, Gesture, GestureScore, Label, N_CONTROL};
 use crate::math::{PI, clamp, cos, exp, js_max, js_min, js_sign, js_trunc_i32, pow, sin, smoothstep, sqrt, tanh};
 use crate::physics::{CM_H2O, WALL_CHEEK, WallParams};
@@ -264,7 +264,7 @@ struct SpokenPropagation {
     cavity: Option<CausalWolaCavity>,
     cavity_enabled: bool,
     /// Route A must also bypass weights attached before the tuning changed.
-    p2_physics: bool,
+    physics_only: bool,
     voice_cond: CavityVoiceCond,
     emotion: Emotion,
     emotion_intensity: f32,
@@ -368,7 +368,7 @@ impl SpokenPropagation {
             velvet_mix: 0.0,
             cavity: None,
             cavity_enabled: true,
-            p2_physics: false,
+            physics_only: false,
             voice_cond: CavityVoiceCond::default(),
             emotion: Emotion::Neutral,
             emotion_intensity: 0.0,
@@ -389,7 +389,7 @@ impl SpokenPropagation {
         self.cavity_enabled = on;
     }
     fn cavity_allowed(&self) -> bool {
-        self.cavity_enabled && !self.p2_physics
+        self.cavity_enabled && !self.physics_only
     }
     fn has_active_cavity_v5(&self) -> bool {
         self.cavity_allowed() && self.cavity.as_ref().is_some_and(|c| c.is_v5_active())
@@ -837,11 +837,20 @@ pub struct SpokenV2Tuning {
     pub v6_dual_area: f64,
     pub v6_jet_continuous: f64,
     pub v6_rad_align: f64,
+    /// Opt-in English short-line, phrase intonation and closure timing controls.
+    pub v6_short_chcf: f64,
+    pub v6_phrase_q: f64,
+    pub v6_event_plan: f64,
 }
 
 impl SpokenV2Tuning {
     pub fn p2_enabled(&self) -> bool {
         self.v6_dual_area > 0.5 || self.v6_jet_continuous > 0.5 || self.v6_rad_align > 0.5
+    }
+
+    pub fn v6_enabled(&self) -> bool {
+        self.glottis_v6 > 0.5 || self.p2_enabled()
+            || self.v6_short_chcf > 0.5 || self.v6_phrase_q > 0.5 || self.v6_event_plan > 0.5
     }
 }
 
@@ -888,6 +897,9 @@ impl Default for SpokenV2Tuning {
             v6_dual_area: 0.0,
             v6_jet_continuous: 0.0,
             v6_rad_align: 0.0,
+            v6_short_chcf: 0.0,
+            v6_phrase_q: 0.0,
+            v6_event_plan: 0.0,
         }
     }
 }
@@ -1190,6 +1202,10 @@ pub struct HumanVoice {
     /// Optional per-syllable glottal source dynamics spans `[t0, t1, d_oq, d_asym, d_asp]`.
     /// Empty by default (zero cost, bit-identical). Uploaded off the audio thread via `set_src_spans`.
     src_spans: Vec<[f64; 5]>,
+    /// Physiological residuals on the voice clock, starting at t = 0.
+    motor_track: Vec<[f64; 12]>,
+    /// Pre-residual values, including parameters held across blocks without a zipper.
+    motor_source_base: Option<[f64; 4]>,
 }
 
 /// White jitter/shimmer floor (experiment 153). Spoken English zeroes both.
@@ -1291,6 +1307,8 @@ impl HumanVoice {
             propagation: SpokenPropagation::new(fs_out),
             epilarynx_rest: if male_presence { 0.8397 } else { 0.59 },
             src_spans: Vec::new(),
+            motor_track: Vec::new(),
+            motor_source_base: None,
         };
         let x = v.artic.x;
         v.airway.apply(&x, 0.0);
@@ -1459,7 +1477,7 @@ impl HumanVoice {
 
     /// Stage 2 of the hybrid WASM-DSP + WebGPU-Neural `CHCV0008` pipeline.
     pub fn chcv8_gpu_stage2(&self, sess: &mut super::cavity::Chcv8GpuSession, draft_raw_head: &[f32]) -> Result<(), String> {
-        if !self.spoken || self.propagation.p2_physics {
+        if !self.spoken || self.propagation.physics_only {
             return Err("CHCV0008 inactive".to_string());
         }
         self.propagation.chcv8_gpu_stage2(sess, draft_raw_head)
@@ -1467,7 +1485,7 @@ impl HumanVoice {
 
     /// Stage 3 of the hybrid WASM-DSP + WebGPU-Neural `CHCV0008` pipeline.
     pub fn chcv8_gpu_stage3(&self, sess: &super::cavity::Chcv8GpuSession, final_raw_head: &[f32]) -> Result<Vec<f32>, String> {
-        if !self.spoken || self.propagation.p2_physics {
+        if !self.spoken || self.propagation.physics_only {
             return Err("CHCV0008 inactive".to_string());
         }
         self.propagation.chcv8_gpu_stage3(sess, final_raw_head)
@@ -1602,7 +1620,7 @@ impl HumanVoice {
         self.airway.net.set_dual_area(t.v6_dual_area > 0.5);
         self.airway.set_jet_continuous(t.v6_jet_continuous > 0.5);
         self.airway.net.set_rad_align(t.v6_rad_align > 0.5);
-        self.propagation.p2_physics = t.p2_enabled();
+        self.propagation.physics_only = t.v6_enabled() || !self.motor_track.is_empty();
         if init_dual {
             // The rest pose was sampled before the job supplied its tuning.
             // Establish its arithmetic volumes without a startup −dV/dt pulse.
@@ -1665,6 +1683,7 @@ impl HumanVoice {
 
     /// Configure the Birkholz–Titze kinematic zipper glottis directly.
     pub fn set_zipper_config(&mut self, cfg: ZipperConfig) {
+        self.restore_motor_source();
         self.zipper = cfg;
         let gp = &mut self.glottis.params;
         gp.kinematic_zipper = cfg.enabled;
@@ -2379,12 +2398,37 @@ impl HumanVoice {
 
     /// Current articulation with habitual setting bias and optional high-F0 larynx lift.
     #[inline]
-    fn effective_artic_for_airway(&self) -> HumanArtic {
+    fn effective_artic_for_airway(&self, motor: Option<&[f64; 12]>) -> HumanArtic {
         let mut x = self.effective_artic();
         if self.spoken && !self.male_presence && self.v2_tuning.high_f0_larynx > 0.0 && self.f0 > 195.0 {
             let hi_oct = crate::math::log2(self.f0 / 195.0);
             let lift = clamp(self.v2_tuning.high_f0_larynx * hi_oct, 0.0, 0.45);
             x.larynx = clamp(x.larynx + lift, -1.6, 1.8);
+        }
+        if let Some(d) = motor {
+            let bounded = |key, value| {
+                let spec = artic_spec(key);
+                clamp(value, spec.min, spec.max)
+            };
+            if d[6] != 0.0 {
+                x.tb_x = bounded(ArticKey::TbX, x.tb_x + d[6].clamp(-0.60, 0.60));
+            }
+            if d[7] != 0.0 {
+                x.tb_y = bounded(ArticKey::TbY, x.tb_y + d[7].clamp(-0.45, 0.45));
+            }
+            if d[8] != 0.0 {
+                x.jaw = clamp(x.jaw + d[8].clamp(-0.35, 0.35), 0.0, artic_spec(ArticKey::Jaw).max);
+            }
+            // Preserve compressed bilabial seals (negative aperture).
+            if d[9] != 0.0 {
+                x.lip_ap = bounded(ArticKey::LipAp, x.lip_ap + d[9].clamp(-0.35, 0.35));
+            }
+            if d[10] != 0.0 {
+                x.epilarynx = clamp(x.epilarynx + d[10].clamp(-0.25, 0.25), 0.15, 2.5);
+            }
+            if d[11] != 0.0 {
+                x.velum = clamp(x.velum + d[11].clamp(-0.15, 0.15), 0.0, 1.2);
+            }
         }
         x
     }
@@ -2423,6 +2467,46 @@ impl HumanVoice {
         self.src_spans.clear();
     }
 
+    /// Upload 100 Hz motor residuals off the audio thread. Channels are F0 (st), breath,
+    /// OQ, sharpness, asymmetry, aspiration, TbX, TbY, jaw, lip aperture, epilarynx, velum.
+    pub fn set_motor_track(&mut self, frames: &[[f64; 12]]) {
+        self.clear_motor_track();
+        self.motor_track.extend_from_slice(frames);
+        self.propagation.physics_only |= !self.motor_track.is_empty();
+    }
+
+    pub fn clear_motor_track(&mut self) {
+        self.restore_motor_source();
+        self.motor_track.clear();
+        self.propagation.physics_only = self.v2_tuning.v6_enabled();
+    }
+
+    #[inline]
+    fn sample_motor(&self, t: f64) -> [f64; 12] {
+        if self.motor_track.is_empty() {
+            return [0.0; 12];
+        }
+        let last = self.motor_track.len() - 1;
+        let pos = (t / 0.01).clamp(0.0, last as f64);
+        let i = pos as usize;
+        let u = pos - i as f64;
+        let a = &self.motor_track[i];
+        let b = &self.motor_track[(i + 1).min(last)];
+        // A weighted sum avoids overflowing a difference between opposite extremes.
+        std::array::from_fn(|k| (1.0 - u) * a[k] + u * b[k])
+    }
+
+    #[inline]
+    fn restore_motor_source(&mut self) {
+        if let Some([oq, sharp, asym, gap]) = self.motor_source_base.take() {
+            let gp = &mut self.glottis.params;
+            gp.open_quotient = oq;
+            gp.closure_sharpness = sharp;
+            gp.glottal_return_asym = asym;
+            gp.posterior_gap = gap;
+        }
+    }
+
     /// Opt-in passive RLC frequency-selective wall admittance (`0=off, 1=B2/B3, 2=bronchial, 3=both`).
     pub fn set_mod0_mode(&mut self, mode: u8) {
         self.airway.set_mod0_mode(mode);
@@ -2432,6 +2516,7 @@ impl HumanVoice {
     pub fn cancel_score(&mut self) {
         self.score.clear();
         self.src_spans.clear();
+        self.clear_motor_track();
         self.propagation.clear_cavity_spans();
         self.phrase_t0 = f64::MAX;
         self.phrase_t1 = 0.0;
@@ -2443,6 +2528,7 @@ impl HumanVoice {
     }
 
     fn apply_source(&mut self) {
+        self.restore_motor_source();
         let s = self.source;
         let k2 = self.airway.body.scale * self.airway.body.scale;
         // the pulse's peak area is the vibrating fold's length by how far its edge swings
@@ -2603,6 +2689,12 @@ impl HumanVoice {
     fn control(&mut self) {
         let dt = self.ctrl_every as f64 / self.fs;
         let t = self.clock;
+        let motor = if self.motor_track.is_empty() {
+            None
+        } else {
+            self.restore_motor_source();
+            Some(self.sample_motor(t))
+        };
         let mut breath_act = 0.0;
         let mut breath_val = 0.0;
         let mut f0_target = self.source.f0;
@@ -2641,15 +2733,23 @@ impl HumanVoice {
             self.glottis.params.closure = self.base_closure;
             self.score_f0 = None;
         }
+        if let Some(d) = &motor {
+            if d[0] != 0.0 {
+                f0_target *= pow(2.0, d[0].clamp(-2.5, 2.5) / 12.0);
+                if self.score_f0.is_some() {
+                    self.score_f0 = Some(f0_target);
+                }
+            }
+        }
         self.clock += dt;
         // contact constraint on the frame computed anyway; re-apply only if a correction was made
         if self.spoken {
             self.airway.set_glottal_drive(self.active_voicing(), self.glottis.params.abduction);
         }
-        let x = self.effective_artic_for_airway();
+        let x = self.effective_artic_for_airway(motor.as_ref());
         self.airway.apply(&x, dt);
         if self.enforce_contacts() {
-            let x = self.effective_artic_for_airway();
+            let x = self.effective_artic_for_airway(motor.as_ref());
             self.airway.reapply(&x);
         }
         self.airway.net.begin_block(self.ctrl_every);
@@ -2693,7 +2793,7 @@ impl HumanVoice {
             // Aerodynamic phrase-final breath-out taper on spoken female: gently relaxes lung
             // pressure over the final 16% of the phrase so final words dissolve organically instead
             // of terminating abruptly at steady mid-phrase pressure.
-            if !self.male_presence {
+            if !self.male_presence && self.v2_tuning.v6_event_plan <= 0.5 {
                 let span = self.phrase_t1 - self.phrase_t0;
                 if span > 0.20 {
                     let tail_end = smoothstep(0.84, 1.0, (t - self.phrase_t0) / span);
@@ -2714,8 +2814,13 @@ impl HumanVoice {
                 }
             }
         }
-        // vocal effort follows the pressure actually applied: a harder breath (a louder sung note)
-        // gives wider, sharper-closing pulses, as in real phonation, not just more flow
+        if let Some(d) = &motor {
+            if d[1] != 0.0 {
+                self.p_lung *= 1.0 + d[1].clamp(-0.25, 0.25);
+                self.p_lung_step = (self.p_lung - self.p_lung_now) / self.ctrl_every as f64;
+            }
+        }
+        // Keep the effort law independent of the residual pressure channel.
         self.glottis.params.effort = effort_at(self.source.pressure * self.gate);
         let effort = self.glottis.params.effort;
         let (sharp, skew) = if self.speech_effort.is_some() {
@@ -2891,6 +2996,10 @@ impl HumanVoice {
             let boost_eff = if self.zipper.tail_oq < 0.0 { boost * t_rel } else { boost };
             let sheen = base * self.sheen_scale * (1.0 + boost_eff * tail) * voice * onset;
             self.airway.net.set_sheen_gain(if son > 0.0 { sheen * (1.0 - SONORANT_SHEEN_CUT * son) } else { sheen });
+            // Aspiration noise is driven by the airway, with both gains gated at zero below.
+            if let Some(d) = &motor {
+                dyn_src_asp += 0.08 * d[5].clamp(-0.20, 0.20);
+            }
             let open_asp_eff = self.open_aspiration + 16.0 * dyn_src_asp;
             if open_asp_eff > 0.0 {
                 let open_asp = base * open_asp_eff * (1.0 + boost_eff * tail) * voice * onset;
@@ -2926,6 +3035,23 @@ impl HumanVoice {
         }
         // pitch glide. A scored target uses `scored_f0_glide` (30 ms, or the spoken-English
         // shorter constant). With no score, the performer's glide stands.
+        // Apply once to the final shaped source, before either glottis advances.
+        if let Some(d) = &motor {
+            let gp = &mut self.glottis.params;
+            self.motor_source_base = Some([gp.open_quotient, gp.closure_sharpness, gp.glottal_return_asym, gp.posterior_gap]);
+            if d[2] != 0.0 {
+                gp.open_quotient = clamp(gp.open_quotient + d[2].clamp(-0.12, 0.12), 0.25, 0.95);
+            }
+            if d[3] != 0.0 {
+                gp.closure_sharpness = clamp(gp.closure_sharpness + d[3].clamp(-0.25, 0.25), 0.05, 1.5);
+            }
+            if d[4] != 0.0 {
+                gp.glottal_return_asym = clamp(gp.glottal_return_asym + d[4].clamp(-0.20, 0.20), -0.6, 0.8);
+            }
+            if d[5] != 0.0 {
+                gp.posterior_gap = clamp(gp.posterior_gap + 0.08 * d[5].clamp(-0.20, 0.20), 0.0, 0.12);
+            }
+        }
         let g = js_max(0.002, if self.score_f0.is_some() { self.scored_f0_glide } else { self.source.glide });
         self.f0 *= pow(f0_target * self.bend / self.f0, 1.0 - exp(-dt / g));
         let mut f0_out = self.f0;
@@ -3095,5 +3221,74 @@ mod v5_tests {
         p.set_v2_filters(0.0, 950.0, -2.5, 0.2);
         let max_g = p.velvet_taps.iter().map(|&(_, g)| g.abs()).fold(0.0f64, f64::max);
         assert!(max_g > 1e-4, "velvet_taps stayed zero after wet 0->0.2: {max_g}");
+    }
+}
+
+#[cfg(test)]
+mod motor_tests {
+    use super::*;
+    use crate::anatomy::human::BODY_FEMALE;
+    use crate::control::score::Targets;
+
+    fn render_track(track: Option<&[[f64; 12]]>) -> Vec<f32> {
+        let mut voice = HumanVoice::new(48_000.0, BODY_MALE, 2);
+        voice.set_spoken_english(true);
+        let targets = Targets::default().with(ControlKey::BREATH, 1.0).with(ControlKey::F0, 115.0);
+        voice.schedule(&[Gesture::new(0.0, 0.2, 0.01, 0.02, 2.0, targets).label("breath")]);
+        if let Some(frames) = track {
+            voice.set_motor_track(frames);
+            assert_eq!(voice.propagation.cavity_allowed(), frames.is_empty());
+        }
+        let mut out = vec![0.0; 4800];
+        voice.render(&mut out);
+        assert!(out.iter().all(|x| x.is_finite()));
+        voice.cancel_score();
+        assert!(voice.motor_track.is_empty());
+        assert_eq!(voice.sample_motor(0.0), [0.0; 12]);
+        out
+    }
+
+    #[test]
+    fn empty_motor_track_is_bit_identical_and_extremes_are_bounded() {
+        let baseline = render_track(None);
+        let empty = render_track(Some(&[]));
+        assert!(baseline.iter().zip(&empty).all(|(a, b)| a.to_bits() == b.to_bits()));
+        let driven = render_track(Some(&[[-1e6; 12], [1e6; 12]]));
+        assert!(driven.iter().zip(&baseline).any(|(a, b)| a != b));
+    }
+
+    #[test]
+    fn motor_interpolates_and_does_not_accumulate_on_a_held_source() {
+        let mut voice = HumanVoice::new(48_000.0, BODY_MALE, 2);
+        voice.set_motor_track(&[[0.0; 12], [1.0; 12]]);
+        assert_eq!(voice.sample_motor(-0.1), [0.0; 12]);
+        assert_eq!(voice.sample_motor(0.005), [0.5; 12]);
+        assert_eq!(voice.sample_motor(0.5), [1.0; 12]);
+        let oq = voice.glottis.params.open_quotient;
+        voice.clock = 0.1;
+        voice.control();
+        voice.control();
+        assert_eq!(voice.glottis.params.open_quotient, oq + 0.12);
+        voice.clear_motor_track();
+        assert_eq!(voice.glottis.params.open_quotient, oq);
+        assert!(voice.propagation.cavity_allowed());
+    }
+
+    #[test]
+    fn event_plan_removes_duplicate_female_tail_decay() {
+        let pressure = |v6_event_plan| {
+            let mut voice = HumanVoice::new(48_000.0, BODY_FEMALE, 2);
+            voice.set_spoken_english(true);
+            voice.set_v2_tuning(SpokenV2Tuning { v6_event_plan, ..Default::default() });
+            voice.phrase_t0 = 0.0;
+            voice.phrase_t1 = 1.0;
+            voice.clock = 1.0;
+            voice.set_gate(1.0);
+            voice.control();
+            voice.p_lung
+        };
+        let full = pressure(1.0);
+        assert!(full > 0.0);
+        assert!((pressure(0.0) / full - 0.91).abs() < 1e-12);
     }
 }

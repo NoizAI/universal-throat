@@ -578,6 +578,9 @@ pub struct PlanOptions {
     /// Keep utterance-final stop burst breath window un-clipped past `breath_end` (false = legacy).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub final_burst_fix: bool,
+    /// Support transglottal flow through a spoken English voiced velar closure.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub v6_event_plan: bool,
 }
 
 fn is_zero_usize(n: &usize) -> bool {
@@ -1782,11 +1785,25 @@ fn plan_timed_inner<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanO
         let next_vowel = i < segs.len() - 1 && segs[i + 1].vowel.is_some();
         let prev_seg = if i > 0 { Some(&segs[i - 1]) } else { None };
         let closes_sides = segs.get(i + 1).and_then(|n| n.def.as_ref()).and_then(|d| sides_close_lead(d, spoken));
-        let mut add_oral = |tg: &ArticPatch, a: f64, b: f64, speed: f64, label: &str| oral_gestures_into(def, tg, a, b, speed, label, gestures);
+        let reading_english = spoken && o.english_speech && !o.ipa_input;
+        let expand_g = o.v6_event_plan && reading_english && def.manner == Manner::Stop
+            && def.place == "velar" && def.voicing == Voicing::Voiced;
+        let mut add_oral = |tg: &ArticPatch, a: f64, b: f64, speed: f64, label: &str| {
+            if expand_g {
+                // Use the actual hold (including pre-placed stops), after vowel conditioning.
+                let mut seal = *tg;
+                if let Some(y) = seal.get(ArticKey::TbY) {
+                    seal.set(ArticKey::TbY, (y + 0.08).min(8.85));
+                }
+                oral_gestures_into(def, &seal, a, b, speed, label, gestures);
+                gestures.push(Gesture::new(a, b, 0.018, 0.025, 2.0, one(ArticKey::Larynx, -0.10)).label("g-expand"));
+            } else {
+                oral_gestures_into(def, tg, a, b, speed, label, gestures);
+            }
+        };
         // Where a stop's oral hold ends: through a same-organ stop (Exp 208), through a
         // homorganic nasal across a word (nasal plosion), early onto a tip affricate
         // (Exp 206), early onto a homorganic fricative groove (Exp 207), else t1.
-        let reading_english = spoken && o.english_speech && !o.ipa_input;
         let stop_end = |closure_at: f64| stop_hold_end(&segs, &times, i, def, t1, spoken, o.english_speech, reading_english, closure_at);
         match def.manner {
             Manner::Stop if pre_placed_behind_closure(&segs, i) => {
@@ -4630,4 +4647,35 @@ pub fn plan_phrases(phrases: &[PhraseInput], o: &PlanOptions) -> Plan {
         reset = tone == Intonation::Continuation;
     }
     all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn v6_event_plan_expands_only_spoken_english_g() {
+        let plan = |ipa: &str, opts: &PlanOptions| plan_utterance(&[Segment::new(ipa), Segment::new("ɑ")], opts);
+        let legacy = PlanOptions { english_speech: true, t0: 0.05, ..Default::default() };
+        let enabled = PlanOptions { v6_event_plan: true, ..legacy.clone() };
+        let old = plan("g", &legacy);
+        let new = plan("g", &enabled);
+        let seal = |p: &Plan| p.gestures.iter().filter(|g| g.label_str() == "g")
+            .find_map(|g| g.targets.get(ArticKey::TbY)).unwrap();
+        assert!((seal(&new) - seal(&old) - 0.08).abs() < 1e-10);
+        assert!(seal(&new) <= 8.85);
+        assert!(!old.gestures.iter().any(|g| g.label_str() == "g-expand"));
+        let expand = new.gestures.iter().find(|g| g.label_str() == "g-expand").unwrap();
+        assert_eq!(expand.targets.get(ArticKey::Larynx), Some(-0.10));
+        assert!(expand.t1 > expand.t0);
+        // Unset target slots contain NaN, so compare the serialized plans.
+        let encoded = |ipa: &str, opts: &PlanOptions| serde_json::to_vec(&plan(ipa, opts)).unwrap();
+        assert_eq!(encoded("k", &legacy), encoded("k", &enabled));
+        for opts in [
+            PlanOptions { sung: Some(true), ..legacy.clone() },
+            PlanOptions { english_speech: false, ..legacy },
+        ] {
+            assert_eq!(encoded("g", &opts), encoded("g", &PlanOptions { v6_event_plan: true, ..opts.clone() }));
+        }
+    }
 }

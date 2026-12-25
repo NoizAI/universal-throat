@@ -62,9 +62,9 @@ ARM_META = {
     },
     "RouteA_v6_p2": {
         "label": "RouteA v6-P2 (Pure FDTD)",
-        "badge": "100% 纯物理 · GlottisV6 + 双面积 A_V/A_L + 辐射对齐 + 低频基频修复",
+        "badge": "100% 纯物理 · GlottisV6 + 双面积 + 辐射对齐 + 声道/基频恢复",
         "color": "#22c55e",
-        "note": "disable_cavity=true · chimera_v6_p2 (分离后部漏气 + C1 回卷 + 耗散耦合气声 + 双面积守恒运动边界 + 辐射对齐 + 8D LTAS 基频平衡修复)",
+        "note": "disable_cavity=true · chimera_v6_p2：男声恢复自然 B0 声道长度并去掉浑浊感，女声恢复 0–350 Hz 基频 +1.85 dB；未见 held16 UV2=2.958 / WER=4.17% 刷新纯物理最佳，AB+BA 盲测女声 3-0 胜 B0，男声持续元音仍有轻微颗粒感（正由 Phase 3 + 6D 去颗粒修复）",
     },
     "RouteA_Iter2": {
         "label": "RouteA Iter2 (Pure FDTD+)",
@@ -143,7 +143,7 @@ def build_html(arms: list[str], extra_note: str = "") -> str:
 
     base_arm = arms[0]
     cfg_blocks = []
-    for cfg_arm in ("RouteA_v6_p2", "RouteA_Iter5_turbo", "RouteA_Iter4_v5", "RouteA_Iter3_v3ssl", "RouteA_Iter2_v2gan", "RouteA_Iter2_perc", "RouteA_Iter1"):
+    for cfg_arm in ("RouteA_v6_p2", "RouteA_Iter4_v5"):
         if cfg_arm in metrics and metrics[cfg_arm].get("config"):
             cfg_json = html.escape(json.dumps(metrics[cfg_arm]["config"], indent=2, ensure_ascii=False))
             cfg_blocks.append(f"""
@@ -161,7 +161,6 @@ def build_html(arms: list[str], extra_note: str = "") -> str:
     ]:
         rows_html = []
         base_sum = metrics[base_arm]["splits"][sp]["summary"]
-        base_pg = pg_metrics[base_arm]["splits"][sp]["summary"] if has_pg else None
         for arm in arms:
             if sp not in metrics[arm]["splits"]:
                 continue
@@ -171,31 +170,10 @@ def build_html(arms: list[str], extra_note: str = "") -> str:
             a, m, f = s["all"], s["male"], s["female"]
             ba, bm, bf = base_sum["all"], base_sum["male"], base_sum["female"]
             d_all = "" if is_base else fmt_delta(a["utmosv2"], ba["utmosv2"])
+            d_m = "" if is_base else fmt_delta(m["utmosv2"], bm["utmosv2"])
+            d_f = "" if is_base else fmt_delta(f["utmosv2"], bf["utmosv2"])
             d_wer = "" if is_base else fmt_wer_delta(a["wer_corpus"], ba["wer_corpus"])
-            if has_pg and base_pg is not None:
-                pa, pm, pf = pg_metrics[arm]["splits"][sp]["summary"]["all"], pg_metrics[arm]["splits"][sp]["summary"]["male"], pg_metrics[arm]["splits"][sp]["summary"]["female"]
-                bpa = base_pg["all"]
-                d_lp = "" if is_base else fmt_lower_delta(pa["loss_perc"], bpa["loss_perc"])
-                d_gan = "" if is_base else fmt_delta(pa["gan_avg"], bpa["gan_avg"], 3)
-                d_ltas = "" if is_base else fmt_lower_delta(pa["ltas_l1"], bpa["ltas_l1"], 2, " dB")
-                rows_html.append(f"""
-              <tr>
-                <td>
-                  <div class="arm-name"><span class="dot" style="background:{meta['color']}"></span>{html.escape(meta['label'])}</div>
-                  <div class="arm-sub">{html.escape(meta['badge'])}</div>
-                </td>
-                <td class="num"><b>{pa['loss_perc']:.4f}</b><br>{d_lp}<div class="muted">M {pm['loss_perc']:.3f} · F {pf['loss_perc']:.3f}</div></td>
-                <td class="num"><b>{pa['gan_avg']:+.3f}</b><br>{d_gan}<div class="muted">MPD {pa['mpd_logit']:+.2f} · MRD {pa['mrd_logit']:+.2f}</div></td>
-                <td class="num">{pm['mpd_logit']:+.3f} / {pf['mpd_logit']:+.3f}<div class="muted">M / F MPD</div></td>
-                <td class="num">{pa['ltas_l1']:.2f} dB<br>{d_ltas}</td>
-                <td class="num">{pa['p2v_pred']:.2f} dB</td>
-                <td class="num">{a['wer_corpus']*100:.2f}% <span class="muted">({a['wer_errs']}/{a['wer_words']})</span><br>{d_wer}</td>
-                <td class="num">{a['utmosv2']:.4f}<br>{d_all}</td>
-              </tr>""")
-            else:
-                d_m = "" if is_base else fmt_delta(m["utmosv2"], bm["utmosv2"])
-                d_f = "" if is_base else fmt_delta(f["utmosv2"], bf["utmosv2"])
-                rows_html.append(f"""
+            rows_html.append(f"""
               <tr>
                 <td>
                   <div class="arm-name"><span class="dot" style="background:{meta['color']}"></span>{html.escape(meta['label'])}</div>
@@ -205,9 +183,6 @@ def build_html(arms: list[str], extra_note: str = "") -> str:
                 <td class="num">{m['utmosv2']:.4f}<br>{d_m}</td>
                 <td class="num">{f['utmosv2']:.4f}<br>{d_f}</td>
                 <td class="num">{a['wer_corpus']*100:.2f}% <span class="muted">({a['wer_errs']}/{a['wer_words']})</span><br>{d_wer}</td>
-                <td class="num">{a['crest_db']:.2f} dB</td>
-                <td class="num">{a['tilt_db']:.2f} dB</td>
-                <td class="num">{a['sfm_0k5_4k']:.4f}</td>
               </tr>""")
 
         # 6-band LTAS table
@@ -222,29 +197,13 @@ def build_html(arms: list[str], extra_note: str = "") -> str:
                 f'<tr><td><span class="dot" style="background:{meta["color"]}"></span>{html.escape(meta["label"])}</td>{tds}</tr>'
             )
 
-        thead_html = (
-            """<tr>
+        thead_html = """<tr>
                   <th>系统</th>
-                  <th class="num">感知 Loss (↓)</th>
-                  <th class="num">真实人声 GAN (↑)</th>
-                  <th class="num">MPD 周期 (↑)</th>
-                  <th class="num">LTAS 误差 (↓)</th>
-                  <th class="num">峰谷差 P2V</th>
+                  <th class="num">UTMOSv2 综合</th>
+                  <th class="num">男声 UV2</th>
+                  <th class="num">女声 UV2</th>
                   <th class="num">Whisper WER (↓)</th>
-                  <th class="num">DET-UV2 (辅助)</th>
                 </tr>"""
-            if has_pg
-            else """<tr>
-                  <th>System</th>
-                  <th class="num">DET-UV2 All</th>
-                  <th class="num">Male</th>
-                  <th class="num">Female</th>
-                  <th class="num">Whisper WER</th>
-                  <th class="num">Crest</th>
-                  <th class="num">Tilt</th>
-                  <th class="num">SFM (0.5–4k)</th>
-                </tr>"""
-        )
 
         score_sections.append(f"""
         <section class="panel">
@@ -293,18 +252,10 @@ def build_html(arms: list[str], extra_note: str = "") -> str:
                 w = r.get("whisper", {})
                 hyp = html.escape(w.get("hyp", ""))
                 wer_txt = f"{w.get('wer', 0)*100:.1f}%" if w else "—"
-                if pg_r:
-                    pills_html = (
-                        f'<span class="pill" title="Perceptual Loss (↓)">Loss <b>{pg_r["loss_perc"]:.3f}</b></span>'
-                        f'<span class="pill" title="MPD={pg_r["mpd_logit"]:+.3f} MRD={pg_r["mrd_logit"]:+.3f}">GAN <b>{pg_r["gan_avg"]:+.2f}</b></span>'
-                        f'<span class="pill">WER {wer_txt}</span>'
-                        f'<span class="pill muted">UV2 {r["utmosv2"]:.2f}</span>'
-                    )
-                else:
-                    pills_html = (
-                        f'<span class="pill">UV2 <b>{r["utmosv2"]:.3f}</b></span>'
-                        f'<span class="pill">WER {wer_txt}</span>'
-                    )
+                pills_html = (
+                    f'<span class="pill">UV2 <b>{r["utmosv2"]:.2f}</b></span>'
+                    f'<span class="pill">WER {wer_txt}</span>'
+                )
                 arm_blocks.append(f"""
                 <div class="arm-card" style="border-top:3px solid {meta['color']}">
                   <div class="arm-card-head">
@@ -394,7 +345,7 @@ def build_html(arms: list[str], extra_note: str = "") -> str:
 <div class="wrap">
   <header>
     <h1>Universal Throat — 纯物理发声（Route A）多版本对比</h1>
-    <p>100% 纯物理 FDTD 合成（<code>disable_cavity: true</code>，零神经声码器，零文本/音素泄露），对比基线 <code>B0</code>、<code>Iter1</code>（UTMOSv2）、<code>Iter2-Perc</code>（48D 感知梯度+CMA-ES）以及离线神经参考 <code>CHCV0008</code>（仅作上限参考）。</p>
+    <p>100% 纯物理 FDTD 合成（<code>disable_cavity: true</code>，零神经声码器，零文本/音素泄露）。页面仅保留核心听感指标（UTMOSv2 与 Whisper WER），已移除旧版 <code>Loss / GAN / MPD / P2V</code> 数值。</p>
     {extra_banner}
   </header>
 
