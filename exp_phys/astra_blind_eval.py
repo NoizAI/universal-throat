@@ -81,10 +81,11 @@ def mux_case(case_dir: Path, mapping: dict[str, Path], letters: list[str]) -> No
         tmp = case_dir / f"{let}.partial.mp4"
         cmd = [
             FFMPEG, "-v", "error", "-nostdin", "-y", "-threads", "2",
-            "-f", "lavfi", "-i", "color=c=black:s=64x64:r=1",
+            "-f", "lavfi", "-i", "color=c=black:s=64x64:r=2",
             "-i", str(src),
             "-map", "0:v:0", "-map", "1:a:0", "-shortest",
             "-c:v", "libx264", "-tune", "stillimage", "-pix_fmt", "yuv420p",
+            "-af", "apad=whole_dur=1.6",
             "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "1",
             "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart",
             str(tmp),

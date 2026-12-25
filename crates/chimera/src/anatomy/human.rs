@@ -1344,6 +1344,24 @@ impl HumanVocalTract {
     /// exact closures). Returns (phLen, orLen).
     #[allow(clippy::too_many_arguments)]
     pub fn resample(&self, a: &HumanArtic, f: &HumanFrame, out_ph: &mut [f64], out_or: &mut [f64], min_ph: Option<&mut [f64]>, min_or: Option<&mut [f64]>) -> (f64, f64) {
+        self.resample_sections::<false>(a, f, out_ph, out_or, min_ph, min_or, &mut [], &mut [])
+    }
+
+    /// As in `resample`, with arithmetic areas for volume and compliance. A point
+    /// seal blocks the series path but does not empty the gas on either side.
+    #[allow(clippy::too_many_arguments)]
+    pub fn resample_dual(
+        &self, a: &HumanArtic, f: &HumanFrame, out_ph: &mut [f64], out_or: &mut [f64],
+        min_ph: Option<&mut [f64]>, min_or: Option<&mut [f64]>, vol_ph: &mut [f64], vol_or: &mut [f64],
+    ) -> (f64, f64) {
+        self.resample_sections::<true>(a, f, out_ph, out_or, min_ph, min_or, vol_ph, vol_or)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resample_sections<const DUAL: bool>(
+        &self, a: &HumanArtic, f: &HumanFrame, out_ph: &mut [f64], out_or: &mut [f64],
+        min_ph: Option<&mut [f64]>, min_or: Option<&mut [f64]>, vol_ph: &mut [f64], vol_or: &mut [f64],
+    ) -> (f64, f64) {
         let epi_len = 2.4 * self.k * self.body.pharynx;
         let g = &f.grid;
         let g_len = g.len();
@@ -1376,25 +1394,32 @@ impl HumanVocalTract {
             let t = (s - g[lo].s) / js_max(1e-9, g[hi].s - g[lo].s);
             lerp(g[lo].area, g[hi].area, t)
         };
-        let fill = |s0: f64, s1: f64, out: &mut [f64], mut mins: Option<&mut [f64]>, cur: &mut usize| {
+        let fill = |s0: f64, s1: f64, out: &mut [f64], mut mins: Option<&mut [f64]>, vol: &mut [f64], cur: &mut usize| {
             let n = out.len();
             let d = (s1 - s0) / n as f64;
             let sub = 8;
             let mut gi = *cur;
             for i in 0..n {
                 let mut inv = 0.0;
+                let mut sum = 0.0;
                 let mut closed = false;
                 let mut mn = f64::INFINITY;
                 for jj in 0..sub {
                     let area = area_at(s0 + d * (i as f64 + (jj as f64 + 0.5) / sub as f64), cur);
+                    if DUAL {
+                        sum += area;
+                    }
                     if area < mn {
                         mn = area;
                     }
                     if area <= 1e-5 {
                         closed = true;
-                        break;
+                        if !DUAL {
+                            break;
+                        }
+                    } else {
+                        inv += 1.0 / area;
                     }
-                    inv += 1.0 / area;
                 }
                 // actual grid samples inside the section (a point closure must seal the section)
                 let a0 = s0 + d * i as f64;
@@ -1413,6 +1438,9 @@ impl HumanVocalTract {
                     q += 1;
                 }
                 out[i] = if closed { 0.0 } else { sub as f64 / inv };
+                if DUAL {
+                    vol[i] = js_max(0.0, sum / sub as f64);
+                }
                 if let Some(m) = mins.as_deref_mut() {
                     m[i] = if closed { 0.0 } else { js_min(mn, out[i]) };
                 }
@@ -1420,8 +1448,8 @@ impl HumanVocalTract {
         };
         let sp = f.pharynx_length;
         let mut cur = 0usize;
-        fill(0.0, sp, out_ph, min_ph, &mut cur);
-        fill(sp, f.lip_s, out_or, min_or, &mut cur);
+        fill(0.0, sp, out_ph, min_ph, vol_ph, &mut cur);
+        fill(sp, f.lip_s, out_or, min_or, vol_or, &mut cur);
         (sp, f.lip_s - sp)
     }
 }
@@ -1563,4 +1591,32 @@ pub fn clamp_to_wall(points: &[Vec2], wall: &[Vec2]) -> Vec<Vec2> {
             if pr.signed < 0.0 && pr.dist < 1.5 { v(pr.x, pr.y) } else { *p }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod resample_tests {
+    use super::*;
+
+    #[test]
+    fn dual_resample_keeps_air_behind_point_seals() {
+        let tract = HumanVocalTract::new(BODY_MALE);
+        let frame = HumanFrame {
+            pharynx_length: 4.0,
+            lip_s: 7.0,
+            grid: [(4.0, 1.0), (4.5, 0.0), (5.0, 1.0), (5.0625, 0.0), (6.0, 1.0), (7.0, 2.0)]
+                .into_iter().map(|(s, area)| GridSample { s, area, ..Default::default() }).collect(),
+            ..Default::default()
+        };
+        let (mut ph, mut oral, mut mins) = ([0.0; 2], [0.0; 3], [0.0; 3]);
+        tract.resample(&NEUTRAL, &frame, &mut ph, &mut oral, None, Some(&mut mins));
+        let legacy = (ph, oral, mins);
+        let (mut vp, mut vo) = ([0.0; 2], [0.0; 3]);
+        tract.resample_dual(&NEUTRAL, &frame, &mut ph, &mut oral, None, Some(&mut mins), &mut vp, &mut vo);
+        assert_eq!((ph, oral, mins), legacy);
+        assert_eq!(&oral[..2], &[0.0, 0.0]);
+        assert_eq!(vo[0], 0.5); // only a grid point is closed
+        assert!((vo[1] - 7.0 / 15.0).abs() < 1e-14); // first subsample closed
+        assert_eq!(vo[2], 1.5);
+        assert!(oral[2] > 0.0 && oral[2] < vo[2]);
+    }
 }

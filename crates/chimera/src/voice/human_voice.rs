@@ -263,6 +263,8 @@ struct SpokenPropagation {
     velvet_mix: f64,
     cavity: Option<CausalWolaCavity>,
     cavity_enabled: bool,
+    /// Route A must also bypass weights attached before the tuning changed.
+    p2_physics: bool,
     voice_cond: CavityVoiceCond,
     emotion: Emotion,
     emotion_intensity: f32,
@@ -366,6 +368,7 @@ impl SpokenPropagation {
             velvet_mix: 0.0,
             cavity: None,
             cavity_enabled: true,
+            p2_physics: false,
             voice_cond: CavityVoiceCond::default(),
             emotion: Emotion::Neutral,
             emotion_intensity: 0.0,
@@ -385,20 +388,23 @@ impl SpokenPropagation {
     fn set_cavity_enabled(&mut self, on: bool) {
         self.cavity_enabled = on;
     }
+    fn cavity_allowed(&self) -> bool {
+        self.cavity_enabled && !self.p2_physics
+    }
     fn has_active_cavity_v5(&self) -> bool {
-        self.cavity_enabled && self.cavity.as_ref().is_some_and(|c| c.is_v5_active())
+        self.cavity_allowed() && self.cavity.as_ref().is_some_and(|c| c.is_v5_active())
     }
     fn has_active_noncausal_cavity(&self) -> bool {
-        self.cavity_enabled && self.cavity.as_ref().is_some_and(|c| c.is_noncausal_active())
+        self.cavity_allowed() && self.cavity.as_ref().is_some_and(|c| c.is_noncausal_active())
     }
     fn process_noncausal_phrase(&self, x48: &[f32], t0_sec: f64, seed: u32) -> Option<Vec<f32>> {
-        if !self.cavity_enabled {
+        if !self.cavity_allowed() {
             return None;
         }
         self.cavity.as_ref().and_then(|c| c.process_phrase_noncausal(x48, t0_sec, seed))
     }
     fn chcv8_gpu_stage1(&self, x48: &[f32], t0_sec: f64, seed: u32, skip_s1: bool) -> Option<super::cavity::Chcv8GpuSession> {
-        if !self.cavity_enabled {
+        if !self.cavity_allowed() {
             return None;
         }
         self.cavity.as_ref().and_then(|c| c.chcv8_gpu_stage1(x48, t0_sec, seed, skip_s1))
@@ -410,7 +416,7 @@ impl SpokenPropagation {
         self.cavity.as_ref().ok_or_else(|| "CHCV0008 inactive".to_string())?.chcv8_gpu_stage3(sess, final_raw_head)
     }
     fn cavity_latency_samples(&self) -> usize {
-        if !self.cavity_enabled {
+        if !self.cavity_allowed() {
             return 0;
         }
         self.cavity.as_ref().map_or(0, |c| if c.is_noncausal_active() { 0 } else { c.latency_samples() })
@@ -534,7 +540,7 @@ impl SpokenPropagation {
         }
         self.pos = (self.pos + 1) & mask;
         let out = y + self.air_lp.step(refl);
-        if self.cavity_enabled {
+        if self.cavity_allowed() {
             if let Some(cav) = self.cavity.as_mut() {
                 if cav.is_noncausal_active() { out } else { cav.step_at(out, t_sec) }
             } else {
@@ -827,6 +833,16 @@ pub struct SpokenV2Tuning {
     pub v6_slice_asym: f64,
     pub v6_oq_cap: f64,
     pub v6_asp_diss: f64,
+    /// Independent V6 acoustic switches, each enabled strictly above 0.5.
+    pub v6_dual_area: f64,
+    pub v6_jet_continuous: f64,
+    pub v6_rad_align: f64,
+}
+
+impl SpokenV2Tuning {
+    pub fn p2_enabled(&self) -> bool {
+        self.v6_dual_area > 0.5 || self.v6_jet_continuous > 0.5 || self.v6_rad_align > 0.5
+    }
 }
 
 impl Default for SpokenV2Tuning {
@@ -869,6 +885,9 @@ impl Default for SpokenV2Tuning {
             v6_slice_asym: DEFAULT_GLOTTIS.v6_slice_asym,
             v6_oq_cap: DEFAULT_GLOTTIS.v6_oq_cap,
             v6_asp_diss: 1.0,
+            v6_dual_area: 0.0,
+            v6_jet_continuous: 0.0,
+            v6_rad_align: 0.0,
         }
     }
 }
@@ -1440,7 +1459,7 @@ impl HumanVoice {
 
     /// Stage 2 of the hybrid WASM-DSP + WebGPU-Neural `CHCV0008` pipeline.
     pub fn chcv8_gpu_stage2(&self, sess: &mut super::cavity::Chcv8GpuSession, draft_raw_head: &[f32]) -> Result<(), String> {
-        if !self.spoken {
+        if !self.spoken || self.propagation.p2_physics {
             return Err("CHCV0008 inactive".to_string());
         }
         self.propagation.chcv8_gpu_stage2(sess, draft_raw_head)
@@ -1448,7 +1467,7 @@ impl HumanVoice {
 
     /// Stage 3 of the hybrid WASM-DSP + WebGPU-Neural `CHCV0008` pipeline.
     pub fn chcv8_gpu_stage3(&self, sess: &super::cavity::Chcv8GpuSession, final_raw_head: &[f32]) -> Result<Vec<f32>, String> {
-        if !self.spoken {
+        if !self.spoken || self.propagation.p2_physics {
             return Err("CHCV0008 inactive".to_string());
         }
         self.propagation.chcv8_gpu_stage3(sess, final_raw_head)
@@ -1579,6 +1598,17 @@ impl HumanVoice {
         gp.v6_slice_asym = clamp(t.v6_slice_asym, 0.0, 1.5);
         gp.v6_oq_cap = clamp(t.v6_oq_cap, 0.65, 0.88);
         self.airway.net.set_v6_asp_diss(if gp.glottis_v6 { t.v6_asp_diss } else { 0.0 });
+        let init_dual = t.v6_dual_area > 0.5 && !self.airway.net.dual_area_enabled() && self.clock == 0.0;
+        self.airway.net.set_dual_area(t.v6_dual_area > 0.5);
+        self.airway.set_jet_continuous(t.v6_jet_continuous > 0.5);
+        self.airway.net.set_rad_align(t.v6_rad_align > 0.5);
+        self.propagation.p2_physics = t.p2_enabled();
+        if init_dual {
+            // The rest pose was sampled before the job supplied its tuning.
+            // Establish its arithmetic volumes without a startup −dV/dt pulse.
+            self.airway.apply(&self.artic.x, 0.0);
+            self.airway.net.snap_to_targets();
+        }
     }
 
     /// Apply spoken-English v2 physics & micro-dynamics tuning overrides without allocating.

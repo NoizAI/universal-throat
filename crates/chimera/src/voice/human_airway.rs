@@ -6,7 +6,7 @@
 
 use crate::airway::network::{AirwayNetwork, Area, NoiseSpec, PortSpec, Tube, TubeSpec};
 use crate::anatomy::human::{HumanArtic, HumanBody, HumanFrame, HumanVocalTract};
-use crate::math::{PI, cbrt, clamp, cos, exp, js_max, js_min, js_round, pow, smoothstep as smooth, sqrt};
+use crate::math::{PI, cbrt, clamp, cos, exp, js_max, js_min, js_round, lerp, pow, smoothstep as smooth, sqrt};
 use crate::physics::{C_SOUND, CM_H2O, RHO, WALL_CHEEK, WALL_NASAL, WALL_TRACHEA, WallParams};
 
 /// The teeth source's band tops out at f = St·u/δ, the jet's speed and eddy size where it meets the
@@ -237,6 +237,8 @@ pub struct HumanAirway {
     pub n_or: usize,
     pub ph_areas: Vec<f64>,
     pub or_areas: Vec<f64>,
+    ph_vol: Vec<f64>,
+    or_vol: Vec<f64>,
     pub ph_min: Vec<f64>,
     pub or_min: Vec<f64>,
     /// the frame of the last `apply` (None before the first)
@@ -254,6 +256,7 @@ pub struct HumanAirway {
     pub voice_noise_scale: f64,
     /// When false, `update_noise` does not read glottal state and does not scale.
     spoken_noise: bool,
+    jet_continuous: bool,
     /// Copied at control rate, before `apply`, and only while spoken English is on.
     glottal_voicing: f64,
     glottal_abduction: f64,
@@ -522,6 +525,8 @@ impl HumanAirway {
             n_or,
             ph_areas: vec![0.0; n_ph],
             or_areas: vec![0.0; n_or],
+            ph_vol: vec![0.0; n_ph],
+            or_vol: vec![0.0; n_or],
             ph_min: vec![0.0; n_ph],
             or_min: vec![0.0; n_or],
             frame: None,
@@ -536,6 +541,7 @@ impl HumanAirway {
             noise_gain: constructor_noise_gain(k),
             voice_noise_scale: 1.0,
             spoken_noise: false,
+            jet_continuous: false,
             glottal_voicing: 0.0,
             glottal_abduction: 0.0,
             spoken_pharynx_scale: 1.0,
@@ -1110,6 +1116,11 @@ impl HumanAirway {
         self.alv_boost_scale = if scale > 0.0 { clamp(scale, 0.25, 1.50) } else { 1.0 };
     }
 
+    pub fn set_jet_continuous(&mut self, on: bool) {
+        self.jet_continuous = on;
+        self.net.set_jet_continuous(on);
+    }
+
     /// Reset all speaker-profile airway multipliers to exact identity (1.0).
     /// Returns `true` if a profile had been active, `false` for a bit-identical no-op.
     pub fn reset_profile_scales(&mut self) -> bool {
@@ -1195,7 +1206,23 @@ impl HumanAirway {
         // compute into the frame kept from last time (its buffers are reused)
         let mut f = self.frame.take().unwrap_or_else(|| core::mem::take(&mut self.scratch_frame));
         self.tract.compute(a, &mut f);
-        let (ph_len, or_len) = self.tract.resample(a, &f, &mut self.ph_areas, &mut self.or_areas, Some(&mut self.ph_min), Some(&mut self.or_min));
+        let dual = self.net.dual_area_enabled();
+        let (ph_len, or_len) = if dual {
+            self.tract.resample_dual(
+                a, &f, &mut self.ph_areas, &mut self.or_areas,
+                Some(&mut self.ph_min), Some(&mut self.or_min), &mut self.ph_vol, &mut self.or_vol,
+            )
+        } else {
+            self.tract.resample(a, &f, &mut self.ph_areas, &mut self.or_areas, Some(&mut self.ph_min), Some(&mut self.or_min))
+        };
+        // A profile scales every sample in the section by the same factor,
+        // so it scales both means without a division at point closures.
+        let scale_section = |areas: &mut [f64], volumes: &mut [f64], i: usize, factor: f64| {
+            areas[i] *= factor;
+            if dual {
+                volumes[i] *= factor;
+            }
+        };
         if self.profile_pharynx_area_scale != 1.0
             || self.profile_oral_area_scale != 1.0
             || self.profile_oral_area_taper != 0.0
@@ -1211,7 +1238,7 @@ impl HumanAirway {
                     let w_epi = smooth(0.20, 0.42, i as f64 / d_ph);
                     let w_a = smooth(lo, hi, self.ph_areas[i]);
                     let w_m = smooth(lo, hi, self.ph_min[i]);
-                    self.ph_areas[i] *= 1.0 + dp * w_epi * w_a;
+                    scale_section(&mut self.ph_areas, &mut self.ph_vol, i, 1.0 + dp * w_epi * w_a);
                     self.ph_min[i] = js_min(self.ph_areas[i], self.ph_min[i] * (1.0 + dp * w_epi * w_m));
                 }
             }
@@ -1242,7 +1269,7 @@ impl HumanAirway {
                         let d = (s - 1.0) * or_gate;
                         let w_a = smooth(lo, hi, self.or_areas[i]);
                         let w_m = smooth(lo, hi, self.or_min[i]);
-                        self.or_areas[i] *= 1.0 + d * w_a;
+                        scale_section(&mut self.or_areas, &mut self.or_vol, i, 1.0 + d * w_a);
                         self.or_min[i] = js_min(self.or_areas[i], self.or_min[i] * (1.0 + d * w_m));
                     }
                 }
@@ -1265,7 +1292,7 @@ impl HumanAirway {
                     if log_s != 0.0 {
                         let w_a = smooth(lo, hi, self.ph_areas[i]);
                         let w_m = smooth(lo, hi, self.ph_min[i]);
-                        self.ph_areas[i] *= exp(log_s * w_a);
+                        scale_section(&mut self.ph_areas, &mut self.ph_vol, i, exp(log_s * w_a));
                         self.ph_min[i] = js_min(self.ph_areas[i], self.ph_min[i] * exp(log_s * w_m));
                     }
                 }
@@ -1279,7 +1306,7 @@ impl HumanAirway {
                         if log_s != 0.0 {
                             let w_a = smooth(lo, hi, self.or_areas[i]);
                             let w_m = smooth(lo, hi, self.or_min[i]);
-                            self.or_areas[i] *= exp(log_s * w_a);
+                            scale_section(&mut self.or_areas, &mut self.or_vol, i, exp(log_s * w_a));
                             self.or_min[i] = js_min(self.or_areas[i], self.or_min[i] * exp(log_s * w_m));
                         }
                     }
@@ -1315,7 +1342,7 @@ impl HumanAirway {
                         if log_s != 0.0 {
                             let w_a = smooth(lo, hi, self.ph_areas[i]);
                             let w_m = smooth(lo, hi, self.ph_min[i]);
-                            self.ph_areas[i] *= exp(log_s * w_a);
+                            scale_section(&mut self.ph_areas, &mut self.ph_vol, i, exp(log_s * w_a));
                             self.ph_min[i] = js_min(self.ph_areas[i], self.ph_min[i] * exp(log_s * w_m));
                         }
                     }
@@ -1325,7 +1352,7 @@ impl HumanAirway {
                         if log_s != 0.0 {
                             let w_a = smooth(lo, hi, self.or_areas[i]);
                             let w_m = smooth(lo, hi, self.or_min[i]);
-                            self.or_areas[i] *= exp(log_s * w_a);
+                            scale_section(&mut self.or_areas, &mut self.or_vol, i, exp(log_s * w_a));
                             self.or_min[i] = js_min(self.or_areas[i], self.or_min[i] * exp(log_s * w_m));
                         }
                     }
@@ -1375,8 +1402,11 @@ impl HumanAirway {
             let lip_r = self.lip_open_rate * k2;
             // opening rate of section i at area A: the sections ahead of the teeth are the lips'
             let open_rate = |i: usize, lips_from: usize, area: f64| -> f64 { if i < lips_from { open_r } else { lip_r + (open_r - lip_r) * smooth(lo, 2.0 * lo, area) } };
-            let clamp_arr = |cur: &mut [f64], old: &[f64], mins: &mut [f64], old_mins: &[f64], lips_from: usize| {
+            let net = &self.net;
+            let clamp_arr = |cur: &mut [f64], old: &[f64], mins: &mut [f64], old_mins: &[f64],
+                             lips_from: usize, vol: &mut [f64], tube: Tube| {
                 for i in 0..cur.len() {
+                    let target = cur[i];
                     let d = cur[i] - old[i];
                     if d > 0.0 {
                         let lim = (open_rate(i, lips_from, old[i]) + gain * cur[i]) * dt;
@@ -1388,6 +1418,12 @@ impl HumanAirway {
                         if d < -lim {
                             cur[i] = old[i] - lim;
                         }
+                    }
+                    // Advance the arithmetic mean by the same fraction of the
+                    // requested motion. Reapply still sees the start-of-block V.
+                    if dual && cur[i] != target && d != 0.0 {
+                        let fraction = (cur[i] - old[i]) / d;
+                        vol[i] = lerp(net.node_vol_area(tube.node(i)), vol[i], fraction);
                     }
                     let dm = mins[i] - old_mins[i];
                     if dm > 0.0 {
@@ -1409,9 +1445,9 @@ impl HumanAirway {
                     }
                 }
             };
-            clamp_arr(&mut self.ph_areas, &base[0], &mut self.ph_min, &base[2], usize::MAX);
+            clamp_arr(&mut self.ph_areas, &base[0], &mut self.ph_min, &base[2], usize::MAX, &mut self.ph_vol, self.pharynx);
             let lips_from = (self.or_areas.len() as f64 * (1.0 - (f.lip_s - f.teeth_s) / or_len)) as usize;
-            clamp_arr(&mut self.or_areas, &base[1], &mut self.or_min, &base[3], lips_from);
+            clamp_arr(&mut self.or_areas, &base[1], &mut self.or_min, &base[3], lips_from, &mut self.or_vol, self.oral);
         }
         // A pose past the expected extremes (the tongue pressed into the floor of the mouth moves
         // the pharynx/oral split forward: issue #50, a 5.3 cm oral tube) made sections shorter than
@@ -1427,6 +1463,14 @@ impl HumanAirway {
         let or_sim = js_max(or_raw, self.n_or as f64 * self.dx_stable);
         self.net.set_tube_targets(self.pharynx, &self.ph_areas, Some(ph_sim), Some(&self.ph_min));
         self.net.set_tube_targets(self.oral, &self.or_areas, Some(or_sim), Some(&self.or_min));
+        if dual {
+            for i in 0..self.n_ph {
+                self.net.set_node_vol_area(self.pharynx.node(i), self.ph_vol[i]);
+            }
+            for i in 0..self.n_or {
+                self.net.set_node_vol_area(self.oral.node(i), self.or_vol[i]);
+            }
+        }
         let vp = if self.nasal_enabled {
             if self.nasal_coupling == 1.0 { f.velum_port } else { f.velum_port * self.nasal_coupling }
         } else {
@@ -1659,7 +1703,11 @@ impl HumanAirway {
                 } else {
                     0.0
                 };
-                let burst_gain = 1.0 + SPOKEN_PTK_BURST * burst_w;
+                let burst_gain = if self.jet_continuous {
+                    1.0 + 0.55 * SPOKEN_PTK_BURST * burst_w
+                } else {
+                    1.0 + SPOKEN_PTK_BURST * burst_w
+                };
                 if burst_w > 0.0 && lp < 4200.0 {
                     lp = js_min(4200.0, lp + 1600.0 * burst_w);
                     hp = js_max(hp, 550.0 * burst_w + hp * (1.0 - burst_w));
@@ -1676,9 +1724,28 @@ impl HumanAirway {
                 } else {
                     fwd
                 };
-                let alv_s = self.spoken_noise && self.body.open_phase >= 0.065 && behind > 1.45 && behind < 2.10 && min_a < 0.25 * k2 && labiodental < 0.3 && lateral < 0.2;
+                // A jet leaving its channel at the teeth or through a side channel
+                // does not strike the incisors. Keep the dental /θ/ release out of /s/.
+                let w_dist = smooth(1.42, 1.58, behind) * (1.0 - smooth(2.6, 4.0, behind));
+                let w_jet = 1.0 - smooth(0.2 * k2, 0.5 * k2, min_a);
+                let w_lat = 1.0 - smooth(0.15, 0.6, lateral);
+                let wt = w_dist * w_jet * w_lat;
+                let w_alv = if self.jet_continuous {
+                    smooth(0.055, 0.080, self.body.open_phase)
+                        * smooth(1.40, 1.56, behind) * (1.0 - smooth(1.98, 2.22, behind))
+                        * (1.0 - smooth(0.18 * k2, 0.30 * k2, min_a))
+                        * (1.0 - smooth(0.12, 0.32, labiodental))
+                        * (1.0 - smooth(0.08, 0.25, lateral))
+                        * smooth(0.35, 0.58, wt)
+                } else {
+                    0.0
+                };
+                let alv_s = !self.jet_continuous && self.spoken_noise && self.body.open_phase >= 0.065
+                    && behind > 1.45 && behind < 2.10 && min_a < 0.25 * k2 && labiodental < 0.3 && lateral < 0.2;
                 let mut cgain = g.constriction * w_area * w_lat_c * comp * self_comp * burst_gain;
-                if alv_s {
+                if self.jet_continuous {
+                    cgain *= 1.0 - 0.80 * w_alv;
+                } else if alv_s {
                     // Female alveolar /s/ has a short sub-dental front cavity: trim low 0.35-2.6 kHz
                     // constriction rumble so /s/ does not shift down into postalveolar /ʃ/ ("shtunned").
                     cgain *= 0.20;
@@ -1687,15 +1754,6 @@ impl HumanAirway {
                     cgain *= noise_vs;
                 }
                 list.push(NoiseSpec::new(src as usize, inject as usize, bwd as usize, cgain).band(lp, hp));
-                // a jet that leaves its channel at the teeth doesn't strike them. /θ/ stays inside
-                // 1.4 body-cm of them, its release included (to 1.38); /s/ stays beyond 1.6 (the
-                // female's, the closer one). The old ramp from 1.0 caught /θ/'s release and gave it
-                // /s/'s hiss (hill-climb log, experiments 30 and 42)
-                let w_dist = smooth(1.42, 1.58, behind) * (1.0 - smooth(2.6, 4.0, behind));
-                let w_jet = 1.0 - smooth(0.2 * k2, 0.5 * k2, min_a);
-                // nor does it strike the incisors.
-                let w_lat = 1.0 - smooth(0.15, 0.6, lateral);
-                let wt = w_dist * w_jet * w_lat;
                 if wt > 1e-3 {
                     let base_teeth = js_max(0.0, js_round((f.teeth_s - self.ph_len) / dx_or));
                     // For female alveolar /s/, place the obstacle dipole on the outermost oral branch
@@ -1721,7 +1779,11 @@ impl HumanAirway {
                         let mut top = TEETH_STROUHAL * (v_jet * d_jet / (eddy * eddy));
                         let mut hp_teeth = TEETH_HIGHPASS_HZ;
                         let mut alv_boost = 1.0;
-                        if self.spoken_noise {
+                        if self.jet_continuous {
+                            top = lerp(js_min(top, 10800.0), js_min(top * 1.35, 11400.0), w_alv);
+                            hp_teeth = lerp(TEETH_HIGHPASS_HZ, 3400.0, w_alv);
+                            alv_boost = lerp(1.0, 1.65 * self.alv_boost_scale, w_alv);
+                        } else if self.spoken_noise {
                             // Finite incisor-edge vortex scale caps sibilant turbulence near ~10.8 kHz
                             // (13.8 kHz for crisp female alveolar /s/, whose short ~0.95 cm front cavity high-passes ~5.6 kHz).
                             if alv_s && wt > 0.45 {
@@ -1746,7 +1808,15 @@ impl HumanAirway {
                         } else {
                             (top * self.profile_sibilant_band_scale, hp_teeth * self.profile_sibilant_band_scale)
                         };
-                        list.push(NoiseSpec::new(src as usize, tb as usize, bwd as usize, tgain).band(top_s, hp_s));
+                        // Independent obstacle dipoles share squared gain. At the
+                        // last branch both positions coincide, so keep one full jet.
+                        let tb1 = if w_alv > 1e-4 { to_branch((teeth_i + 1).min(n_tot - 2)) } else { -1 };
+                        if tb1 >= 0 && tb1 != tb {
+                            list.push(NoiseSpec::new(src as usize, tb as usize, bwd as usize, tgain * sqrt(1.0 - w_alv)).band(top_s, hp_s));
+                            list.push(NoiseSpec::new(src as usize, tb1 as usize, bwd as usize, tgain * sqrt(w_alv)).band(top_s, hp_s));
+                        } else {
+                            list.push(NoiseSpec::new(src as usize, tb as usize, bwd as usize, tgain).band(top_s, hp_s));
+                        }
                     }
                 }
             }
@@ -1762,6 +1832,38 @@ mod slit_tests {
 
     /// The old constriction band, exactly: lowpass, highpass, gain compensation.
     const OLD: (f64, f64, f64) = (2600.0, 350.0, 1.0);
+
+    #[test]
+    fn continuous_teeth_split_preserves_squared_gain() {
+        let mut airway = HumanAirway::new(96_000.0, crate::anatomy::human::BODY_FEMALE);
+        airway.set_spoken_noise(true);
+        airway.set_jet_continuous(true);
+        airway.ph_min.fill(1.0);
+        let dx = airway.or_len / airway.n_or as f64;
+        let mut gains = [0.0; 2];
+        for (i, place) in [3, airway.n_or - 5].into_iter().enumerate() {
+            airway.or_min.fill(1.0);
+            airway.or_min[place] = 0.08;
+            let src = airway.oral.branch(place);
+            airway.net.branch_area[src] = 0.08;
+            airway.net.u[src] = 250.0;
+            let frame = HumanFrame {
+                // Halfway down the alveolar weight's posterior ramp.
+                teeth_s: airway.ph_len + (place as f64 + 0.5) * dx + 2.10 * airway.body.scale,
+                ..Default::default()
+            };
+            airway.update_noise(&frame, 0.0, 0.0);
+            let teeth = &airway.net.noise_sources()[2..];
+            assert_eq!(teeth.len(), 2 - i);
+            assert!((teeth[0].highpass_hz - 2300.0).abs() < 1e-8);
+            if i == 0 {
+                assert_eq!(teeth[0].fwd + 1, teeth[1].fwd);
+                assert!((teeth[0].gain - teeth[1].gain).abs() < 1e-15);
+            }
+            gains[i] = teeth.iter().map(|s| s.gain * s.gain).sum::<f64>();
+        }
+        assert!(gains[0] > 0.0 && (gains[0] - gains[1]).abs() < 1e-10 * gains[0]);
+    }
 
     #[test]
     fn dental_slit_opens_above_the_lips_and_the_sibilants() {

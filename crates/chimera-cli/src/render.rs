@@ -450,8 +450,13 @@ const READING_RATE: f64 = 1.06;
 /// and `teethRadExp` are not fields: applying them again would scale the noise a second time.
 const PLAN_STYLE: [&str; 18] = ["rate", "accent", "vowelSpace", "overlap", "vot", "vowelBack", "durScale", "articSpeed", "phoneLen", "phoneShift", "phoneOverlap", "vowelFinal", "vowelUnstressed", "vowelCoda", "zOpenDelay", "vOpenDelay", "sSonorantHold", "wAfterSLate"];
 const VOICE_STYLE: [&str; 13] = ["f0Scale", "pressure", "tension", "breathiness", "brightness", "roughness", "noiseGlottis", "noiseConstriction", "noiseTeeth", "loss", "epilarynx", "teethScaleK", "glottisScaleK"];
-const V6_STYLE: [&str; 5] = ["glottisV6", "v6Perturb", "v6SliceAsym", "v6OqCap", "v6AspDiss"];
+const V6_SWITCHES: [&str; 4] = ["glottisV6", "v6DualArea", "v6JetContinuous", "v6RadAlign"];
+const V6_STYLE: [&str; 4] = ["v6Perturb", "v6SliceAsym", "v6OqCap", "v6AspDiss"];
 const AIRWAY_NOW: [&str; 4] = ["noiseScaleK", "noLatTeeth", "noLatConstr", "teethRadExp"];
+
+fn v6_physics(t: SpokenV2Tuning) -> bool {
+    t.glottis_v6 > 0.5 || t.p2_enabled()
+}
 
 fn style_env() -> Result<serde_json::Map<String, serde_json::Value>, String> {
     let Ok(style) = std::env::var("CHIMERA_SPEECH_STYLE") else { return Ok(Default::default()) };
@@ -461,7 +466,8 @@ fn style_env() -> Result<serde_json::Map<String, serde_json::Value>, String> {
         return Err(format!("CHIMERA_SPEECH_STYLE: {k} is the airway now"));
     }
     if let Some(k) = over.keys().find(|k| {
-        !PLAN_STYLE.contains(&k.as_str()) && !VOICE_STYLE.contains(&k.as_str()) && !V6_STYLE.contains(&k.as_str())
+        !PLAN_STYLE.contains(&k.as_str()) && !VOICE_STYLE.contains(&k.as_str())
+            && !V6_SWITCHES.contains(&k.as_str()) && !V6_STYLE.contains(&k.as_str())
     }) {
         return Err(format!("CHIMERA_SPEECH_STYLE: unknown field {k}"));
     }
@@ -526,18 +532,24 @@ fn voice_style(
         voice.airway.apply(&x, 0.0);
         voice.airway.net.snap_to_targets();
     }
-    // The evaluation harness selects v2_male/v2_female and sends the selected object as v2.
-    // Read the same camelCase fields from the CLI speech style when no job override is present.
-    let tuning = if let Some(v) = job_v2.filter(|v| !v.is_null()) {
-        Some(SpokenV2Tuning::deserialize(v).map_err(|e| format!("v2: {e}"))?)
-    } else if over.contains_key("glottisV6") {
-        let t: SpokenV2Tuning = serde_json::from_value(serde_json::Value::Object(over))
-            .map_err(|e| format!("CHIMERA_SPEECH_STYLE: {e}"))?;
-        (t.glottis_v6 > 0.5).then_some(t)
-    } else {
-        None
-    };
-    Ok((f0, tuning))
+    Ok((f0, v2_style(over, job_v2)?))
+}
+
+// The harness supplies v2_male/v2_female as v2. CLI style is used only in
+// the absence of a job override, and disabled switches leave the voice alone.
+fn v2_style(
+    over: serde_json::Map<String, serde_json::Value>,
+    job_v2: Option<&serde_json::Value>,
+) -> Result<Option<SpokenV2Tuning>, String> {
+    if let Some(v) = job_v2.filter(|v| !v.is_null()) {
+        return SpokenV2Tuning::deserialize(v).map(Some).map_err(|e| format!("v2: {e}"));
+    }
+    if !V6_SWITCHES.iter().any(|&key| over.contains_key(key)) {
+        return Ok(None);
+    }
+    let t: SpokenV2Tuning = serde_json::from_value(serde_json::Value::Object(over))
+        .map_err(|e| format!("CHIMERA_SPEECH_STYLE: {e}"))?;
+    Ok(v6_physics(t).then_some(t))
 }
 
 /// The f0 `render text` speaks at in each body.
@@ -735,7 +747,7 @@ fn say_phrases_with_profile_and_conformer(
     voice.set_spoken_english(spoken_voice);
     let (f0, tuning) = voice_style(&mut voice, base_f0, spoken_voice, job.and_then(|j| j.get("v2")))?;
     let disable_cavity = job.and_then(|j| j.get("disable_cavity")).and_then(|v| v.as_bool()).unwrap_or(false);
-    let use_cavity = english_speech && spoken_voice && !disable_cavity && !tuning.is_some_and(|t| t.glottis_v6 > 0.5);
+    let use_cavity = english_speech && spoken_voice && !disable_cavity && !tuning.is_some_and(v6_physics);
     if use_cavity {
         voice.set_cavity_weights(conformer.and_then(|c| c.cavity()));
     }
@@ -1631,7 +1643,7 @@ pub fn daemon(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                                 let use_cavity = (cached.english_speech || enable_cavity || cjk_ready)
                                     && spoken_voice
                                     && !disable_cavity
-                                    && !job_v2.is_some_and(|t| t.glottis_v6 > 0.5)
+                                    && !job_v2.is_some_and(v6_physics)
                                     && (job_cavity_lang == 0 || cjk_ready);
                                 if use_cavity {
                                     voice.set_cavity_lang(job_cavity_lang);
@@ -2705,6 +2717,23 @@ pub fn vowels(ctx: &Ctx, a: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn p2_cli_and_daemon_select_physics_independently() {
+        for key in ["v6DualArea", "v6JetContinuous", "v6RadAlign"] {
+            let mut style = serde_json::Map::new();
+            style.insert(key.to_string(), serde_json::json!(1.0));
+            let cli = v2_style(style.clone(), None).unwrap();
+            let job = serde_json::Value::Object(style.clone());
+            let daemon = v2_style(Default::default(), Some(&job)).unwrap();
+            assert_eq!(cli, daemon);
+            assert!(cli.is_some_and(v6_physics));
+            let off = serde_json::json!({});
+            assert!(!v2_style(style.clone(), Some(&off)).unwrap().is_some_and(v6_physics));
+            style.insert(key.to_string(), serde_json::json!(0.5));
+            assert!(v2_style(style, None).unwrap().is_none());
+        }
+    }
 
     #[test]
     fn a_demo_song_whose_words_read_as_nothing_is_an_error_naming_it() {

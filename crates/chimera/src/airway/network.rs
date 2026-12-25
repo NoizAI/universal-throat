@@ -236,8 +236,37 @@ pub struct NoiseSource {
     vortex_env: f64,
     /// Latched jet flow direction sign (+1 fwd, -1 bwd) when jet_vortex is active.
     vortex_dir: f64,
+    /// Separation energy still available to this dipole (erg).
+    energy_res: f64,
     /// last amplitude (telemetry)
     pub level: f64,
+}
+
+impl NoiseSource {
+    /// The pressure squared divided by the duct impedance is power in erg/s.
+    /// Budget for the full envelope, including any larger filtered sample.
+    #[inline]
+    fn limit_jet(&mut self, amp: f64, filt: f64, a: f64, p_sep: f64, dt: f64) -> f64 {
+        let p_avail = 0.08 * p_sep;
+        let p_decay = self.energy_res / 0.0025;
+        let budget = js_max(0.0, self.energy_res + dt * (p_avail - p_decay));
+        let z_ref = js_max(1.0, RHO * C_SOUND / js_max(a, 1e-2));
+        let peak = js_max(1.0, filt.abs());
+        let request = amp * peak;
+        let req_pow = request * request / z_ref;
+        // An overflowing cubic loss or squared request cannot fund a jet.
+        // Never carry non-finite energy over to a later, valid sample.
+        if !budget.is_finite() || !req_pow.is_finite() {
+            self.energy_res = if budget.is_finite() { budget } else { 0.0 };
+            return 0.0;
+        }
+        let scale = js_min(1.0, sqrt((budget / dt) / js_max(req_pow, 1e-18)));
+        let amp_eff = amp * scale;
+        let pressure = amp_eff * peak;
+        let p_inj = pressure * pressure / z_ref;
+        self.energy_res = js_max(0.0, budget - p_inj * dt);
+        amp_eff
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -260,6 +289,17 @@ pub struct AirwayNetwork {
     pub area: Vec<f64>,
     area_target: Vec<f64>,
     area_step: Vec<f64>,
+    /// Keep series inertance on the harmonic area. Only compliance, wall
+    /// surface and the moving boundary use the arithmetic area.
+    dual_area: bool,
+    vol_area: Vec<f64>,
+    vol_area_target: Vec<f64>,
+    vol_area_step: Vec<f64>,
+    node_raw_inj: Vec<f64>,
+    /// Signed displaced volume (cm³) awaiting an open path.
+    trapped_vol: Vec<f64>,
+    /// (donor node, flow per open neighbour), at most one entry per node.
+    spill_donors: Vec<(usize, f64)>,
     /// current minimum (sub-section) area per node: drives kinetic losses and Reynolds numbers
     pub amin: Vec<f64>,
     amin_target: Vec<f64>,
@@ -356,6 +396,8 @@ pub struct AirwayNetwork {
     port_extra_r: Vec<f64>,
     /// branch "effective" area used for telemetry and Reynolds numbers
     pub branch_area: Vec<f64>,
+    /// Directional loss coefficient from the solve that produced `u`.
+    branch_k_sep: Vec<f64>,
 
     // --- radiation ---
     rad_nodes: Vec<usize>,
@@ -364,6 +406,8 @@ pub struct AirwayNetwork {
     /// radiated volume velocity of each radiator (telemetry)
     pub rad_u: Vec<f64>,
     rad_prev_total: f64,
+    rad_align: bool,
+    rad_closed_decay: f64,
     /// Radiator index whose aperture is scaled in the Flanagan load (-1 = geometric).
     lip_rad: i32,
     /// Area scale of that aperture inside L and R only (1 = section area).
@@ -402,6 +446,7 @@ pub struct AirwayNetwork {
     visc_hi_u: Vec<f64>,
     // --- P1-C power-bounded unsteady jet/burst vortex state (0 = off, bit-identical) ---
     jet_vortex: f64,
+    jet_continuous: bool,
     sheen_vortex_env: f64,
     jet_att_coef: f64,
     jet_rel_coef: f64,
@@ -522,6 +567,13 @@ impl AirwayNetwork {
             area: Vec::new(),
             area_target: Vec::new(),
             area_step: Vec::new(),
+            dual_area: false,
+            vol_area: Vec::new(),
+            vol_area_target: Vec::new(),
+            vol_area_step: Vec::new(),
+            node_raw_inj: Vec::new(),
+            trapped_vol: Vec::new(),
+            spill_donors: Vec::new(),
             amin: Vec::new(),
             amin_target: Vec::new(),
             amin_step: Vec::new(),
@@ -592,11 +644,14 @@ impl AirwayNetwork {
             port_half: Vec::new(),
             port_extra_r: Vec::new(),
             branch_area: Vec::new(),
+            branch_k_sep: Vec::new(),
             rad_nodes: Vec::new(),
             rad_ul: Vec::new(),
             rad_l_prev: Vec::new(),
             rad_u: Vec::new(),
             rad_prev_total: 0.0,
+            rad_align: false,
+            rad_closed_decay: exp(-1.0 / (0.00208 * fs)),
             lip_rad: -1,
             lip_rad_scale: 1.0,
             lip_rad_baffle: 1.0,
@@ -619,6 +674,7 @@ impl AirwayNetwork {
             visc_hi_alpha: 0.0,
             visc_hi_u: Vec::new(),
             jet_vortex: 0.0,
+            jet_continuous: false,
             sheen_vortex_env: 0.0,
             jet_att_coef: 1.0 - exp(-1.0 / (0.00035 * fs)),
             jet_rel_coef: 1.0 - exp(-1.0 / (0.0014 * fs)),
@@ -792,6 +848,48 @@ impl AirwayNetwork {
         self.sheen_gain
     }
 
+    pub fn dual_area_enabled(&self) -> bool {
+        self.dual_area
+    }
+
+    pub fn set_dual_area(&mut self, on: bool) {
+        if self.dual_area != on {
+            self.dual_area = on;
+            self.sync_volume_geometry(true);
+        }
+    }
+
+    // Rebase both V and its area together so the switch itself displaces no air.
+    fn sync_volume_geometry(&mut self, rebase: bool) {
+        self.vol_area.copy_from_slice(&self.area);
+        self.vol_area_target.copy_from_slice(&self.area_target);
+        self.vol_area_step.copy_from_slice(&self.area_step);
+        self.node_raw_inj.fill(0.0);
+        self.trapped_vol.fill(0.0);
+        if rebase {
+            for k in 0..self.vol.len() {
+                self.vol[k] = js_max(self.area[k], self.min_node_area) * self.dx[k];
+            }
+            self.geom_dirty.fill(1);
+        }
+    }
+
+    pub fn set_jet_continuous(&mut self, on: bool) {
+        if self.jet_continuous != on {
+            self.jet_continuous = on;
+            for s in &mut self.noise {
+                s.energy_res = 0.0;
+            }
+            if !self.dual_area {
+                self.branch_k_sep.fill(0.0);
+            }
+        }
+    }
+
+    pub fn set_rad_align(&mut self, on: bool) {
+        self.rad_align = on;
+    }
+
     pub fn add_tube(&mut self, spec: TubeSpec) -> Tube {
         assert!(!self.finalized, "network finalized");
         let t = Tube { index: self.tubes.len(), n: spec.n, first: self.n_nodes, branch_base: self.b_a.len() };
@@ -859,6 +957,12 @@ impl AirwayNetwork {
         self.area = zf(n);
         self.area_target = zf(n);
         self.area_step = zf(n);
+        self.vol_area = zf(n);
+        self.vol_area_target = zf(n);
+        self.vol_area_step = zf(n);
+        self.node_raw_inj = zf(n);
+        self.trapped_vol = zf(n);
+        self.spill_donors = vec![(0, 0.0); n];
         self.amin = zf(n);
         self.amin_target = zf(n);
         self.amin_step = zf(n);
@@ -900,6 +1004,8 @@ impl AirwayNetwork {
                 };
                 self.area[k] = a;
                 self.area_target[k] = a;
+                self.vol_area[k] = a;
+                self.vol_area_target[k] = a;
                 self.amin[k] = a;
                 self.amin_target[k] = a;
                 self.dx[k] = dx;
@@ -972,6 +1078,7 @@ impl AirwayNetwork {
         self.port_half = vec![false; b];
         self.port_extra_r = zf(b);
         self.branch_area = zf(b);
+        self.branch_k_sep = zf(b);
         for j in 0..b {
             if let Some(s) = self.port_specs[j] {
                 self.port_area[j] = s.area;
@@ -1447,6 +1554,30 @@ impl AirwayNetwork {
         }
     }
 
+    #[inline]
+    fn wall_radiated(&mut self, flow: f64) -> f64 {
+        if self.wall_rad_hp_alpha > 0.0 {
+            self.wall_rad_hp_lp += self.wall_rad_hp_alpha * (flow - self.wall_rad_hp_lp);
+            flow - self.wall_rad_hp_lp
+        } else {
+            flow
+        }
+    }
+
+    /// Wall velocity lives at n+½. Interpolate to n+1 using the next
+    /// half-step implied by the updated pressure, without advancing the wall.
+    fn wall_flow_at_endpoint(&self) -> f64 {
+        let mut flow = 0.0;
+        for &k in &self.wall_nodes {
+            if self.wall_rad[k] != 0.0 {
+                let v = self.wall_v[k];
+                let next = (self.wall_num_v[k] * v + self.p[k] - self.wall_k[k] * self.wall_y[k]) / self.wall_den[k];
+                flow += self.wall_surface[k] * (0.5 * (v + next)) * self.wall_rad[k];
+            }
+        }
+        flow
+    }
+
     /// Replace the yielding-wall mass, resistance and stiffness of one tube.
     ///
     /// Nodes built rigid stay rigid. Displacement and velocity are left as they are, so a live
@@ -1534,6 +1665,9 @@ impl AirwayNetwork {
         for i in 0..t.n {
             let a = js_max(0.0, areas[i]);
             self.area_target[t.node(i)] = a;
+            if self.dual_area {
+                self.vol_area_target[t.node(i)] = a;
+            }
             self.amin_target[t.node(i)] = match min_areas {
                 Some(m) => js_max(0.0, js_min(a, m[i])),
                 None => a,
@@ -1560,6 +1694,18 @@ impl AirwayNetwork {
     pub fn set_node_area_target(&mut self, node: usize, area: f64) {
         self.area_target[node] = js_max(0.0, area);
         self.amin_target[node] = self.area_target[node];
+        if self.dual_area {
+            self.vol_area_target[node] = self.area_target[node];
+        }
+    }
+
+    /// Override the single-area default after setting a tube or node target.
+    pub fn set_node_vol_area(&mut self, node: usize, area: f64) {
+        self.vol_area_target[node] = js_max(0.0, area);
+    }
+
+    pub(crate) fn node_vol_area(&self, node: usize) -> f64 {
+        self.vol_area[node]
     }
 
     pub fn set_port_target(&mut self, branch: usize, area: f64) {
@@ -1605,7 +1751,9 @@ impl AirwayNetwork {
             self.area[k] = self.area_target[k];
             self.amin[k] = self.amin_target[k];
             self.dx[k] = self.dx_target[k];
-            self.vol[k] = js_max(self.area[k], self.min_node_area) * self.dx[k];
+            self.vol_area[k] = if self.dual_area { self.vol_area_target[k] } else { self.area[k] };
+            self.vol_area_step[k] = 0.0;
+            self.vol[k] = js_max(self.vol_area[k], self.min_node_area) * self.dx[k];
             self.inv_a[k] = 1.0 / js_max(self.area[k], 1e-6);
             self.area_step[k] = 0.0;
             self.amin_step[k] = 0.0;
@@ -1626,6 +1774,9 @@ impl AirwayNetwork {
         let mut max_p = 0.0;
         for k in 0..self.n_nodes {
             self.area_step[k] = (self.area_target[k] - self.area[k]) * inv;
+            if self.dual_area {
+                self.vol_area_step[k] = (self.vol_area_target[k] - self.vol_area[k]) * inv;
+            }
             self.amin_step[k] = (self.amin_target[k] - self.amin[k]) * inv;
             self.dx_step[k] = (self.dx_target[k] - self.dx[k]) * inv;
             if !self.fixed[k] {
@@ -1655,10 +1806,17 @@ impl AirwayNetwork {
 
     /// How many of the states `flush_tiny` looks after are denormal (for tests: none should be).
     pub fn denormal_states(&self) -> usize {
-        let per_node = [&self.p, &self.wall_v, &self.wall_y, &self.vol_src1, &self.vol_src2, &self.th_p, &self.th2_p, &self.muc_y, &self.muc_v];
-        let per_branch = [&self.u, &self.mom, &self.visc_hi_u, &self.rad_ul, &self.rad_u];
+        let per_node = [
+            &self.p, &self.wall_v, &self.wall_y, &self.vol_src1, &self.vol_src2,
+            &self.th_p, &self.th2_p, &self.muc_y, &self.muc_v, &self.vol_area,
+            &self.vol_area_target, &self.vol_area_step, &self.node_raw_inj, &self.trapped_vol,
+        ];
+        let per_branch = [&self.u, &self.mom, &self.visc_hi_u, &self.rad_ul, &self.rad_u, &self.branch_k_sep];
         let arrays = per_node.iter().chain(per_branch.iter()).map(|a| a.iter().filter(|x| is_denormal(**x)).count()).sum::<usize>();
-        let noise = self.noise.iter().map(|s| [s.hp, s.lp1, s.lp2, s.lp3, s.lp4, s.vortex_env, s.level].iter().filter(|x| is_denormal(**x)).count()).sum::<usize>();
+        let noise = self.noise.iter().map(|s| {
+            [s.hp, s.lp1, s.lp2, s.lp3, s.lp4, s.vortex_env, s.energy_res, s.level]
+                .iter().filter(|x| is_denormal(**x)).count()
+        }).sum::<usize>();
         let sheen = [
             self.sheen_hp, self.sheen_lp1, self.sheen_lp2, self.sheen_lp3, self.sheen_lp4,
             self.sheen_vortex_env, self.asp_diss_env, self.asp_hp, self.asp_lp1, self.asp_lp2,
@@ -1688,6 +1846,13 @@ impl AirwayNetwork {
             tiny(&mut self.wall_y[k]);
             tiny(&mut self.vol_src1[k]);
             tiny(&mut self.vol_src2[k]);
+            if self.dual_area {
+                tiny(&mut self.vol_area[k]);
+                tiny(&mut self.vol_area_target[k]);
+                tiny(&mut self.vol_area_step[k]);
+                tiny(&mut self.node_raw_inj[k]);
+                tiny(&mut self.trapped_vol[k]);
+            }
             tiny(&mut self.th_p[k]);
             tiny(&mut self.th2_p[k]);
             tiny(&mut self.muc_y[k]);
@@ -1701,6 +1866,7 @@ impl AirwayNetwork {
             tiny(&mut self.u[j]);
             tiny(&mut self.mom[j]);
             tiny(&mut self.visc_hi_u[j]);
+            tiny(&mut self.branch_k_sep[j]);
         }
         for r in 0..self.rad_ul.len() {
             tiny(&mut self.rad_ul[r]);
@@ -1714,6 +1880,7 @@ impl AirwayNetwork {
             tiny(&mut s.lp3);
             tiny(&mut s.lp4);
             tiny(&mut s.vortex_env);
+            tiny(&mut s.energy_res);
             tiny(&mut s.level);
         }
         tiny(&mut self.sheen_hp);
@@ -1730,12 +1897,35 @@ impl AirwayNetwork {
         tiny(&mut self.nose_lp);
     }
 
+    /// Consume each old jet at most once. Do not let an earlier moving jet take
+    /// the exact match of a later stationary one (e.g. the two incisor sites).
+    fn take_jet_state(&mut self, s: &NoiseSpec, pending: &[NoiseSpec]) -> Option<NoiseSource> {
+        let same_band = |old: &NoiseSource, new: &NoiseSpec| {
+            (old.highpass_hz >= 3000.0) == (new.highpass_hz >= 3000.0)
+        };
+        let exact = |old: &NoiseSource, new: &NoiseSpec| {
+            old.src == new.src && old.fwd == new.fwd && same_band(old, new)
+        };
+        let index = self.noise.iter().position(|old| exact(old, s)).or_else(|| {
+            self.noise.iter().position(|old| {
+                same_band(old, s)
+                    && (old.fwd == s.fwd || (old.src.abs_diff(s.src) <= 1 && old.fwd.abs_diff(s.fwd) <= 1))
+                    && !pending.iter().any(|new| exact(old, new))
+            })
+        })?;
+        Some(self.noise.swap_remove(index))
+    }
+
     /// Replace the set of turbulence noise sources (called at control rate). Filter states of
     /// sources whose (src, fwd) pair persists are kept, to avoid clicks.
     pub fn set_noise_sources(&mut self, list: &[NoiseSpec]) {
         self.noise_next.clear();
-        for s in list {
-            let prev = self.noise.iter().find(|o| o.src == s.src && o.fwd == s.fwd);
+        for (i, s) in list.iter().enumerate() {
+            let prev = if self.jet_continuous {
+                self.take_jet_state(s, &list[i + 1..])
+            } else {
+                self.noise.iter().find(|o| o.src == s.src && o.fwd == s.fwd).copied()
+            };
             self.noise_next.push(NoiseSource {
                 src: s.src,
                 fwd: s.fwd,
@@ -1753,6 +1943,7 @@ impl AirwayNetwork {
                 hp_coef: exp((-2.0 * PI * s.highpass_hz) / self.fs),
                 vortex_env: prev.map_or(0.0, |p| p.vortex_env),
                 vortex_dir: prev.map_or(1.0, |p| p.vortex_dir),
+                energy_res: prev.map_or(0.0, |p| p.energy_res),
                 level: 0.0,
             });
         }
@@ -1780,12 +1971,110 @@ impl AirwayNetwork {
         self.asp_diss_env = 0.0;
         for s in self.noise.iter_mut() {
             s.vortex_env = 0.0;
+            s.energy_res = 0.0;
         }
-        self.rad_ul.fill(0.0);
+        // The aperture's exterior flow can still be relaxing after the
+        // interior is silent. Keep the physical tail across block boundaries.
+        if !self.rad_align {
+            self.rad_ul.fill(0.0);
+        }
     }
 
     pub fn noise_sources(&self) -> &[NoiseSource] {
         &self.noise
+    }
+
+    /// Pass 1. Finish every ramp before consulting any neighbouring passage.
+    fn advance_dual_geometry(&mut self) {
+        for k in 0..self.n_nodes {
+            let da = self.area_step[k];
+            let dam = self.amin_step[k];
+            let dv = self.vol_area_step[k];
+            let ddx = self.dx_step[k];
+            if da != 0.0 || dam != 0.0 || dv != 0.0 || ddx != 0.0 || self.geom_dirty[k] != 0 {
+                self.geom_dirty[k] = 0;
+                self.node_changed[k] = 1;
+                let a = js_max(0.0, self.area[k] + da);
+                let am = js_min(a, js_max(0.0, self.amin[k] + dam));
+                let d = self.dx[k] + ddx;
+                self.area[k] = a;
+                self.amin[k] = am;
+                self.dx[k] = d;
+                let ia = 1.0 / js_max(a, 1e-6);
+                let sa = sqrt(a);
+                self.inv_a[k] = ia;
+                self.inv_amin[k] = 1.0 / js_max(am, 1e-6);
+                self.sqrt_a[k] = sa;
+                self.half_l[k] = d * ia;
+                self.half_r[k] = self.wall_perim[k] * d * sa * ia * ia * self.visc_f[k];
+
+                self.vol_area[k] = js_max(0.0, self.vol_area[k] + dv);
+                let va = js_max(self.vol_area[k], self.min_node_area);
+                let v = va * d;
+                self.wall_surface[k] = self.wall_perim[k] * sqrt(va) * d;
+                self.node_c[k] = v / RHO_C2;
+                self.node_t_over_c[k] = self.t / self.node_c[k];
+                self.node_raw_inj[k] = -(v - self.vol[k]) * self.inv_t * self.vol_scale[k];
+                self.vol[k] = v;
+            } else {
+                self.node_changed[k] = 0;
+                self.node_raw_inj[k] = 0.0;
+            }
+            self.inv_lsum[k] = 0.0;
+            self.flow_sum[k] = self.ext_flow[k];
+            self.ext_flow[k] = 0.0;
+        }
+    }
+
+    /// Pass 2. Split displaced flow on the final geometry. Compression stores
+    /// positive cm³, expansion negative. At unit gate, ΔV + Δtrapped + Σspill·dt = 0.
+    fn redistribute_dual_volume(&mut self) {
+        let sq = self.squeeze_area;
+        let release_frac = js_min(1.0, self.t / 0.0005);
+        let max_release = (0.5 * f64::MAX) * self.t;
+        let mut donors = 0;
+        for k in 0..self.n_nodes {
+            let raw = self.node_raw_inj[k];
+            let trapped = self.trapped_vol[k];
+            if raw == 0.0 && trapped == 0.0 {
+                continue;
+            }
+            let rel = clamp(trapped * release_frac, -max_release, max_release);
+            let ae = js_min(self.area[k], self.amin[k]);
+            if ae >= sq {
+                self.spill[k] = raw + rel * self.inv_t;
+                self.trapped_vol[k] -= rel;
+                continue;
+            }
+            let tt = ae / sq;
+            let keep = tt * tt * (3.0 - 2.0 * tt);
+            self.spill[k] = raw * keep;
+            let sp = raw * (1.0 - keep);
+            let mut open = 0;
+            for &m in &self.nbr_list[self.nbr_start[k]..self.nbr_start[k + 1]] {
+                if js_min(self.area[m], self.amin[m]) >= sq {
+                    open += 1;
+                }
+            }
+            if open == 0 {
+                self.trapped_vol[k] += sp * self.t;
+            } else {
+                self.trapped_vol[k] -= rel;
+                self.spill_donors[donors] = (k, (sp + rel * self.inv_t) / open as f64);
+                donors += 1;
+            }
+        }
+        // Even rounding at multi-donor junctions must be independent of node
+        // numbering. Sort just the active shares in place, without a heap buffer.
+        let shares = &mut self.spill_donors[..donors];
+        shares.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
+        for &(k, share) in shares.iter() {
+            for &m in &self.nbr_list[self.nbr_start[k]..self.nbr_start[k + 1]] {
+                if js_min(self.area[m], self.amin[m]) >= sq {
+                    self.spill[m] += share;
+                }
+            }
+        }
     }
 
     // ---------------------------------------------------------------- per-sample step
@@ -1818,7 +2107,12 @@ impl AirwayNetwork {
                 self.refresh_volume_gate();
             }
         }
-        {
+        if self.dual_area {
+            self.advance_dual_geometry();
+            if vol_on {
+                self.redistribute_dual_volume();
+            }
+        } else {
             let area = &mut self.area[..n];
             let area_step = &self.area_step[..n];
             let amin = &mut self.amin[..n];
@@ -1958,6 +2252,10 @@ impl AirwayNetwork {
         let half_rho = 0.5 * RHO;
         let enable_energy_safe = self.energy_safe;
         let symmetric = self.symmetric_kinetic;
+        let track_separation = self.dual_area || self.jet_continuous;
+        if track_separation {
+            self.branch_k_sep.fill(0.0); // includes inactive and closed branches
+        }
         {
             let area = &self.area[..n];
             let amin = &self.amin[..n];
@@ -2124,6 +2422,9 @@ impl AirwayNetwork {
                     c / bq
                 };
                 u_arr[j] = u;
+                if track_separation {
+                    self.branch_k_sep[j] = if u >= 0.0 { kf } else { kb };
+                }
                 if series_vh {
                     visc_hi_u[j] += visc_hi_alpha * (u - visc_hi_u[j]);
                 }
@@ -2160,7 +2461,9 @@ impl AirwayNetwork {
                 let uw = wall_surface[k] * v;
                 wall_u[k] = uw;
                 flow_sum[k] -= uw;
-                wall_rad_sum += uw * wall_rad[k];
+                if !self.rad_align {
+                    wall_rad_sum += uw * wall_rad[k];
+                }
             }
         }
 
@@ -2190,13 +2493,7 @@ impl AirwayNetwork {
 
         // 5) nodes (radiation loads handled semi-implicitly)
         let t2 = t * t;
-        let wall_rad_out = if self.wall_rad_hp_alpha > 0.0 {
-            self.wall_rad_hp_lp += self.wall_rad_hp_alpha * (wall_rad_sum - self.wall_rad_hp_lp);
-            wall_rad_sum - self.wall_rad_hp_lp
-        } else {
-            wall_rad_sum
-        };
-        let mut rad_total = wall_rad_out;
+        let mut rad_total = if self.rad_align { 0.0 } else { self.wall_radiated(wall_rad_sum) };
         let mut rad_direct = 0.0;
         let cl = self.closed_area;
         let rlc_g = self.rlc_g;
@@ -2249,10 +2546,10 @@ impl AirwayNetwork {
                     let idx = rr as usize;
                     // sealed aperture: let the radiated flow die away smoothly (no derivative step)
                     let ul_old = self.rad_ul[idx];
-                    self.rad_ul[idx] = ul_old * 0.995;
+                    self.rad_ul[idx] = ul_old * if self.rad_align { self.rad_closed_decay } else { 0.995 };
                     self.rad_u[idx] = self.rad_ul[idx];
                     let flow = self.rad_ul[idx];
-                    if self.flanagan_rad_out && rr == self.lip_rad {
+                    if (self.flanagan_rad_out || self.rad_align) && rr == self.lip_rad {
                         rad_direct += (flow - ul_old) * inv_t;
                     } else {
                         rad_total += self.nasal_radiated(rr, flow);
@@ -2379,9 +2676,17 @@ impl AirwayNetwork {
                 }
                 let ul = ul_prev + h * (p_old + p_new);
                 self.rad_ul[r] = ul;
-                let ur = 0.5 * (ul_prev + ul) + g * (p_new + p_old);
+                // The load used its midpoint flow. For aligned radiation take
+                // both parallel components at n+1 before the single difference.
+                let ur = if self.rad_align {
+                    ul + p_new / rr
+                } else {
+                    0.5 * (ul_prev + ul) + g * (p_new + p_old)
+                };
                 self.rad_u[r] = ur;
-                if self.flanagan_rad_out && rad_i == self.lip_rad {
+                if self.rad_align && rad_i == self.lip_rad {
+                    rad_direct += (ul - ul_raw_prev) * inv_t;
+                } else if self.flanagan_rad_out && rad_i == self.lip_rad {
                     let du_old = (0.5 * (p_old + p_new)) / lr;
                     if self.lip_rad_fix > 0.0 {
                         let du_cons = (ul - ul_raw_prev) * inv_t;
@@ -2405,7 +2710,14 @@ impl AirwayNetwork {
                 }
             }
         }
-        let out = (rad_total - self.rad_prev_total) * inv_t + rad_direct;
+        if self.rad_align {
+            let wall_flow = self.wall_flow_at_endpoint();
+            rad_total += self.wall_radiated(wall_flow);
+        }
+        // Keep flow, never a derivative, in the history. The direct lip term
+        // already spans [n, n+1] and must bypass this difference.
+        let rad_total_deriv = (rad_total - self.rad_prev_total) * inv_t;
+        let out = rad_total_deriv + rad_direct;
         self.rad_prev_total = rad_total;
         self.out = out;
         out
@@ -2570,6 +2882,12 @@ impl AirwayNetwork {
                 s.lp2 += s.lp_coef * (s.lp1 - s.lp2);
                 s.lp2
             };
+            if self.jet_continuous {
+                // Noise precedes this step's momentum solve. All three inputs
+                // (U, area and directional loss) belong to the last solve.
+                let p_sep = js_max(0.0, self.branch_k_sep[s.src] * u.abs() * u * u);
+                amp = s.limit_jet(amp, filt, a, p_sep, self.t);
+            }
             s.level = amp;
             if amp == 0.0 {
                 continue;
@@ -2631,8 +2949,9 @@ impl AirwayNetwork {
         }
         let mut c = vec![0.0; n];
         let mut wall_area = vec![0.0; n];
+        let volume_areas = if self.dual_area { &self.vol_area_target } else { a_t };
         for k in 0..n {
-            let a = js_max(a_t[k], self.min_node_area);
+            let a = js_max(volume_areas[k], self.min_node_area);
             c[k] = (a * dx[k]) / RHO_C2;
             wall_area[k] = if self.has_wall[k] { self.wall_perim[k] * sqrt(a) * dx[k] } else { 0.0 };
         }
@@ -2663,6 +2982,8 @@ impl AirwayNetwork {
 
     /// Reset all acoustic state.
     pub fn reset(&mut self) {
+        self.sync_volume_geometry(self.dual_area);
+        self.branch_k_sep.fill(0.0);
         self.p.fill(0.0);
         self.u.fill(0.0);
         self.mom.fill(0.0);
@@ -2685,6 +3006,7 @@ impl AirwayNetwork {
             s.lp3 = 0.0;
             s.lp4 = 0.0;
             s.vortex_env = 0.0;
+            s.energy_res = 0.0;
             s.vortex_dir = 1.0;
             s.level = 0.0;
         }
@@ -2711,7 +3033,344 @@ impl AirwayNetwork {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::voice::human_voice::{HumanVoice, SpokenV2Tuning};
+
+    #[test]
+    fn p2_off_preserves_legacy_spill_jet_and_radiation_bits() {
+        // Independent single-step reference from the P1 equations. The first
+        // cell seals before its neighbour crosses the squeeze threshold.
+        let mut net = AirwayNetwork::new(96_000.0);
+        net.add_tube(TubeSpec::new("pair", 2, 2.0, Area::Profile(vec![0.08, 1.0])));
+        let lip = net.add_radiation(0);
+        net.add_radiation(1);
+        net.finalize();
+        net.set_lip_radiation(lip, 1.0);
+        net.set_flanagan_rad_out(true);
+        net.set_noise_sources(&[NoiseSpec::new(0, 0, 0, 1e-6)]);
+        net.set_node_area_target(0, 0.0);
+        net.set_node_area_target(1, 0.1);
+        net.begin_block(1);
+        net.vol_lp_coef = 1.0;
+        net.branch_area[0] = 0.08;
+        net.u[0] = 250.0;
+        net.rad_ul[lip] = 1.0;
+        let out = net.step();
+        assert_eq!(net.spill[1].to_bits(), 0x40f4_efff_ffff_ffff);
+        assert_eq!(net.noise[0].level.to_bits(), 0x403b_77a1_6d78_9eea);
+        assert_eq!(out.to_bits(), 0x41df_87ff_c0fe_ae76);
+    }
+
+    #[test]
+    fn p2_disabled_bit_identical_to_p1() {
+        use crate::anatomy::human::BodyMix;
+        use crate::phonetics::ipa::tokenize_ipa;
+        use crate::phonetics::planner::{PlanOptions, plan_utterance};
+
+        let body = BodyMix::FEMALE;
+        let plan = plan_utterance(&tokenize_ipa("sˈɑt"), &PlanOptions {
+            body, t0: 0.02, f0: Some(175.0), english_speech: true, ipa_input: true, ..Default::default()
+        });
+        // Phase 1 female source settings, without any P2 keys.
+        let p1 = serde_json::json!({
+            "glottisV6": 1, "v6Perturb": 0, "v6SliceAsym": 0.00688, "v6OqCap": 0.86248,
+            "v6AspDiss": 1.25, "jetVortex": 0.48722, "wallRadHpHz": 33.8784, "closedPortFix": 1
+        });
+        let make = |json| {
+            let mut v = HumanVoice::new(48_000.0, body.body(), 2);
+            v.set_spoken_english(true);
+            v.set_cavity_enabled(false);
+            v.set_v2_tuning(serde_json::from_value(json).unwrap());
+            v.schedule(&plan.gestures);
+            v
+        };
+        let mut baseline = make(p1.clone());
+        let mut explicit = p1;
+        for key in ["v6DualArea", "v6JetContinuous", "v6RadAlign"] {
+            explicit[key] = serde_json::json!(0.0);
+        }
+        let mut candidate = make(explicit);
+        let (mut a, mut b) = ([0.0f32; 128], [0.0f32; 128]);
+        let mut audible = false;
+        for _ in 0..128 {
+            baseline.render(&mut a);
+            candidate.render(&mut b);
+            for (x, y) in a.iter().zip(&b) {
+                assert!(x.is_finite());
+                assert_eq!(x.to_bits(), y.to_bits());
+                audible |= *x != 0.0;
+            }
+        }
+        assert!(audible);
+    }
+
+    #[test]
+    fn p2_json_defaults_clamp_and_clear() {
+        let t: SpokenV2Tuning = serde_json::from_str("{}").unwrap();
+        assert_eq!((t.v6_dual_area, t.v6_jet_continuous, t.v6_rad_align), (0.0, 0.0, 0.0));
+        let mut v = HumanVoice::with_defaults(48_000.0);
+        v.set_spoken_english(true);
+        let flags = |v: &HumanVoice| {
+            let net = &v.airway.net;
+            (net.dual_area, net.jet_continuous, net.rad_align)
+        };
+        for (json, expected) in [
+            (r#"{"v6DualArea":2,"v6JetContinuous":-1,"v6RadAlign":0.5}"#, (true, false, false)),
+            (r#"{"v6JetContinuous":0.51}"#, (false, true, false)),
+            (r#"{"v6RadAlign":1}"#, (false, false, true)),
+            (r#"{"v6DualArea":1,"v6JetContinuous":1,"v6RadAlign":1}"#, (true, true, true)),
+        ] {
+            v.set_v2_tuning(serde_json::from_str(json).unwrap());
+            assert_eq!(flags(&v), expected);
+            assert!(!v.glottis.params.glottis_v6);
+        }
+        v.set_spoken_english(false);
+        assert_eq!(flags(&v), (false, false, false));
+    }
+
+    fn dual_tube(areas: &[f64]) -> AirwayNetwork {
+        let mut net = AirwayNetwork::new(96_000.0);
+        net.add_tube(TubeSpec::new("tube", areas.len(), areas.len() as f64, Area::Profile(areas.to_vec())));
+        net.finalize();
+        net.set_dual_area(true);
+        net
+    }
+
+    #[test]
+    fn dual_area_constant_volume_constriction() {
+        let mut net = dual_tube(&[1.0, 0.06, 1.0, 1.0]);
+        net.set_node_vol_area(1, 0.625);
+        net.snap_to_targets();
+        let volume = net.vol.iter().sum::<f64>();
+        // Change the harmonic depth as the slit translates, conserving only A_V.
+        net.set_node_area_target(1, 1.0);
+        net.set_node_area_target(2, 0.04);
+        net.set_node_vol_area(2, 0.625);
+        net.begin_block(32);
+        for _ in 0..32 {
+            net.step();
+            let residual = net.spill.iter().sum::<f64>().abs() * net.t;
+            assert!(residual / volume <= 1e-6);
+            assert!((net.vol.iter().sum::<f64>() - volume).abs() / volume <= 1e-6);
+            assert!(net.node_raw_inj[2] > 0.0);
+        }
+        assert_eq!(net.node_c[2], 0.625 / RHO_C2);
+        assert!((net.half_l[2] - 25.0).abs() < 1e-10);
+        assert_eq!(net.wall_surface[2], net.wall_perim[2] * sqrt(0.625));
+    }
+
+    #[test]
+    fn dual_area_sealed_pocket_conservation() {
+        let mut net = dual_tube(&[0.0; 3]);
+        for k in 0..3 {
+            net.set_node_vol_area(k, 1.0);
+        }
+        net.snap_to_targets();
+        net.set_node_vol_area(1, 0.25);
+        net.begin_block(8);
+        for _ in 0..8 {
+            net.step();
+            assert_eq!(net.spill, [0.0; 3]);
+        }
+        assert!((net.trapped_vol[1] - 0.75).abs() < 1e-12);
+        // Reopen a neighbour without changing its volume. The pocket stays sealed.
+        net.set_node_area_target(0, 1.0);
+        net.begin_block(1);
+        net.step();
+        let mut released = net.spill[0] * net.t;
+        assert!(released > 0.0 && released < 0.75);
+        net.begin_block(1600);
+        for _ in 0..1600 {
+            net.step();
+            released += net.spill[0] * net.t;
+            let balance = net.vol.iter().sum::<f64>() + net.trapped_vol[1] + released;
+            assert!((balance - 3.0).abs() < 1e-12);
+        }
+        assert!((released - 0.75).abs() < 1e-12);
+        assert!(net.trapped_vol[1].abs() < 1e-12);
+    }
+
+    #[test]
+    fn dual_area_order_invariance() {
+        let run = |reverse: bool| {
+            let mut net = dual_tube(&[1.0, 0.1, 0.0, 0.1, 1.0]);
+            let mut target = [0.0, 0.03, 0.75, 0.0, 1.0];
+            let mut volumes = [1.0, 0.07, 0.83, 0.31, 1.0];
+            if reverse {
+                target.reverse();
+                volumes.reverse();
+            }
+            for k in 0..5 {
+                net.set_node_area_target(k, target[k]);
+                net.set_node_vol_area(k, volumes[k]);
+            }
+            net.begin_block(1);
+            net.step();
+            if reverse {
+                net.spill.reverse();
+            }
+            net.spill
+        };
+        let forward = run(false);
+        assert_eq!(forward, run(true));
+        assert_eq!(forward[0], 0.0);
+        assert!(forward[2] < 0.0 && forward[4] < 0.0);
+    }
+
+    #[test]
+    fn dual_area_source_free_no_energy_growth() {
+        let mut net = dual_tube(&[0.5, 0.5]);
+        net.set_node_vol_area(0, 0.8);
+        net.set_node_vol_area(1, 0.8);
+        net.snap_to_targets();
+        net.step(); // cache L, R and C on the fixed geometry
+        net.p[0] = 300.0;
+        net.p[1] = -300.0;
+        // Leapfrog energy at (p_n, U_{n-½}). Centering the implicit R·U'
+        // gives L_eff = L + R·dt/2. The cross term accounts for staggering.
+        let energy = |net: &AirwayNetwork| {
+            let u = net.u[0];
+            let l = net.ser_l[0] + 0.5 * net.t * net.ser_r[0];
+            let potential = net.node_c.iter().zip(&net.p).map(|(c, p)| c * p * p).sum::<f64>();
+            0.5 * (potential + l * u * u + net.t * (net.p[0] - net.p[1]) * u)
+        };
+        let initial = energy(&net);
+        let mut last = initial;
+        for _ in 0..256 {
+            net.step();
+            let now = energy(&net);
+            assert!(now >= 0.0 && now <= last + initial * 1e-13);
+            last = now;
+        }
+        assert!(last < initial);
+    }
+
+    #[test]
+    fn jet_reservoir_nonneg_and_bounded() {
+        let mut net = AirwayNetwork::new(96_000.0);
+        net.add_tube(TubeSpec::new("jet", 2, 2.0, Area::Profile(vec![0.08, 1.0])));
+        net.finalize();
+        net.set_jet_continuous(true);
+        for sign in [1.0, -1.0] {
+            net.reset();
+            net.p[0] = sign * 200_000.0;
+            net.step();
+            let k = if sign > 0.0 { net.ser_kf[0] } else { net.ser_kb[0] };
+            assert!(k > 0.0 && net.u[0] * sign > 0.0);
+            assert_eq!(net.branch_k_sep[0], k);
+            let u = net.u[0].abs();
+            let available = 0.08 * k * u * u * u;
+            let z = RHO * C_SOUND / net.branch_area[0];
+            net.set_noise_sources(&[NoiseSpec::new(0, 0, 0, 1e-9)]);
+            net.compute_noise();
+            let stored = net.noise[0].energy_res;
+            assert!(stored > 0.0 && stored <= available * net.t);
+            // Saturate the source, testing both the envelope and the actual injection.
+            net.noise[0].gain = 1e6;
+            net.psrc[0] = 0.0;
+            net.compute_noise();
+            let budget = stored + net.t * (available - stored / 0.0025);
+            let s = &net.noise[0];
+            assert!(s.level > 0.0 && s.energy_res >= 0.0 && s.energy_res.is_finite());
+            for p in [s.level, net.psrc[0]] {
+                assert!(p * p / z * net.t + s.energy_res <= budget * (1.0 + 1e-12));
+            }
+            assert!(s.energy_res < budget * 1e-12);
+        }
+        net.reset();
+        assert_eq!(net.noise[0].energy_res, 0.0);
+    }
+
+    #[test]
+    fn jet_state_preserved_on_1cell_move() {
+        let mut net = AirwayNetwork::new(96_000.0);
+        net.add_tube(TubeSpec::new("jet", 7, 7.0, Area::Uniform(0.08)));
+        net.finalize();
+        net.set_jet_continuous(true);
+        let jet = |src, fwd| NoiseSpec::new(src, fwd, 0, 1.0).band(9800.0, 3400.0);
+        net.set_noise_sources(&[jet(1, 2), jet(3, 4)]);
+        let s = &mut net.noise[0];
+        s.hp = 1.0;
+        s.lp1 = 2.0;
+        s.lp2 = 3.0;
+        s.lp3 = 4.0;
+        s.lp4 = 5.0;
+        s.vortex_env = 6.0;
+        s.energy_res = 7.0;
+        net.noise[1].energy_res = 8.0;
+        // The first request could claim either entry. Reserve (1,2) for its exact match.
+        net.set_noise_sources(&[jet(2, 3), jet(1, 2), jet(1, 3)]);
+        assert_eq!(net.noise[0].energy_res, 8.0);
+        assert_eq!(net.noise[2].energy_res, 0.0);
+        net.set_noise_sources(&[jet(2, 3), jet(2, 1)]);
+        let s = &net.noise[1];
+        assert_eq!([s.hp, s.lp1, s.lp2, s.lp3, s.lp4, s.vortex_env, s.energy_res], [1., 2., 3., 4., 5., 6., 7.]);
+        net.set_noise_sources(&[NoiseSpec::new(3, 2, 0, 1.0)]);
+        assert_eq!(net.noise[0].energy_res, 0.0);
+    }
+
+    #[test]
+    fn rad_align_sample_rate_invariant_closed_decay() {
+        for fs in [48_000.0, 96_000.0] {
+            let mut net = AirwayNetwork::new(fs);
+            net.add_tube(TubeSpec::new("sealed", 1, 1.0, Area::Uniform(0.0)));
+            let lip = net.add_radiation(0);
+            net.finalize();
+            net.set_lip_radiation(lip, 1.0);
+            net.set_rad_align(true);
+            net.rad_ul[lip] = 1.0;
+            for _ in 0..10 {
+                let samples = (fs / 1000.0) as usize;
+                net.begin_block(samples);
+                for _ in 0..samples {
+                    net.step();
+                }
+            }
+            assert!((net.rad_ul[lip] - exp(-0.010 / 0.00208)).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn rad_align_no_double_diff() {
+        let mut net = AirwayNetwork::new(96_000.0);
+        net.add_tube(TubeSpec::new("lips", 1, 1.0, Area::Uniform(1.0)));
+        net.add_tube(TubeSpec::new("nose", 1, 1.0, Area::Uniform(1.0))
+            .wall(Some(crate::physics::WALL_NASAL)).radiating(0.5));
+        let lip = net.add_radiation(0);
+        let nose = net.add_radiation(1);
+        net.finalize();
+        net.set_lip_radiation(lip, 1.0);
+        net.set_flanagan_rad_out(true);
+        net.set_nose_radiation(nose, 1.0, 0.0);
+        net.set_rad_align(true);
+        net.p[0] = 250.0;
+        net.p[1] = 150.0;
+        let rr = 128.0 * RHO * C_SOUND / (9.0 * PI * PI);
+        let mut lip_prev = 0.0;
+        let mut total_prev = 0.0;
+        let mut out = net.step();
+        for i in 0..8 {
+            let ul = net.rad_ul[lip];
+            let un = net.rad_ul[nose] + net.p[1] / rr;
+            let wall = net.wall_u[1];
+            if i == 0 {
+                // Closing raises L_r. The lip derivative includes the momentum correction.
+                net.set_node_area_target(0, 0.5);
+                net.begin_block(4);
+            } else if i == 4 {
+                net.begin_block(4);
+            }
+            let next = net.step();
+            let total = un + 0.5 * (0.5 * (wall + net.wall_u[1]));
+            let expected = ((ul - lip_prev) + (total - total_prev)) * net.fs;
+            assert!((out - expected).abs() < 1e-9 * (1.0 + expected.abs()));
+            lip_prev = ul;
+            total_prev = total;
+            out = next;
+        }
+        net.reset();
+        assert_eq!(net.rad_prev_total, 0.0);
+    }
 
     #[test]
     fn v6_json_defaults_clamp_and_clear() {

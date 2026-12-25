@@ -60,6 +60,12 @@ ARM_META = {
         "color": "#14b8a6",
         "note": "disable_cavity=true · Track 11b/12b (69D/73D 4 块 ARD-GP TuRBO + AbS/EnCodec-48k hf_mrd48/音素对齐/CTC + disc_v4；未触碰 held16 评测)",
     },
+    "RouteA_v6_p2": {
+        "label": "RouteA v6-P2 (Pure FDTD)",
+        "badge": "100% 纯物理 · GlottisV6 + 双面积 A_V/A_L + 辐射对齐 + 低频基频修复",
+        "color": "#22c55e",
+        "note": "disable_cavity=true · chimera_v6_p2 (分离后部漏气 + C1 回卷 + 耗散耦合气声 + 双面积守恒运动边界 + 辐射对齐 + 8D LTAS 基频平衡修复)",
+    },
     "RouteA_Iter2": {
         "label": "RouteA Iter2 (Pure FDTD+)",
         "badge": "100% 纯物理",
@@ -137,7 +143,7 @@ def build_html(arms: list[str], extra_note: str = "") -> str:
 
     base_arm = arms[0]
     cfg_blocks = []
-    for cfg_arm in ("RouteA_Iter4_v5", "RouteA_Iter3_v3ssl", "RouteA_Iter2_v2gan", "RouteA_Iter2_perc", "RouteA_Iter1"):
+    for cfg_arm in ("RouteA_v6_p2", "RouteA_Iter5_turbo", "RouteA_Iter4_v5", "RouteA_Iter3_v3ssl", "RouteA_Iter2_v2gan", "RouteA_Iter2_perc", "RouteA_Iter1"):
         if cfg_arm in metrics and metrics[cfg_arm].get("config"):
             cfg_json = html.escape(json.dumps(metrics[cfg_arm]["config"], indent=2, ensure_ascii=False))
             cfg_blocks.append(f"""
