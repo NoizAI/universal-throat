@@ -158,3 +158,34 @@ Hard Red Lines: `disable_cavity: true`, ZERO neural networks at or after phonati
   - **`dev48_s16_v6p4_vs_i4`** (`Slot B-A=+0.047, ties=10/16`): **DEAD TIE `3–3` (`ov 3.14 vs 3.16`)** (vs `v6_p2`'s `1–4` loss!). **Female `2–1` (`ov 3.062 vs 3.000`), Male `1–2` (`ov 3.219 vs 3.312`, narrowing `v6_p2`'s `0–3` loss without `Iter4`'s deep/muddy `+10%` tract elongation)**.
 - **Clean 5-Column HTML Gallery**: live at `https://protest-nuclear-empirical-june.trycloudflare.com` (`UV2 + WER` only, zero old `Loss/GAN`).
 - **Takeaway / Open Opportunity**: `P2MotorNet (glottal 0–5)` was a **huge win on Female** (`6–0` vs `B0`, `3–1` vs `v6_p3`, `2–1` vs `Iter4`, `z5 +0.199` on `held16`!), whereas on Male `v6_p3` (`ov 3.312`) + slight residual `P2` flutter left `1–2` vs `Iter4`. Handing back to planning model to decide whether to run a clean Male-vs-Female hybrid / dedicated `glottal-only` `P2MotorNet v2` + `v6_p3` blind check!
+
+### 2026-12-26 02:03 UTC — `v6_p3` Blind Validation, `P2MotorNetV2` Failure Diagnosis, `LP6` Ablation, & `P2MotorNetV3` (Physiological LP Glottal Control)
+- **Red-Line Check**: **`held64` remained 100% SEALED** (0 renders, 0 scores); **`disc_v4.pt` remained 100% FROZEN** (unseen audit only); 100% pure FDTD (`disable_cavity=true`, zero neural at/after phonation).
+- **Static Zero-Neural Winner `RouteA_v6_p3` AB+BA Dual-Order `dev48` Blind Audits (`8M+8F`, unprimed)**:
+  - **`dev48_s16_v6p3_vs_i4`** (`Slot B-A=+0.219, ties=10/16`): **`RouteA_v6_p3` BEAT `RouteA_Iter4_v5` `4–2`** (`M 2–1 [ov 3.188 vs 3.125, timb 3.094 vs 3.000]`, `F 2–1 [ov 2.969 vs 2.906]`, overall `ov 3.078 vs 3.016`).
+  - **`dev48_s16_v6p3_vs_b0`** (`Slot B-A=+0.000, A=17/32 B=15/32, ties=7/16`): **`RouteA_v6_p3` BEAT `B0_pure_fdtd` `6–3`** (`ov 3.11 vs 2.98, +0.13`, ALL 5 dims > B0; **`F 4–0 [ov 3.031 vs 2.781, +0.250]`**, `M 2–3 [ov 3.188 vs 3.188]`).
+- **`P2MotorNetV2` (7-ch incl. `d_epi`, 2-pass binomial smoothing, REJECTED after blind tests)**:
+  - Objective scores looked great (`train280`, `R3 rho=+0.640`, `280/280`, `held16 WER=3.75%`, `dev16 WER=3.67%`, `dev48 z5=-0.6146`), **but AB+BA blind audits exposed severe regression**:
+    - `dev48_s16_v6p4v2_vs_i4` (`B-A=+0.188, ties=8/16`): **1–7 LOSS** (`M 0–4, F 1–3`, `ov 3.02 vs 3.17`).
+    - `dev48_s16_v6p4v2_vs_b0` (`B-A=-0.219, ties=7/16`): **3–6 LOSS** (`M 1–5, F 2–1`, `ov 2.88 vs 2.97`).
+    - `dev48_s16_v6p4v2_vs_v6p4` (`B-A=+0.109, ties=9/16`): **3–4 LOSS** (`M 1–3, F 2–1`, `ov 3.06 vs 3.11`).
+  - **Proven Root Cause**: 2-pass `[0.25, 0.5, 0.25]` + `SurrogateNetV2` `max_h` pooling + `hybrid_v2 (huber_w=0.18)` + `d_epi` (ch 10) let `P2v2` pump **3×–7× faster 10–35 Hz wobble (`|du|/std = 0.20–0.25` vs `P2v1 0.10–0.15`)** to game `disc_v5`'s `MPD` head, inflating waveform `am_flutter(10-35Hz)` to worst-of-all-arms (`M 0.1313 vs v6_p3 0.1210`, `F 0.0898 vs v6_p3 0.0824`) and inverting Female `d_breath` (`-0.138 → +0.051`) / `d_asp` (`+0.120 → -0.027`).
+- **`ablate_p2_smooth.py` (`dev48` LP6 & Channel Ablation, 536.7s)**:
+  - `P2v1_lp6_g05_a1.00`: `du/s 0.129 → 0.067`, `ALL UV2 3.015 → 3.038`, **`M WER 6.88% → 5.25%`**, `flut 0.1017` (< `v6_p3 0.1023`), `z5=-0.607`.
+  - `P2v1_lp6_g15_a1.00` (no F0): **`M UV2 3.247`**, `z5 -0.622`, `WER 6.23%`, but `ALL z4 -0.523`.
+  - `P2v2_lp6_g05` (no `d_epi` + LP6): recovered `dev48 UV2 2.986 → 3.050 (+0.064)` and eliminated flutter spike.
+- **`P2MotorNetV3` (`exp_phys/train_p2_motor_v3.py`, 4×3090, `55m26s`, `train280` 0-overlap, 502,808 params)**:
+  - Fixes: strictly 6 glottal channels `[0..5]` (zero `d_epi`, zero `ch 6..11`), gender-specific clamps (`M F0 ±0.75 st`, `F F0 ±1.35 st`), **two-stage differentiable Gaussian LP (`sigma=4.5`, eff `63.6 ms`)**, `SurrogateNetV3` `mean+std` pooling, `am_flutter` penalty (`-10.0`), `UV2 +1.35 / WER -14.0`, strong teacher anchoring (`huber_w=0.45`).
+  - Rounds: `R1 rho=+0.393 (270/280)` → **`R2 rho=+0.644 (M=+0.634, F=+0.656, 276/280)`** → `R3 rho=+0.625 (279/280, rew=+0.590)`. Best ckpt: **`r2_hyb_med (alpha_m=0.75, alpha_f=1.25)`**. Track smoothness verified on `dev48`: **`M |du|/std=0.058–0.070`, `F 0.036–0.083`, `ch 6..11 = 0`**.
+  - **Formal `RouteA_v6_p4_P2v3` Cross-Judge Metrics (`held64` SEALED)**:
+    - **`held16`**: **`WER=3.33% (8/240; M=4.03%, F=2.59%)` — NEW ALL-TIME BEST pure-physics `held16` WER!** (`-2.50 pp` vs `B0 5.83%`, `-2.09 pp` vs `Iter4 5.42%`, `-1.67 pp` vs `P2v1 5.00%`, `-0.84 pp` vs `v6_p3 4.17%`), `UV2=2.9528 (M=3.1274 BEST, F=2.7781)`, `z5=-0.6900 (M=-0.6430, F=-0.7370)`, **`z4_unseen=-0.3731` (ALL-TIME BEST `held16 z4`, beating `Iter4 -0.3943`, `P2v1 -0.4070`, `v6_p3 -0.5525`, `B0 -0.7122`)**.
+    - **`dev16`**: `UV2=3.1095 (M=3.1958, F=3.0232)`, `WER=4.08% (10/245)`, `z5=-0.5460`, `z4_unseen=-0.3936`.
+    - **`dev48`**: `UV2=3.0661 (M=3.1608, F=2.9713)`, `WER=6.28% (37/589)`, `z5=-0.6198 (M=-0.6610, F=-0.5786)`, **`z4_unseen=-0.3151 (M=-0.5163, F=-0.1138)` ALL-TIME BEST**, **`am_flutter=0.10197` (< `v6_p3 0.1023`)**.
+- **4× AB+BA Dual-Order `dev48` Blind Audits (`RouteA_v6_p4_P2v3`, `8M+8F`, unprimed)**:
+  - **`dev48_s16_v6p4v3_vs_b0`** (`B-A=-0.109, ties=8/16`): **`P2v3` BEAT `B0` `5–3`** (`ov 2.98 vs 2.91`, ALL 5 dims > B0; **`F 3–0 [ov 2.906 vs 2.688]`**, `M 2–3 [ov 3.062 vs 3.125]`). Flipped `P2v2`'s `3–6` loss!
+  - **`dev48_s16_v6p4v3_vs_i4`** (`B-A=+0.156, ties=12/16`): **`1–3` vs `Iter4_v5`** (`ov 3.09 vs 3.16`, `artf 3.17 vs 3.20`, `int 4.33 vs 4.34`; `M 0–1 [7 ties]`, `F 1–2 [5 ties]`). Recovered massively from `P2v2`'s `1–7`.
+  - **`dev48_s16_v6p4v3_vs_v6p3`** (`B-A=+0.203, ties=10/16`): **`3–3` TIE** (`M 1–1, F 2–2`, `ov 3.06 vs 3.17`).
+  - **`dev48_s16_v6p4v3_vs_v6p4`** (`B-A=+0.203, ties=13/16`): **`1–2` vs `P2v1`** (`M 0–2 [6 ties, ov 3.219 vs 3.344], F 1–0 [7 ties, ov 3.062 vs 3.031]`, overall `ov 3.14 vs 3.19`). Promoted `RouteA_v6_p4_P2v3` to Column 4 per pre-registered tie/margin-≤1 rule (`held16 WER 3.33% vs 5.00%`, `UV2 2.953 vs 2.894`, `dev48 UV2 3.066 vs 3.014`, `z4 -0.373 vs -0.407`).
+- **Clean 5-Column HTML Gallery (`UV2 + WER` only, zero old `Loss/GAN`)**: `B0_pure_fdtd, RouteA_Iter4_v5, RouteA_v6_p3, RouteA_v6_p4_P2v3, B_ref_chcv0008` live at `https://protest-nuclear-empirical-june.trycloudflare.com`.
+- **Next-Stage Bottleneck (Consistent Across ALL Blind Audits)**: Across every pure-physics arm (`B0, Iter4, v6_p3, P2v1, P2v3`), Astra repeatedly flagged **pre-phonation prosody/rhythm (`prosody-en.chcf` + planner timing: *"segmented/mechanical rhythm, limited melodic variation"*)** and residual synthetic vowel resonance as the dominant gap vs `B_ref` (`UV2 3.495, WER 0.42%`). Recommended next options after user's morning audition: (1) unlock `held64` once for formal final eval, (2) upgrade pre-phonation prosody/rhythm (`prosody-en.chcf` + planner timing/duration/pitch contour modeling, still 100% pure FDTD at/after phonation).
+

@@ -22,6 +22,22 @@ MAX_AMP = np.array(
     [1.50, 0.15, 0.072, 0.15, 0.12, 0.12, 0.36, 0.27, 0.21, 0.21, 0.15, 0.09],
     dtype=np.float32,
 )
+# P2MotorNet v2: strictly glottal (0..5) + epilarynx (10), zero tongue/lip/jaw/velum distortion!
+ACTIVE_V2_CHANNELS = [0, 1, 2, 3, 4, 5, 10]
+MAX_AMP_V2 = np.array(
+    [1.35, 0.14, 0.072, 0.15, 0.12, 0.08, 0.0, 0.0, 0.0, 0.0, 0.15, 0.0],
+    dtype=np.float32,
+)
+# P2MotorNet v3: strictly 6 glottal channels (0..5) with gender-specific physiological bounds
+ACTIVE_V3_CHANNELS = [0, 1, 2, 3, 4, 5]
+MAX_AMP_V3_M = np.array(
+    [0.75, 0.14, 0.072, 0.14, 0.12, 0.12, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    dtype=np.float32,
+)
+MAX_AMP_V3_F = np.array(
+    [1.35, 0.15, 0.072, 0.15, 0.12, 0.12, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    dtype=np.float32,
+)
 CHANNEL_NAMES = [
     "d_f0_st",
     "d_breath",
@@ -48,6 +64,43 @@ def binomial_smooth_1d(x: torch.Tensor, passes: int = 2) -> torch.Tensor:
         yp = F.pad(y, (1, 1), mode="replicate")
         y = F.conv1d(yp, weight, groups=c)
     return y.transpose(1, 2)
+
+
+def gaussian_smooth_1d(x: torch.Tensor, sigma: float = 6.0) -> torch.Tensor:
+    """Differentiable zero-phase Gaussian LP smoothing on [B, T, C] (edge-replicated)."""
+    if sigma <= 0.1 or x.shape[1] < 2:
+        return x
+    rad = max(1, int(math.ceil(2.5 * float(sigma))))
+    grid = torch.arange(-rad, rad + 1, dtype=x.dtype, device=x.device)
+    ker = torch.exp(-0.5 * (grid / float(sigma)) ** 2)
+    ker = ker / ker.sum()
+    c = x.shape[-1]
+    weight = ker.view(1, 1, -1).repeat(c, 1, 1)
+    y = x.transpose(1, 2)  # [B, C, T]
+    yp = F.pad(y, (rad, rad), mode="replicate")
+    y = F.conv1d(yp, weight, groups=c)
+    return y.transpose(1, 2)
+
+
+def compute_am_flutter(wav_path: str | Path) -> float:
+    """10-35 Hz amplitude flutter ratio relative to 1-8 Hz speech envelope energy."""
+    import soundfile as sf
+
+    x, sr = sf.read(str(wav_path), dtype="float32")
+    if x.ndim > 1:
+        x = x.mean(axis=1)
+    hop = max(1, int(sr) // 100)
+    n = len(x) // hop
+    if n < 16:
+        return 0.0
+    frames = x[: n * hop].reshape(n, hop)
+    rms = np.sqrt(np.mean(frames * frames, axis=1) + 1e-12)
+    le = np.log(rms + 1e-5)
+    L = np.abs(np.fft.rfft(le - float(np.mean(le))))
+    freqs = np.fft.rfftfreq(len(le), d=0.01)
+    am_lo = float(np.sum(L[(freqs >= 1.0) & (freqs < 8.0)] ** 2))
+    am_flut = float(np.sum(L[(freqs >= 10.0) & (freqs <= 35.0)] ** 2))
+    return float(am_flut / (am_lo + 1e-9))
 
 
 def smooth_np(u: np.ndarray, sigma_frames: float = 4.0) -> np.ndarray:
@@ -151,6 +204,116 @@ class P2MotorNet(nn.Module):
         return u
 
 
+class P2MotorNetV2(nn.Module):
+    """Gender-split 7-channel dilated TCN (glottal 0..5 + epilarynx 10), strictly pre-phonation."""
+
+    def __init__(self, feat_dim: int = FEAT_DIM, motor_dim: int = MOTOR_DIM, ch: int = 128, dropout: float = 0.05) -> None:
+        super().__init__()
+        self.feat_dim = feat_dim
+        self.motor_dim = motor_dim
+        self.register_buffer("feat_mean", torch.zeros(feat_dim))
+        self.register_buffer("feat_std", torch.ones(feat_dim))
+        self.register_buffer("max_amp", torch.from_numpy(MAX_AMP_V2.copy()))
+        self.in_proj = nn.Linear(feat_dim, ch)
+        self.blocks = nn.ModuleList([ResDilatedBlock(ch, d, dropout=dropout) for d in (1, 2, 4, 8, 16)])
+        self.out_norm = nn.LayerNorm(ch)
+        self.out_head_m = nn.Linear(ch, motor_dim)
+        self.out_head_f = nn.Linear(ch, motor_dim)
+        nn.init.zeros_(self.out_head_m.weight)
+        nn.init.zeros_(self.out_head_m.bias)
+        nn.init.zeros_(self.out_head_f.weight)
+        nn.init.zeros_(self.out_head_f.bias)
+
+    def set_norm(self, mean: np.ndarray, std: np.ndarray) -> None:
+        self.feat_mean.copy_(torch.from_numpy(mean.astype(np.float32)))
+        self.feat_std.copy_(torch.from_numpy(np.maximum(std, 1e-4).astype(np.float32)))
+
+    def forward(
+        self,
+        feats: torch.Tensor,
+        alpha: float = 1.0,
+        channel_mask: torch.Tensor | None = None,
+        alpha_m: float | None = None,
+        alpha_f: float | None = None,
+    ) -> torch.Tensor:
+        # Determine pre-phonation body flag from raw last feature BEFORE z-score normalization
+        is_fem = (feats[:, 0, -1] > 0.5).to(feats.dtype).view(-1, 1, 1)
+        x = (feats - self.feat_mean) / self.feat_std
+        x = self.in_proj(x)
+        for blk in self.blocks:
+            x = blk(x)
+        h = F.gelu(self.out_norm(x))
+        raw = self.out_head_f(h) * is_fem + self.out_head_m(h) * (1.0 - is_fem)
+        sm = binomial_smooth_1d(raw, passes=2)
+        am = float(alpha if alpha_m is None else alpha_m)
+        af = float(alpha if alpha_f is None else alpha_f)
+        a_scale = af * is_fem + am * (1.0 - is_fem)
+        u = torch.tanh(sm) * self.max_amp * a_scale
+        if channel_mask is not None:
+            u = u * channel_mask
+        return u
+
+
+class P2MotorNetV3(nn.Module):
+    """Gender-split 6-channel glottal dilated TCN with two-stage physiological Gaussian LP."""
+
+    def __init__(
+        self,
+        feat_dim: int = FEAT_DIM,
+        motor_dim: int = MOTOR_DIM,
+        ch: int = 128,
+        dropout: float = 0.05,
+        sigma: float = 4.5,
+    ) -> None:
+        super().__init__()
+        self.feat_dim = feat_dim
+        self.motor_dim = motor_dim
+        self.sigma = float(sigma)
+        self.register_buffer("feat_mean", torch.zeros(feat_dim))
+        self.register_buffer("feat_std", torch.ones(feat_dim))
+        self.register_buffer("max_amp_m", torch.from_numpy(MAX_AMP_V3_M.copy()))
+        self.register_buffer("max_amp_f", torch.from_numpy(MAX_AMP_V3_F.copy()))
+        self.in_proj = nn.Linear(feat_dim, ch)
+        self.blocks = nn.ModuleList([ResDilatedBlock(ch, d, dropout=dropout) for d in (1, 2, 4, 8, 16)])
+        self.out_norm = nn.LayerNorm(ch)
+        self.out_head_m = nn.Linear(ch, motor_dim)
+        self.out_head_f = nn.Linear(ch, motor_dim)
+        nn.init.zeros_(self.out_head_m.weight)
+        nn.init.zeros_(self.out_head_m.bias)
+        nn.init.zeros_(self.out_head_f.weight)
+        nn.init.zeros_(self.out_head_f.bias)
+
+    def set_norm(self, mean: np.ndarray, std: np.ndarray) -> None:
+        self.feat_mean.copy_(torch.from_numpy(mean.astype(np.float32)))
+        self.feat_std.copy_(torch.from_numpy(np.maximum(std, 1e-4).astype(np.float32)))
+
+    def forward(
+        self,
+        feats: torch.Tensor,
+        alpha: float = 1.0,
+        channel_mask: torch.Tensor | None = None,
+        alpha_m: float | None = None,
+        alpha_f: float | None = None,
+    ) -> torch.Tensor:
+        # Determine pre-phonation body flag from raw last feature BEFORE z-score normalization
+        is_fem = (feats[:, 0, -1] > 0.5).to(feats.dtype).view(-1, 1, 1)
+        x = (feats - self.feat_mean) / self.feat_std
+        x = self.in_proj(x)
+        for blk in self.blocks:
+            x = blk(x)
+        h = F.gelu(self.out_norm(x))
+        raw = self.out_head_f(h) * is_fem + self.out_head_m(h) * (1.0 - is_fem)
+        u_unit = gaussian_smooth_1d(torch.tanh(gaussian_smooth_1d(raw, sigma=self.sigma)), sigma=self.sigma)
+        am = float(alpha if alpha_m is None else alpha_m)
+        af = float(alpha if alpha_f is None else alpha_f)
+        a_scale = af * is_fem + am * (1.0 - is_fem)
+        amp = self.max_amp_f * is_fem + self.max_amp_m * (1.0 - is_fem)
+        u = u_unit * amp * a_scale
+        if channel_mask is not None:
+            u = u * channel_mask
+        return u
+
+
 def count_params(m: nn.Module) -> int:
     return sum(p.numel() for p in m.parameters())
 
@@ -229,32 +392,54 @@ def render_with_motor_daemon(
     return time.monotonic() - t0
 
 
-def load_p2_motor(ckpt_path: Path, device: torch.device | str = "cpu") -> P2MotorNet:
+def load_p2_motor(ckpt_path: Path, device: torch.device | str = "cpu") -> P2MotorNet | P2MotorNetV2 | P2MotorNetV3:
     ck = torch.load(str(ckpt_path), map_location=device, weights_only=False)
-    net = P2MotorNet(
-        feat_dim=int(ck.get("feat_dim", FEAT_DIM)),
-        motor_dim=int(ck.get("motor_dim", MOTOR_DIM)),
-        ch=int(ck.get("ch", 128)),
-    ).to(device).eval()
+    arch = ck.get("arch", "p2_v1")
+    if arch == "p2_v3_phys_lp":
+        net: P2MotorNet | P2MotorNetV2 | P2MotorNetV3 = P2MotorNetV3(
+            feat_dim=int(ck.get("feat_dim", FEAT_DIM)),
+            motor_dim=int(ck.get("motor_dim", MOTOR_DIM)),
+            ch=int(ck.get("ch", 128)),
+            sigma=float(ck.get("sigma", 4.5)),
+        ).to(device).eval()
+    elif arch == "p2_v2_gender":
+        net = P2MotorNetV2(
+            feat_dim=int(ck.get("feat_dim", FEAT_DIM)),
+            motor_dim=int(ck.get("motor_dim", MOTOR_DIM)),
+            ch=int(ck.get("ch", 128)),
+        ).to(device).eval()
+    else:
+        net = P2MotorNet(
+            feat_dim=int(ck.get("feat_dim", FEAT_DIM)),
+            motor_dim=int(ck.get("motor_dim", MOTOR_DIM)),
+            ch=int(ck.get("ch", 128)),
+        ).to(device).eval()
     net.load_state_dict(ck["state_dict"])
     return net
 
 
 @torch.no_grad()
 def predict_motor_tracks(
-    net: P2MotorNet,
+    net: P2MotorNet | P2MotorNetV2 | P2MotorNetV3,
     pf_map: dict[str, dict[str, Any]],
     device: torch.device | str = "cpu",
     alpha: float = 1.0,
     channel_mask: list[float] | None = None,
+    alpha_m: float | None = None,
+    alpha_f: float | None = None,
 ) -> dict[str, np.ndarray]:
     cm = None
     if channel_mask is not None:
         cm = torch.tensor(channel_mask, dtype=torch.float32, device=device).view(1, 1, MOTOR_DIM)
     out: dict[str, np.ndarray] = {}
     net.eval()
+    is_split = isinstance(net, (P2MotorNetV2, P2MotorNetV3))
     for iid, row in pf_map.items():
         x = torch.from_numpy(row["features"]).unsqueeze(0).to(device)
-        u = net(x, alpha=alpha, channel_mask=cm).squeeze(0).cpu().numpy()
+        if is_split:
+            u = net(x, alpha=alpha, channel_mask=cm, alpha_m=alpha_m, alpha_f=alpha_f).squeeze(0).cpu().numpy()
+        else:
+            a_eff = (alpha_f if row.get("is_female") else alpha_m) if (alpha_m is not None and alpha_f is not None) else alpha
+            u = net(x, alpha=a_eff, channel_mask=cm).squeeze(0).cpu().numpy()
         out[iid] = u.astype(np.float32)
     return out

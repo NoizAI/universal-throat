@@ -78,6 +78,18 @@ ARM_META = {
         "color": "#38bdf8",
         "note": "disable_cavity=true · chimera_v6_p3 + P2MotorNet (501K 参数，严格发声前生成 100 Hz 声门残差轨迹，零声码器/零发声后神经网络)",
     },
+    "RouteA_v6_p4_P2v2": {
+        "label": "RouteA v6-P4 P2MotorNet-v2",
+        "badge": "100% 纯物理 · 男女分头 7 通道预发声 100 Hz 控制器",
+        "color": "#0ea5e9",
+        "note": "disable_cavity=true · chimera_v6_p3 + P2MotorNetV2 (503K 参数，男女独立输出头，声门 0–5 + 会厌 10，零舌唇扭曲，zero neural post-filter)",
+    },
+    "RouteA_v6_p4_P2v3": {
+        "label": "RouteA v6-P4 P2v3 (Pre-Phonation LP + Pure FDTD)",
+        "badge": "100% 纯物理 · 生理低通声门控制",
+        "color": "#8b5cf6",
+        "note": "disable_cavity=true · P2MotorNetV3 (6ch 声门 + 双阶 sigma=4.5 高斯低通, aM=0.75/aF=1.25, 0 声码器, 0 文本泄露)",
+    },
     "RouteA_Iter2": {
         "label": "RouteA Iter2 (Pure FDTD+)",
         "badge": "100% 纯物理",

@@ -1,0 +1,1786 @@
+{
+  "audit_id": "dev48_s16_v6p4v2_vs_v6p4",
+  "judge_model": "gpt-6.3-astra",
+  "reasoning_effort": "max",
+  "protocol": "ab_ba_dual_order_unprimed",
+  "split": "dev48",
+  "arms": [
+    "RouteA_v6_p4_P2v2",
+    "RouteA_v6_p4_P2"
+  ],
+  "position_ties": 9,
+  "slot_bias": {
+    "sub_cases": 32,
+    "slot_a_wins": 11,
+    "slot_b_wins": 21,
+    "slot_b_minus_a_overall": 0.1094
+  },
+  "summary": {
+    "RouteA_v6_p4_P2v2": {
+      "n": 16,
+      "consistent_wins": 3,
+      "consistent_win_rate": 0.1875,
+      "raw_mean_rank": 1.531,
+      "raw_wins_1st": 15,
+      "debiased_mean_scores": {
+        "naturalness": 2.969,
+        "timbre_realism": 2.844,
+        "intelligibility_articulation": 4.312,
+        "artifact_freedom": 3.109,
+        "overall": 3.062
+      },
+      "consistent_pairwise_wins": {
+        "RouteA_v6_p4_P2": 3,
+        "RouteA_v6_p4_P2v2": null
+      }
+    },
+    "RouteA_v6_p4_P2": {
+      "n": 16,
+      "consistent_wins": 4,
+      "consistent_win_rate": 0.25,
+      "raw_mean_rank": 1.469,
+      "raw_wins_1st": 17,
+      "debiased_mean_scores": {
+        "naturalness": 2.984,
+        "timbre_realism": 2.922,
+        "intelligibility_articulation": 4.359,
+        "artifact_freedom": 3.125,
+        "overall": 3.109
+      },
+      "consistent_pairwise_wins": {
+        "RouteA_v6_p4_P2v2": 4,
+        "RouteA_v6_p4_P2": null
+      }
+    }
+  },
+  "cases": [
+    {
+      "case_id": "d_m01_conv",
+      "consistent_winner": "RouteA_v6_p4_P2v2",
+      "debiased_scores": {
+        "RouteA_v6_p4_P2v2": {
+          "naturalness": 2.25,
+          "timbre_realism": 2.25,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 2.75,
+          "overall": 2.75
+        },
+        "RouteA_v6_p4_P2": {
+          "naturalness": 2.25,
+          "timbre_realism": 2.25,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 2.5,
+          "overall": 2.5
+        }
+      },
+      "ab": {
+        "sub_case_id": "d_m01_conv__ab",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2v2",
+          "B": "RouteA_v6_p4_P2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2v2": 1,
+          "RouteA_v6_p4_P2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2v2",
+          "timbre_realism": "RouteA_v6_p4_P2v2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2v2",
+          "artifact_freedom": "RouteA_v6_p4_P2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 2.0,
+            "timbre_realism": 2.0,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 2.5,
+            "overall": 2.5,
+            "brief_note": "At 0.1–1.5 s, the voice has slightly more body and distinct articulation, though the break between “you” and “hear” feels mechanical. At 4.1–5.4 s, “simulated throat” is clear but noticeably buzzy."
+          },
+          "RouteA_v6_p4_P2": {
+            "naturalness": 2.0,
+            "timbre_realism": 2.0,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 2.5,
+            "overall": 2.5,
+            "brief_note": "At 1.9–2.8 s, “comes directly” sounds slightly smoother but more muted. At 3.0–3.8 s, “from air moving” blends together somewhat. The final word retains a distinctly synthetic vocal texture."
+          }
+        },
+        "physical_defect_diagnosis": "Both voices exhibit a persistent metallic buzz on voiced sounds, somewhat rigid syllable transitions and an unnatural interruption between “you” and “hear.” A sounds marginally fuller and more clearly articulated. B has slightly less rasp but softer vocal definition. Both reproduce all target words intelligibly. The acoustic differences are very small.",
+        "verification": {
+          "case_id": "d_m01_conv__ab",
+          "attempt": 1,
+          "seconds": 70.8,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      },
+      "ba": {
+        "sub_case_id": "d_m01_conv__ba",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2",
+          "B": "RouteA_v6_p4_P2v2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2v2": 1,
+          "RouteA_v6_p4_P2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2v2",
+          "timbre_realism": "RouteA_v6_p4_P2v2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2",
+          "artifact_freedom": "RouteA_v6_p4_P2v2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2": {
+            "naturalness": 2.5,
+            "timbre_realism": 2.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 2.5,
+            "overall": 2.5,
+            "brief_note": "At 0.4–1.4 s, “sound you” has a grainy, buzzy quality, with an awkward break before “hear.” At 4.0–5.1 s, the consonants in “simulated throat” come through quite distinctly."
+          },
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 2.5,
+            "timbre_realism": 2.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.0,
+            "overall": 3.0,
+            "brief_note": "At 1.2–2.8 s, “hear right now comes directly” sounds slightly smoother and fuller. At 3.0–3.8 s, “from air moving” flows together, though the syllables still have a somewhat mechanical cadence."
+          }
+        },
+        "physical_defect_diagnosis": "Both readings have a slightly wavering, grainy vocal tone, conspicuously separated syllables and an unnatural hesitation between “you” and “hear.” A has a more pronounced rough edge during voiced passages. B sounds marginally steadier, while A has slightly sharper consonant definition. Both reproduce the target words intelligibly. The audible differences are small.",
+        "verification": {
+          "case_id": "d_m01_conv__ba",
+          "attempt": 1,
+          "seconds": 64.2,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      }
+    },
+    {
+      "case_id": "d_m04_nas",
+      "consistent_winner": "tie_position_bias",
+      "debiased_scores": {
+        "RouteA_v6_p4_P2v2": {
+          "naturalness": 3.5,
+          "timbre_realism": 3.5,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.75,
+          "overall": 3.75
+        },
+        "RouteA_v6_p4_P2": {
+          "naturalness": 3.5,
+          "timbre_realism": 3.5,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.75,
+          "overall": 3.75
+        }
+      },
+      "ab": {
+        "sub_case_id": "d_m04_nas__ab",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2v2",
+          "B": "RouteA_v6_p4_P2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2": 1,
+          "RouteA_v6_p4_P2v2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2",
+          "timbre_realism": "RouteA_v6_p4_P2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2",
+          "artifact_freedom": "RouteA_v6_p4_P2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 3.5,
+            "timbre_realism": 3.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.5,
+            "overall": 3.5,
+            "brief_note": "At 0.2–1.5 s, the voice has a slightly grainy, artificial edge through “rain murmured.” The transition into “along” is compressed. At 3.1–4.8 s, the words remain clear, though the vowels sound a little rough."
+          },
+          "RouteA_v6_p4_P2": {
+            "naturalness": 3.5,
+            "timbre_realism": 4.0,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 4.0,
+            "overall": 4.0,
+            "brief_note": "At 0.8–2.5 s, “murmured along the narrow lane” sounds slightly smoother and more rounded. At 3.1–4.9 s, “green lemons warm and mellow” has a clearer, more continuous vocal tone and a gentle closing cadence."
+          }
+        },
+        "physical_defect_diagnosis": "The difference is subtle. A has a slightly more audible grain in the voiced sounds, particularly around “murmured” and “green.” Both have very similar pacing, a reduced opening vowel in “along,” and a faint click near the restart around 2.7 s. B sounds marginally smoother overall. No clear difference in word accuracy was audible.",
+        "verification": {
+          "case_id": "d_m04_nas__ab",
+          "attempt": 1,
+          "seconds": 56.9,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      },
+      "ba": {
+        "sub_case_id": "d_m04_nas__ba",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2",
+          "B": "RouteA_v6_p4_P2v2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2v2": 1,
+          "RouteA_v6_p4_P2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2v2",
+          "timbre_realism": "RouteA_v6_p4_P2v2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2v2",
+          "artifact_freedom": "RouteA_v6_p4_P2v2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2": {
+            "naturalness": 3.5,
+            "timbre_realism": 3,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.5,
+            "overall": 3.5,
+            "brief_note": "At 0.4–1.5 s, “rain murmured along” has a slightly grainy, uneven vocal texture. At 3.1–4.9 s, the vowels sound a little fuzzy and strained. The words remain clear."
+          },
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 3.5,
+            "timbre_realism": 3.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 4,
+            "overall": 4,
+            "brief_note": "At 0.4–1.5 s, the voice sounds slightly fuller and steadier. At 3.1–4.9 s, “green lemons warm and mellow” has smoother vowel transitions and a cleaner finish. The delivery still sounds somewhat measured."
+          }
+        },
+        "physical_defect_diagnosis": "Both clips have very similar timing, emphasis and pronunciation. A has a faint rough, fluttering quality within sustained voiced sounds, especially in the second clause. B retains some of that texture but sounds more continuous and less grainy. The difference is small, with no clear word omissions or major disruptions in either clip.",
+        "verification": {
+          "case_id": "d_m04_nas__ba",
+          "attempt": 1,
+          "seconds": 60.5,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      }
+    },
+    {
+      "case_id": "d_m07_rhot",
+      "consistent_winner": "RouteA_v6_p4_P2",
+      "debiased_scores": {
+        "RouteA_v6_p4_P2v2": {
+          "naturalness": 3.0,
+          "timbre_realism": 3.0,
+          "intelligibility_articulation": 4.25,
+          "artifact_freedom": 3.0,
+          "overall": 3.0
+        },
+        "RouteA_v6_p4_P2": {
+          "naturalness": 3.5,
+          "timbre_realism": 3.5,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.5,
+          "overall": 3.5
+        }
+      },
+      "ab": {
+        "sub_case_id": "d_m07_rhot__ab",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2v2",
+          "B": "RouteA_v6_p4_P2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2": 1,
+          "RouteA_v6_p4_P2v2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2",
+          "timbre_realism": "RouteA_v6_p4_P2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2",
+          "artifact_freedom": "RouteA_v6_p4_P2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 2.5,
+            "timbre_realism": 2.5,
+            "intelligibility_articulation": 4.0,
+            "artifact_freedom": 2.5,
+            "overall": 2.5,
+            "brief_note": "0.0–1.5s: Fairly rigid delivery, with a grainy vocal quality through “birds circle around.” 2.6–3.6s: A slight rough catch in “before returning.” 3.8–5.0s: The final words sound somewhat compressed together. All words are recognizable."
+          },
+          "RouteA_v6_p4_P2": {
+            "naturalness": 3.0,
+            "timbre_realism": 3.0,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.0,
+            "overall": 3.0,
+            "brief_note": "0.0–1.5s: Slightly smoother vocal tone and clearer articulation through “birds circle around.” 2.6–3.6s: More continuous voicing through “before returning.” 3.8–5.0s: “Sturdy birch trees” remains clear, though the cadence still sounds mechanical."
+          }
+        },
+        "physical_defect_diagnosis": "Both readings have very similar timing, limited melodic variation and a somewhat synthetic, grainy vocal texture. A has slightly more audible roughness and unevenness in the voiced transitions, particularly around “before returning.” B sounds marginally smoother and more distinct. The difference is small, and neither reading has an obvious missing or substituted word.",
+        "verification": {
+          "case_id": "d_m07_rhot__ab",
+          "attempt": 1,
+          "seconds": 67.4,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      },
+      "ba": {
+        "sub_case_id": "d_m07_rhot__ba",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2",
+          "B": "RouteA_v6_p4_P2v2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2": 1,
+          "RouteA_v6_p4_P2v2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2",
+          "timbre_realism": "RouteA_v6_p4_P2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2",
+          "artifact_freedom": "RouteA_v6_p4_P2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2": {
+            "naturalness": 4.0,
+            "timbre_realism": 4.0,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 4.0,
+            "overall": 4.0,
+            "brief_note": "At 0.1–1.5s, “Early birds circle around” has a fairly smooth, rounded vocal tone. At 2.5–3.5s, “before returning to their” flows clearly, although the delivery sounds slightly mechanical. The final words are distinct."
+          },
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 3.5,
+            "timbre_realism": 3.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.5,
+            "overall": 3.5,
+            "brief_note": "At 0.5–1.3s, “birds circle” sounds a little tighter and less fluid. At 1.7–2.4s and 2.5–3.4s, the vowels in “purple ridge” and “before returning” have a slightly rougher, more synthetic texture. All words remain understandable."
+          }
+        },
+        "physical_defect_diagnosis": "The differences are subtle. Both voices have similar pacing and a slightly mechanical cadence. B has a faint buzzy, uneven quality in the voiced portions, especially around “purple” and “returning.” A sounds marginally smoother and more continuous, with slightly clearer consonant transitions. Neither has an obvious word omission or major audible dropout.",
+        "verification": {
+          "case_id": "d_m07_rhot__ba",
+          "attempt": 1,
+          "seconds": 65.6,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      }
+    },
+    {
+      "case_id": "d_m10_short",
+      "consistent_winner": "tie_position_bias",
+      "debiased_scores": {
+        "RouteA_v6_p4_P2v2": {
+          "naturalness": 3.0,
+          "timbre_realism": 3.0,
+          "intelligibility_articulation": 4.25,
+          "artifact_freedom": 3.0,
+          "overall": 3.0
+        },
+        "RouteA_v6_p4_P2": {
+          "naturalness": 3.0,
+          "timbre_realism": 3.0,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.0,
+          "overall": 3.0
+        }
+      },
+      "ab": {
+        "sub_case_id": "d_m10_short__ab",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2v2",
+          "B": "RouteA_v6_p4_P2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2": 1,
+          "RouteA_v6_p4_P2v2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2",
+          "timbre_realism": "RouteA_v6_p4_P2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2",
+          "artifact_freedom": "RouteA_v6_p4_P2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 2.5,
+            "timbre_realism": 2.5,
+            "intelligibility_articulation": 4.0,
+            "artifact_freedom": 2.5,
+            "overall": 2.5,
+            "brief_note": "Around 0.1–0.6 s, “wait right” sounds tightly compressed together, with a conspicuously sharp consonant transition. Around 0.6–1.0 s, “here” has a slightly buzzy, mechanical vowel quality and an abrupt finish."
+          },
+          "RouteA_v6_p4_P2": {
+            "naturalness": 3.0,
+            "timbre_realism": 3.0,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.0,
+            "overall": 3.0,
+            "brief_note": "Around 0.1–0.6 s, “wait right” is slightly smoother and easier to distinguish. Around 0.6–1.0 s, “here” sounds a little softer and more naturally voiced, although the delivery still feels stiff."
+          }
+        },
+        "physical_defect_diagnosis": "Both clips have a short, somewhat mechanical cadence and a sharp transition between the first two words. A has a more pronounced grainy, buzzy coloration on the final vowel. B sounds marginally smoother and clearer. The differences are small, and both reproduce all three words.",
+        "verification": {
+          "case_id": "d_m10_short__ab",
+          "attempt": 1,
+          "seconds": 57.2,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      },
+      "ba": {
+        "sub_case_id": "d_m10_short__ba",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2",
+          "B": "RouteA_v6_p4_P2v2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2v2": 1,
+          "RouteA_v6_p4_P2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2v2",
+          "timbre_realism": "RouteA_v6_p4_P2v2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2v2",
+          "artifact_freedom": "RouteA_v6_p4_P2v2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2": {
+            "naturalness": 3.0,
+            "timbre_realism": 3.0,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.0,
+            "overall": 3.0,
+            "brief_note": "At 0.08–0.60 s, “wait right” sounds tightly joined and slightly scratchy. Around 0.65–1.00 s, “here” has a grainy, uneven vocal texture as the pitch falls."
+          },
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 3.5,
+            "timbre_realism": 3.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.5,
+            "overall": 3.5,
+            "brief_note": "At 0.08–0.60 s, “wait right” is brisk but slightly smoother and clearer. Around 0.65–1.00 s, “here” has a more even vocal tone and a smoother ending."
+          }
+        },
+        "physical_defect_diagnosis": "Both have a slightly stiff, compressed-sounding delivery and a pronounced consonant transition between “wait” and “right.” A has a more noticeable buzzy, grainy quality on the voiced portions, particularly toward the end of “here.” B sounds marginally smoother. All three words are intelligible in both clips.",
+        "verification": {
+          "case_id": "d_m10_short__ba",
+          "attempt": 1,
+          "seconds": 72.6,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      }
+    },
+    {
+      "case_id": "d_m_03_sibi",
+      "consistent_winner": "tie_position_bias",
+      "debiased_scores": {
+        "RouteA_v6_p4_P2v2": {
+          "naturalness": 3.75,
+          "timbre_realism": 3.5,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.75,
+          "overall": 3.5
+        },
+        "RouteA_v6_p4_P2": {
+          "naturalness": 3.75,
+          "timbre_realism": 3.5,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.75,
+          "overall": 3.75
+        }
+      },
+      "ab": {
+        "sub_case_id": "d_m_03_sibi__ab",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2v2",
+          "B": "RouteA_v6_p4_P2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2": 1,
+          "RouteA_v6_p4_P2v2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2",
+          "timbre_realism": "RouteA_v6_p4_P2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2",
+          "artifact_freedom": "RouteA_v6_p4_P2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 4.0,
+            "timbre_realism": 3.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.5,
+            "overall": 3.5,
+            "brief_note": "0.1–1.4 s, the opening sounds slightly grainy. 1.5–2.4 s, a faint wavering quality accompanies “sealed orders.” The sentence remains clearly intelligible throughout."
+          },
+          "RouteA_v6_p4_P2": {
+            "naturalness": 4.0,
+            "timbre_realism": 4.0,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 4.0,
+            "overall": 4.0,
+            "brief_note": "0.1–1.4 s, the voice sounds slightly fuller and smoother. 1.5–2.4 s, the vowels in “sealed orders” are steadier. 2.7–5.6 s, the phrasing flows clearly into the final pitch drop."
+          }
+        },
+        "physical_defect_diagnosis": "The differences are subtle. A has a slightly rougher, uneven buzzing texture on voiced sounds, particularly around “sealed orders.” B sounds smoother and more continuous. Both have very similar pacing, stress and articulation, with no clear word omissions or substitutions.",
+        "verification": {
+          "case_id": "d_m_03_sibi__ab",
+          "attempt": 1,
+          "seconds": 69.4,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      },
+      "ba": {
+        "sub_case_id": "d_m_03_sibi__ba",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2",
+          "B": "RouteA_v6_p4_P2v2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2v2": 1,
+          "RouteA_v6_p4_P2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2v2",
+          "timbre_realism": "RouteA_v6_p4_P2v2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2v2",
+          "artifact_freedom": "RouteA_v6_p4_P2v2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2": {
+            "naturalness": 3.5,
+            "timbre_realism": 3.0,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.5,
+            "overall": 3.5,
+            "brief_note": "0.0–1.4s, the opening sounds slightly grainy and stiff. 1.5–2.5s, the voice has a faint wavering texture on “sealed orders.” 2.7–5.7s, the words remain clear, though the delivery feels somewhat mechanical."
+          },
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 3.5,
+            "timbre_realism": 3.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 4.0,
+            "overall": 3.5,
+            "brief_note": "0.0–1.4s, the voice sounds slightly more solid and the consonants more distinct. 1.5–2.5s, “sealed orders” sounds smoother. 2.7–5.7s, the phrasing remains slightly stiff but intelligible throughout."
+          }
+        },
+        "physical_defect_diagnosis": "A has a little more audible grain and unevenness in the voiced sounds, particularly around “orders.” B has a steadier vocal tone and slightly cleaner consonant transitions. Both share very similar timing and a somewhat synthetic, measured cadence. The difference is small, with no clear word omissions or substitutions in either clip.",
+        "verification": {
+          "case_id": "d_m_03_sibi__ba",
+          "attempt": 1,
+          "seconds": 57.3,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      }
+    },
+    {
+      "case_id": "d_m_06_mult",
+      "consistent_winner": "RouteA_v6_p4_P2",
+      "debiased_scores": {
+        "RouteA_v6_p4_P2v2": {
+          "naturalness": 2.5,
+          "timbre_realism": 2.25,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 2.5,
+          "overall": 2.5
+        },
+        "RouteA_v6_p4_P2": {
+          "naturalness": 2.5,
+          "timbre_realism": 2.5,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 2.75,
+          "overall": 2.5
+        }
+      },
+      "ab": {
+        "sub_case_id": "d_m_06_mult__ab",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2v2",
+          "B": "RouteA_v6_p4_P2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2": 1,
+          "RouteA_v6_p4_P2v2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2",
+          "timbre_realism": "RouteA_v6_p4_P2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2",
+          "artifact_freedom": "RouteA_v6_p4_P2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 2.5,
+            "timbre_realism": 2.5,
+            "intelligibility_articulation": 4,
+            "artifact_freedom": 2.5,
+            "overall": 2.5,
+            "brief_note": "0.2–1.2 s: “must not eat” sounds rather segmented. 1.6–2.7 s: the initial consonant of “cap” is ambiguous, and “head” has a grainy, synthetic edge. 3.6–4.9 s: the final phrase sounds mechanically paced."
+          },
+          "RouteA_v6_p4_P2": {
+            "naturalness": 2.5,
+            "timbre_realism": 2.5,
+            "intelligibility_articulation": 4,
+            "artifact_freedom": 3,
+            "overall": 2.5,
+            "brief_note": "0.2–1.2 s: similarly rigid emphasis on “must not eat.” 1.6–2.7 s: “cap” remains somewhat ambiguous, though the voice sounds slightly smoother through “head.” 2.8–3.4 s: “she said” sounds marginally cleaner."
+          }
+        },
+        "physical_defect_diagnosis": "Both clips have nearly identical phrasing, conspicuously segmented syllables and a somewhat buzzy, artificial vocal texture. A has slightly more audible roughness on sustained vowels, particularly around “head” and “said.” B has a very small advantage in smoothness and clarity. The differences are subtle.",
+        "verification": {
+          "case_id": "d_m_06_mult__ab",
+          "attempt": 1,
+          "seconds": 67.6,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      },
+      "ba": {
+        "sub_case_id": "d_m_06_mult__ba",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2",
+          "B": "RouteA_v6_p4_P2v2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2": 1,
+          "RouteA_v6_p4_P2v2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2",
+          "timbre_realism": "RouteA_v6_p4_P2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2",
+          "artifact_freedom": "RouteA_v6_p4_P2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2": {
+            "naturalness": 2.5,
+            "timbre_realism": 2.5,
+            "intelligibility_articulation": 4.0,
+            "artifact_freedom": 2.5,
+            "overall": 2.5,
+            "brief_note": "0.0–1.2s, the words sound somewhat individually stressed and clipped. 1.3–2.6s, the vowel in “head” has a slightly fuller tone, though the voice still sounds synthetic. 3.6–5.0s, the final phrase runs together a little."
+          },
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 2.5,
+            "timbre_realism": 2.0,
+            "intelligibility_articulation": 4.0,
+            "artifact_freedom": 2.5,
+            "overall": 2.5,
+            "brief_note": "0.0–1.2s, the delivery has the same rather mechanical cadence. 1.6–2.6s, “cap” has an indistinct initial consonant and “head” sounds slightly thin and buzzy. 2.8–3.5s, “she said” retains that slightly artificial vocal texture."
+          }
+        },
+        "physical_defect_diagnosis": "Both clips have a remarkably similar stop-start rhythm, slightly buzzy sustained vowels and uneven consonant definition. The initial sound of “cap” is particularly ambiguous in both. A sounds marginally fuller and smoother through the voiced portions. Differences in articulation, timing and audible distortion are very slight.",
+        "verification": {
+          "case_id": "d_m_06_mult__ba",
+          "attempt": 1,
+          "seconds": 64.5,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      }
+    },
+    {
+      "case_id": "d_m_09_excl",
+      "consistent_winner": "RouteA_v6_p4_P2",
+      "debiased_scores": {
+        "RouteA_v6_p4_P2v2": {
+          "naturalness": 3.5,
+          "timbre_realism": 3.25,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.25,
+          "overall": 3.25
+        },
+        "RouteA_v6_p4_P2": {
+          "naturalness": 3.5,
+          "timbre_realism": 3.75,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.75,
+          "overall": 3.75
+        }
+      },
+      "ab": {
+        "sub_case_id": "d_m_09_excl__ab",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2v2",
+          "B": "RouteA_v6_p4_P2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2": 1,
+          "RouteA_v6_p4_P2v2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2",
+          "timbre_realism": "RouteA_v6_p4_P2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2",
+          "artifact_freedom": "RouteA_v6_p4_P2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 3.5,
+            "timbre_realism": 3.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.5,
+            "overall": 3.5,
+            "brief_note": "At 0.0–1.2 s, the opening runs together slightly, with a grainy quality to 'bombardment.' At 2.3–3.1 s, 'they tell me' sounds somewhat stiff. The closing 'these parts' at 4.6–5.5 s has a faintly rough, fluttery texture. All words are understandable."
+          },
+          "RouteA_v6_p4_P2": {
+            "naturalness": 3.5,
+            "timbre_realism": 4.0,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 4.0,
+            "overall": 4.0,
+            "brief_note": "At 0.5–2.2 s, 'bombardment of Fort Sumter' sounds slightly smoother and more vocally coherent. The pause before 'they tell me' at 2.3 s is convincing, although the delivery remains restrained. At 3.4–5.5 s, the final sentence sounds marginally cleaner and more fluid."
+          }
+        },
+        "physical_defect_diagnosis": "The difference is subtle. A has a slightly more uneven, grainy voiced texture, particularly through 'bombardment' and the closing 'parts.' B sounds steadier and smoother in those passages. Both share very similar timing, a compressed opening, and somewhat subdued exclamatory inflection. Neither has an obvious word omission or major audible breakup.",
+        "verification": {
+          "case_id": "d_m_09_excl__ab",
+          "attempt": 1,
+          "seconds": 56.2,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      },
+      "ba": {
+        "sub_case_id": "d_m_09_excl__ba",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2",
+          "B": "RouteA_v6_p4_P2v2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2": 1,
+          "RouteA_v6_p4_P2v2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2",
+          "timbre_realism": "RouteA_v6_p4_P2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2",
+          "artifact_freedom": "RouteA_v6_p4_P2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2": {
+            "naturalness": 3.5,
+            "timbre_realism": 3.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.5,
+            "overall": 3.5,
+            "brief_note": "At 0.0–0.6s the opening words run together slightly. The voice sounds fairly full through ‘bombardment’ and ‘Fort Sumter’ (0.6–2.2s). The pause before ‘they tell me’ works well, although the final sentence (3.4–5.2s) sounds somewhat restrained."
+          },
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 3.5,
+            "timbre_realism": 3,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3,
+            "overall": 3,
+            "brief_note": "The phrasing is very similar to A. There is a slightly rougher, more synthetic vocal texture around ‘bombardment’ (0.6–1.2s) and ‘stir in these parts’ (4.1–5.2s). The words remain readily intelligible."
+          }
+        },
+        "physical_defect_diagnosis": "The difference is subtle. B has a slightly grainier, more buzzy edge to the voiced sounds, especially toward the end of the second sentence. A sounds smoother and marginally clearer at the transitions between words. Both share a somewhat compressed opening and limited expressive variation. I heard no clear word omissions or substitutions in either clip.",
+        "verification": {
+          "case_id": "d_m_09_excl__ba",
+          "attempt": 1,
+          "seconds": 59.5,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      }
+    },
+    {
+      "case_id": "d_m_12_mult",
+      "consistent_winner": "tie_position_bias",
+      "debiased_scores": {
+        "RouteA_v6_p4_P2v2": {
+          "naturalness": 3.25,
+          "timbre_realism": 3.0,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.25,
+          "overall": 3.25
+        },
+        "RouteA_v6_p4_P2": {
+          "naturalness": 3.25,
+          "timbre_realism": 3.0,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.25,
+          "overall": 3.5
+        }
+      },
+      "ab": {
+        "sub_case_id": "d_m_12_mult__ab",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2v2",
+          "B": "RouteA_v6_p4_P2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2": 1,
+          "RouteA_v6_p4_P2v2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2",
+          "timbre_realism": "RouteA_v6_p4_P2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2",
+          "artifact_freedom": "RouteA_v6_p4_P2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 3.0,
+            "timbre_realism": 2.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.0,
+            "overall": 3.0,
+            "brief_note": "0.0–1.6s: Clear but rather mechanical opening. 1.8–2.5s: The vowel in “aware” sounds pinched and slightly grainy. 2.6–4.6s: A faint rattling quality accompanies the quick succession of syllables. The closing phrase is intelligible but somewhat stiff."
+          },
+          "RouteA_v6_p4_P2": {
+            "naturalness": 3.0,
+            "timbre_realism": 3.0,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.5,
+            "overall": 3.5,
+            "brief_note": "0.0–1.6s: Similar deliberate phrasing with a slightly smoother vocal tone. 1.8–2.5s: “Aware” sounds fuller and steadier. 2.6–4.6s: The connected words sound cleaner, although still rather hurried. 4.6–6.2s: The voice retains a slightly synthetic quality through the ending."
+          }
+        },
+        "physical_defect_diagnosis": "Both readings have very similar timing, with conspicuous pauses around “I am aware” and a comparatively rushed second half. A has a slightly rougher, more buzzy texture during voiced syllables, particularly around “aware” and “my admission.” B sustains a more even vocal tone and slightly clearer transitions between sounds. Both preserve the target wording. The preference is modest.",
+        "verification": {
+          "case_id": "d_m_12_mult__ab",
+          "attempt": 1,
+          "seconds": 72.4,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      },
+      "ba": {
+        "sub_case_id": "d_m_12_mult__ba",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2",
+          "B": "RouteA_v6_p4_P2v2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2v2": 1,
+          "RouteA_v6_p4_P2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2v2",
+          "timbre_realism": "RouteA_v6_p4_P2v2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2",
+          "artifact_freedom": "RouteA_v6_p4_P2v2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2": {
+            "naturalness": 3.5,
+            "timbre_realism": 3.0,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.0,
+            "overall": 3.5,
+            "brief_note": "Clear consonants throughout, particularly in “Madame's maids” (4.7–5.5s). A slightly grainy, wavering vocal quality is audible on “aware” (1.6–2.4s) and the closing “honor” (5.6–6.0s)."
+          },
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 3.5,
+            "timbre_realism": 3.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.5,
+            "overall": 3.5,
+            "brief_note": "Slightly smoother, fuller voicing on “recommendation” (0.7–1.5s) and “I am aware” (1.6–2.4s). The passage through “among the number of” (3.8–4.8s) sounds somewhat hurried, but the words remain intelligible."
+          }
+        },
+        "physical_defect_diagnosis": "The two readings sound extremely similar in timing, emphasis and pronunciation. A has a slightly rougher, more fluttering edge to sustained vowels, while B sounds marginally steadier. A's consonants sound a little more distinct. Both retain a somewhat mechanical cadence through the latter half of the sentence. No clear word omissions or substitutions were audible.",
+        "verification": {
+          "case_id": "d_m_12_mult__ba",
+          "attempt": 1,
+          "seconds": 73.2,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      }
+    },
+    {
+      "case_id": "d_f01_conv",
+      "consistent_winner": "tie_position_bias",
+      "debiased_scores": {
+        "RouteA_v6_p4_P2v2": {
+          "naturalness": 2.5,
+          "timbre_realism": 2.25,
+          "intelligibility_articulation": 3.75,
+          "artifact_freedom": 2.75,
+          "overall": 2.75
+        },
+        "RouteA_v6_p4_P2": {
+          "naturalness": 2.5,
+          "timbre_realism": 2.5,
+          "intelligibility_articulation": 3.75,
+          "artifact_freedom": 2.5,
+          "overall": 2.5
+        }
+      },
+      "ab": {
+        "sub_case_id": "d_f01_conv__ab",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2v2",
+          "B": "RouteA_v6_p4_P2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2v2": 1,
+          "RouteA_v6_p4_P2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2v2",
+          "timbre_realism": "RouteA_v6_p4_P2v2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2v2",
+          "artifact_freedom": "RouteA_v6_p4_P2v2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 2.5,
+            "timbre_realism": 2.5,
+            "intelligibility_articulation": 4.0,
+            "artifact_freedom": 3.0,
+            "overall": 3.0,
+            "brief_note": "At 0.2–1.7 s, the voice has a slightly buzzy, artificial quality despite reasonably clear phrasing. At 3.5–4.4 s, the sounds in “smoke drifts out” are marginally more distinct than in B."
+          },
+          "RouteA_v6_p4_P2": {
+            "naturalness": 2.5,
+            "timbre_realism": 2.5,
+            "intelligibility_articulation": 4.0,
+            "artifact_freedom": 2.5,
+            "overall": 2.5,
+            "brief_note": "At 1.0–1.7 s, “silver kettle” sounds slightly grainy and the consonant leading into “kettle” is indistinct. At 3.5–4.4 s, “smoke drifts out” has a somewhat rougher, less clearly separated sound."
+          }
+        },
+        "physical_defect_diagnosis": "Both have nearly identical pacing and a thin, slightly wavering synthetic vocal quality. The initial sound of “smoke” has a sh-like character in both. B has marginally more audible grain and blurring through the consonant transitions near the end. The overall preference for A is slight.",
+        "verification": {
+          "case_id": "d_f01_conv__ab",
+          "attempt": 1,
+          "seconds": 78.1,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      },
+      "ba": {
+        "sub_case_id": "d_f01_conv__ba",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2",
+          "B": "RouteA_v6_p4_P2v2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2": 1,
+          "RouteA_v6_p4_P2v2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2",
+          "timbre_realism": "RouteA_v6_p4_P2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2",
+          "artifact_freedom": "RouteA_v6_p4_P2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2": {
+            "naturalness": 2.5,
+            "timbre_realism": 2.5,
+            "intelligibility_articulation": 3.5,
+            "artifact_freedom": 2.5,
+            "overall": 2.5,
+            "brief_note": "0.2–0.9s: Slightly smoother voicing through “Please leave.” 1.0–1.8s: “Silver kettle” sounds somewhat mechanical, with an indistinct initial consonant in “kettle.” 2.1–2.9s: The transition from “counter” into “until” flows marginally better."
+          },
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 2.5,
+            "timbre_realism": 2.0,
+            "intelligibility_articulation": 3.5,
+            "artifact_freedom": 2.5,
+            "overall": 2.5,
+            "brief_note": "0.2–1.8s: A slightly more brittle, wavering quality to the vowels in “Please leave the silver kettle.” 2.1–2.9s: “Counter until” sounds a little squeezed together. 3.3–4.3s: The consonants in “smoke drifts out” sound blurred."
+          }
+        },
+        "physical_defect_diagnosis": "Both voices have a conspicuously synthetic, slightly buzzy and wavering vocal texture, marginally stronger in B. Both pause briefly after “kettle” and then move rapidly through the remaining words. The onset of “smoke” has a sh-like sound, and the consonants between “drifts” and “out” merge somewhat. The wording remains largely intelligible. The differences between candidates are very small.",
+        "verification": {
+          "case_id": "d_f01_conv__ba",
+          "attempt": 1,
+          "seconds": 75.4,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      }
+    },
+    {
+      "case_id": "d_f04_nas",
+      "consistent_winner": "RouteA_v6_p4_P2v2",
+      "debiased_scores": {
+        "RouteA_v6_p4_P2v2": {
+          "naturalness": 2.0,
+          "timbre_realism": 2.0,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 2.75,
+          "overall": 2.5
+        },
+        "RouteA_v6_p4_P2": {
+          "naturalness": 2.0,
+          "timbre_realism": 2.0,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 2.5,
+          "overall": 2.5
+        }
+      },
+      "ab": {
+        "sub_case_id": "d_f04_nas__ab",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2v2",
+          "B": "RouteA_v6_p4_P2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2v2": 1,
+          "RouteA_v6_p4_P2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2v2",
+          "timbre_realism": "RouteA_v6_p4_P2v2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2v2",
+          "artifact_freedom": "RouteA_v6_p4_P2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 2.0,
+            "timbre_realism": 2.0,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 2.5,
+            "overall": 2.5,
+            "brief_note": "0.0–1.2s, sharply defined but mechanical opening. 1.2–2.3s, a slightly wavering, buzzy quality through “calmly blend honey.” 3.5–5.2s, clear consonants despite the hurried closing phrase."
+          },
+          "RouteA_v6_p4_P2": {
+            "naturalness": 2.0,
+            "timbre_realism": 2.0,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 2.5,
+            "overall": 2.5,
+            "brief_note": "0.0–1.2s, slightly softer vocal edges with similarly rigid phrasing. 1.2–3.0s, vowels sound somewhat hollow and synthetic. 3.5–5.2s, the words run together slightly more, though intelligible."
+          }
+        },
+        "physical_defect_diagnosis": "Both exhibit a thin, buzzy vocal texture, uneven vowel resonance and unusually mechanical syllable transitions. A has marginally clearer articulation and more distinct vocal contours. B sounds slightly smoother but less defined. The audible differences are very small.",
+        "verification": {
+          "case_id": "d_f04_nas__ab",
+          "attempt": 1,
+          "seconds": 64.1,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      },
+      "ba": {
+        "sub_case_id": "d_f04_nas__ba",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2",
+          "B": "RouteA_v6_p4_P2v2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2v2": 1,
+          "RouteA_v6_p4_P2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2v2",
+          "timbre_realism": "RouteA_v6_p4_P2v2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2v2",
+          "artifact_freedom": "RouteA_v6_p4_P2v2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2": {
+            "naturalness": 2,
+            "timbre_realism": 2,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 2.5,
+            "overall": 2.5,
+            "brief_note": "0.0–1.1s: Rather mechanical syllable timing on “Long summer evenings.” 1.1–2.4s: A slightly rough, wavering vocal quality through “calmly blend honey.” 3.3–5.5s: The closing phrase sounds somewhat grainy and rushed, although the words remain clear."
+          },
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 2,
+            "timbre_realism": 2,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3,
+            "overall": 2.5,
+            "brief_note": "0.0–1.1s: Similarly rigid opening cadence. 1.1–2.4s: Slightly smoother voicing and clearer transitions through “calmly blend honey.” 2.5–3.1s: “Vanilla” has a conspicuously isolated pitch contour. 3.3–5.5s: Marginally cleaner vocal texture through the closing phrase."
+          }
+        },
+        "physical_defect_diagnosis": "Both clips have a distinctly synthetic, buzzy vocal texture, somewhat stepped pitch movement and tightly spaced syllables. A has slightly more audible roughness during voiced transitions, while B sounds marginally smoother and more continuous. Both preserve the target wording. The audible difference is small, with the shared unnatural vocal quality considerably more prominent than the differences between them.",
+        "verification": {
+          "case_id": "d_f04_nas__ba",
+          "attempt": 1,
+          "seconds": 63.1,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      }
+    },
+    {
+      "case_id": "d_f07_rhot",
+      "consistent_winner": "tie_position_bias",
+      "debiased_scores": {
+        "RouteA_v6_p4_P2v2": {
+          "naturalness": 3.0,
+          "timbre_realism": 3.0,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 3.0,
+          "overall": 3.0
+        },
+        "RouteA_v6_p4_P2": {
+          "naturalness": 2.75,
+          "timbre_realism": 2.75,
+          "intelligibility_articulation": 4.0,
+          "artifact_freedom": 3.0,
+          "overall": 3.0
+        }
+      },
+      "ab": {
+        "sub_case_id": "d_f07_rhot__ab",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2v2",
+          "B": "RouteA_v6_p4_P2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2": 1,
+          "RouteA_v6_p4_P2v2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2",
+          "timbre_realism": "RouteA_v6_p4_P2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2v2",
+          "artifact_freedom": "RouteA_v6_p4_P2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 3.0,
+            "timbre_realism": 3.0,
+            "intelligibility_articulation": 4.0,
+            "artifact_freedom": 3.0,
+            "overall": 3.0,
+            "brief_note": "The opening through ‘learned’ (0.0–1.0 s) is clear. ‘Carve curved wooden’ (1.2–2.3 s) has a slightly rough, uneven vocal texture. The consonants remain fairly distinct."
+          },
+          "RouteA_v6_p4_P2": {
+            "naturalness": 3.0,
+            "timbre_realism": 3.0,
+            "intelligibility_articulation": 4.0,
+            "artifact_freedom": 3.5,
+            "overall": 3.5,
+            "brief_note": "Slightly smoother voicing through ‘wooden oars’ (1.9–2.6 s) and ‘northern border’ (2.9–3.8 s). The short connecting words before ‘lake’ (3.8–4.2 s) sound somewhat blurred."
+          }
+        },
+        "physical_defect_diagnosis": "Both clips have very similar pacing and a slightly grainy, synthetic vocal quality. A has a more audible roughness during the transitions between ‘carve,’ ‘curved,’ and ‘wooden.’ B sounds marginally steadier and rounder, although some consonant boundaries are softer. The differences are subtle, and the intended sentence is understandable in both.",
+        "verification": {
+          "case_id": "d_f07_rhot__ab",
+          "attempt": 1,
+          "seconds": 66.2,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      },
+      "ba": {
+        "sub_case_id": "d_f07_rhot__ba",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2",
+          "B": "RouteA_v6_p4_P2v2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2v2": 1,
+          "RouteA_v6_p4_P2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2v2",
+          "timbre_realism": "RouteA_v6_p4_P2v2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2v2",
+          "artifact_freedom": "RouteA_v6_p4_P2v2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2": {
+            "naturalness": 2.5,
+            "timbre_realism": 2.5,
+            "intelligibility_articulation": 4.0,
+            "artifact_freedom": 2.5,
+            "overall": 2.5,
+            "brief_note": "The pause after 'learned' (0.9–1.3 s) feels abrupt. 'Carve curved' (1.3–2.0 s) sounds slightly raspy and blurred together. There is a wavering quality to 'northern border' (3.0–3.8 s)."
+          },
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 3.0,
+            "timbre_realism": 3.0,
+            "intelligibility_articulation": 4.0,
+            "artifact_freedom": 3.0,
+            "overall": 3.0,
+            "brief_note": "'Carve curved' (1.3–2.0 s) sounds slightly more distinct, and the voice carries more smoothly through 'oars near the northern border' (2.3–3.8 s). The pause after 'learned' remains conspicuous, and 'of the' (3.8–4.1 s) feels rushed."
+          }
+        },
+        "physical_defect_diagnosis": "Both readings have very similar timing and a somewhat mechanical cadence. A has a more pronounced grainy, wavering edge to the voiced sounds, particularly through 'carve curved' and 'northern border.' B sounds marginally steadier and less rough. Both are understandable, with no clear word substitutions.",
+        "verification": {
+          "case_id": "d_f07_rhot__ba",
+          "attempt": 1,
+          "seconds": 67.2,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      }
+    },
+    {
+      "case_id": "d_f10_short",
+      "consistent_winner": "RouteA_v6_p4_P2",
+      "debiased_scores": {
+        "RouteA_v6_p4_P2v2": {
+          "naturalness": 2.5,
+          "timbre_realism": 2.0,
+          "intelligibility_articulation": 4.25,
+          "artifact_freedom": 2.5,
+          "overall": 2.5
+        },
+        "RouteA_v6_p4_P2": {
+          "naturalness": 2.75,
+          "timbre_realism": 2.5,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.0,
+          "overall": 3.0
+        }
+      },
+      "ab": {
+        "sub_case_id": "d_f10_short__ab",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2v2",
+          "B": "RouteA_v6_p4_P2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2": 1,
+          "RouteA_v6_p4_P2v2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2",
+          "timbre_realism": "RouteA_v6_p4_P2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2",
+          "artifact_freedom": "RouteA_v6_p4_P2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 2.5,
+            "timbre_realism": 2.0,
+            "intelligibility_articulation": 4.0,
+            "artifact_freedom": 2.5,
+            "overall": 2.5,
+            "brief_note": "At 0.1–0.4 s, “are you” sounds compressed together. At 0.5–0.9 s, the vowel in “sure” has a grainy, wavering quality and a rather abrupt ending."
+          },
+          "RouteA_v6_p4_P2": {
+            "naturalness": 3.0,
+            "timbre_realism": 2.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.0,
+            "overall": 3.0,
+            "brief_note": "At 0.1–0.4 s, the opening words are quick but slightly clearer. At 0.4–0.9 s, the transition into “sure” sounds smoother, with a steadier vowel and more convincing question inflection."
+          }
+        },
+        "physical_defect_diagnosis": "Both clips have a somewhat metallic, synthetic vocal texture and tightly packed phrasing. A has more audible roughness and flutter in the voiced portion of “sure.” B retains some synthetic coloration but sounds slightly smoother and more continuous. The difference is modest.",
+        "verification": {
+          "case_id": "d_f10_short__ab",
+          "attempt": 1,
+          "seconds": 57.9,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      },
+      "ba": {
+        "sub_case_id": "d_f10_short__ba",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2",
+          "B": "RouteA_v6_p4_P2v2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2": 1,
+          "RouteA_v6_p4_P2v2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2",
+          "timbre_realism": "RouteA_v6_p4_P2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2",
+          "artifact_freedom": "RouteA_v6_p4_P2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2": {
+            "naturalness": 2.5,
+            "timbre_realism": 2.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.0,
+            "overall": 3.0,
+            "brief_note": "At 0.15–0.40 s, “are you” sounds hurried but clear. At 0.40–0.80 s, “sure” has a slightly smoother vocal tone, though the pitch movement sounds mechanical and the ending is abrupt."
+          },
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 2.5,
+            "timbre_realism": 2.0,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 2.5,
+            "overall": 2.5,
+            "brief_note": "At 0.15–0.40 s, “are you” is intelligible but sounds somewhat thin and synthetic. At 0.40–0.80 s, the vowel in “sure” has a more pronounced grainy, buzzy quality and stops sharply."
+          }
+        },
+        "physical_defect_diagnosis": "Both clips have a conspicuously electronic vocal texture, compressed-sounding phrasing and an abrupt vocal offset. B has a slightly rougher, buzzier voiced sound, most apparent on “sure.” A sounds marginally smoother. The wording and intelligibility are effectively equivalent.",
+        "verification": {
+          "case_id": "d_f10_short__ba",
+          "attempt": 1,
+          "seconds": 63.9,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      }
+    },
+    {
+      "case_id": "d_f_03_sibi",
+      "consistent_winner": "tie_position_bias",
+      "debiased_scores": {
+        "RouteA_v6_p4_P2v2": {
+          "naturalness": 3.5,
+          "timbre_realism": 3.25,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.75,
+          "overall": 3.5
+        },
+        "RouteA_v6_p4_P2": {
+          "naturalness": 3.5,
+          "timbre_realism": 3.5,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.75,
+          "overall": 3.5
+        }
+      },
+      "ab": {
+        "sub_case_id": "d_f_03_sibi__ab",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2v2",
+          "B": "RouteA_v6_p4_P2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2": 1,
+          "RouteA_v6_p4_P2v2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2",
+          "timbre_realism": "RouteA_v6_p4_P2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2v2",
+          "artifact_freedom": "RouteA_v6_p4_P2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 3.5,
+            "timbre_realism": 3.0,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.5,
+            "overall": 3.5,
+            "brief_note": "0.1–0.8 s: Clear emphasis on “mad,” with a slightly grainy vowel. 1.3–1.9 s: “Given birth” has a faint wavering quality, though the consonants remain distinct."
+          },
+          "RouteA_v6_p4_P2": {
+            "naturalness": 3.5,
+            "timbre_realism": 3.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 4.0,
+            "overall": 3.5,
+            "brief_note": "0.1–0.8 s: The vowel in “mad” sounds slightly steadier. 1.0–2.7 s: The second clause flows a little more smoothly, although “to a” sounds rushed."
+          }
+        },
+        "physical_defect_diagnosis": "Both clips have very similar pacing and a mildly synthetic vocal quality. A has a slightly more pronounced grainy, buzzy edge during voiced sounds. B sounds marginally smoother and more consistent. Both preserve the target words clearly. The overall preference is narrow.",
+        "verification": {
+          "case_id": "d_f_03_sibi__ab",
+          "attempt": 1,
+          "seconds": 60.5,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      },
+      "ba": {
+        "sub_case_id": "d_f_03_sibi__ba",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2",
+          "B": "RouteA_v6_p4_P2v2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2v2": 1,
+          "RouteA_v6_p4_P2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2v2",
+          "timbre_realism": "RouteA_v6_p4_P2v2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2v2",
+          "artifact_freedom": "RouteA_v6_p4_P2v2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2": {
+            "naturalness": 3.5,
+            "timbre_realism": 3.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.5,
+            "overall": 3.5,
+            "brief_note": "At 0.0–0.8 s, the opening runs together and “mad” ends rather abruptly. A slight graininess comes through on “given birth” around 1.2–1.9 s. The words remain clear."
+          },
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 3.5,
+            "timbre_realism": 3.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 4.0,
+            "overall": 3.5,
+            "brief_note": "The opening at 0.0–0.8 s has similarly emphatic, slightly stiff phrasing. The voice sounds a little steadier through “given birth” at 1.2–1.9 s, with a clear, smoothly connected “to a princess” at 1.9–2.7 s."
+          }
+        },
+        "physical_defect_diagnosis": "The difference is subtle. A has a faint rough, wavering quality on the voiced portions of “mad” and “birth” that is less apparent in B. Both have a somewhat abrupt transition after “mad” and very similar articulation. Neither has an obvious word omission or major distortion.",
+        "verification": {
+          "case_id": "d_f_03_sibi__ba",
+          "attempt": 1,
+          "seconds": 63.0,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      }
+    },
+    {
+      "case_id": "d_f_06_mult",
+      "consistent_winner": "tie_position_bias",
+      "debiased_scores": {
+        "RouteA_v6_p4_P2v2": {
+          "naturalness": 2.75,
+          "timbre_realism": 2.75,
+          "intelligibility_articulation": 4.25,
+          "artifact_freedom": 3.0,
+          "overall": 3.25
+        },
+        "RouteA_v6_p4_P2": {
+          "naturalness": 2.75,
+          "timbre_realism": 2.5,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.0,
+          "overall": 3.0
+        }
+      },
+      "ab": {
+        "sub_case_id": "d_f_06_mult__ab",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2v2",
+          "B": "RouteA_v6_p4_P2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2": 1,
+          "RouteA_v6_p4_P2v2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2",
+          "timbre_realism": "RouteA_v6_p4_P2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2",
+          "artifact_freedom": "RouteA_v6_p4_P2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 3.0,
+            "timbre_realism": 2.5,
+            "intelligibility_articulation": 4.0,
+            "artifact_freedom": 2.5,
+            "overall": 3.0,
+            "brief_note": "0.0–2.4s: Clear opening with somewhat stiff, separated phrasing. 2.5–3.9s: A grainy, wavering quality comes through on “conformity.” 4.5–7.5s: The repeated “conspicuous” sounds slightly fuzzy and mechanically articulated."
+          },
+          "RouteA_v6_p4_P2": {
+            "naturalness": 3.0,
+            "timbre_realism": 2.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.0,
+            "overall": 3.0,
+            "brief_note": "0.0–2.4s: Clearly articulated, though the pauses and pitch movement sound somewhat rigid. 2.5–3.9s: Slightly smoother voicing through “items of conformity.” 4.5–7.5s: The consonants are a little more distinct, with a persistent synthetic vocal coloration."
+          }
+        },
+        "physical_defect_diagnosis": "Both clips have a thin, slightly buzzy vocal texture and unusually regular phrasing. A has marginally more audible roughness in sustained vowels and less distinct consonant transitions. B sounds slightly smoother and clearer, although the underlying synthetic quality remains audible in both. The difference is small.",
+        "verification": {
+          "case_id": "d_f_06_mult__ab",
+          "attempt": 1,
+          "seconds": 62.8,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      },
+      "ba": {
+        "sub_case_id": "d_f_06_mult__ba",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2",
+          "B": "RouteA_v6_p4_P2v2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2v2": 1,
+          "RouteA_v6_p4_P2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2v2",
+          "timbre_realism": "RouteA_v6_p4_P2v2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2v2",
+          "artifact_freedom": "RouteA_v6_p4_P2v2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2": {
+            "naturalness": 2.5,
+            "timbre_realism": 2.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.0,
+            "overall": 3.0,
+            "brief_note": "At 0.0–1.2 s, “High bred manners” has a slightly grainy, wavering vocal quality. The phrasing around “items of conformity” at 2.4–3.8 s sounds rather mechanical. All words remain intelligible."
+          },
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 2.5,
+            "timbre_realism": 3.0,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.5,
+            "overall": 3.5,
+            "brief_note": "At 0.0–2.3 s, the vowels sound marginally smoother and steadier. Both occurrences of “conspicuous” at 4.4–6.6 s are clearly articulated, although the delivery remains somewhat rigid and synthetic."
+          }
+        },
+        "physical_defect_diagnosis": "Both readings have very similar timing, a slightly buzzy vocal texture and somewhat segmented phrasing. A has a little more audible roughness and flutter in voiced sounds. B sounds marginally more stable and clean. The difference is small, with no apparent word omissions or substitutions in either reading.",
+        "verification": {
+          "case_id": "d_f_06_mult__ba",
+          "attempt": 1,
+          "seconds": 64.2,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      }
+    },
+    {
+      "case_id": "d_f_09_excl",
+      "consistent_winner": "tie_position_bias",
+      "debiased_scores": {
+        "RouteA_v6_p4_P2v2": {
+          "naturalness": 3.0,
+          "timbre_realism": 3.0,
+          "intelligibility_articulation": 4.5,
+          "artifact_freedom": 3.25,
+          "overall": 3.0
+        },
+        "RouteA_v6_p4_P2": {
+          "naturalness": 3.0,
+          "timbre_realism": 3.0,
+          "intelligibility_articulation": 4.25,
+          "artifact_freedom": 3.0,
+          "overall": 3.0
+        }
+      },
+      "ab": {
+        "sub_case_id": "d_f_09_excl__ab",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2v2",
+          "B": "RouteA_v6_p4_P2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2v2": 1,
+          "RouteA_v6_p4_P2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2v2",
+          "timbre_realism": "RouteA_v6_p4_P2v2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2v2",
+          "artifact_freedom": "RouteA_v6_p4_P2v2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 3.0,
+            "timbre_realism": 3.0,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.0,
+            "overall": 3.0,
+            "brief_note": "0.0–1.0s: Clear opening with some natural stress on “Excellency,” though slightly grainy. 1.1–1.7s: “Madam” has a fuller, more expressive vowel. 1.8–2.5s: The final phrase is clear but somewhat stiff."
+          },
+          "RouteA_v6_p4_P2": {
+            "naturalness": 2.5,
+            "timbre_realism": 2.5,
+            "intelligibility_articulation": 4.0,
+            "artifact_freedom": 2.5,
+            "overall": 2.5,
+            "brief_note": "0.0–1.0s: “Excellency” sounds thinner and slightly smeared across syllables. 1.1–1.7s: A conspicuous buzzy, mechanical quality comes through on “madam.” 1.8–2.5s: “The prefect” is understandable but sounds rather rigid and abrupt."
+          }
+        },
+        "physical_defect_diagnosis": "Both clips have similar pauses and a somewhat segmented delivery. B has a more persistent thin, buzzy coloration on voiced sounds, especially in “madam,” with less smooth transitions between syllables. A retains some graininess but has fuller vowels and more natural variation in vocal emphasis. All target words are recognizable in both.",
+        "verification": {
+          "case_id": "d_f_09_excl__ab",
+          "attempt": 1,
+          "seconds": 69.7,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      },
+      "ba": {
+        "sub_case_id": "d_f_09_excl__ba",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2",
+          "B": "RouteA_v6_p4_P2v2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2": 1,
+          "RouteA_v6_p4_P2v2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2",
+          "timbre_realism": "RouteA_v6_p4_P2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2",
+          "artifact_freedom": "RouteA_v6_p4_P2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2": {
+            "naturalness": 3.5,
+            "timbre_realism": 3.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.5,
+            "overall": 3.5,
+            "brief_note": "0.00–1.05s: Fairly crisp delivery of “His excellency,” though slightly hurried. 1.15–1.70s: “Madam” has a pronounced pitch drop and somewhat rigid delivery. 1.80–2.50s: Clear closing phrase with reasonably distinct consonants."
+          },
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 3.0,
+            "timbre_realism": 3.0,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.5,
+            "overall": 3.0,
+            "brief_note": "0.00–1.05s: “Excellency” sounds slightly softer and less defined. 1.15–1.70s: The vowel tone in “madam” sounds a little more artificial. 1.80–2.50s: “The prefect” remains intelligible, with slightly less crisp articulation."
+          }
+        },
+        "physical_defect_diagnosis": "Both have closely matched timing and a somewhat mechanical change in pitch around “madam.” B sounds slightly more veiled, with less distinct vowel texture and consonant edges. A retains a little more vocal presence. The differences are subtle, and all target words are intelligible in both.",
+        "verification": {
+          "case_id": "d_f_09_excl__ba",
+          "attempt": 1,
+          "seconds": 66.3,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      }
+    },
+    {
+      "case_id": "d_f09_short",
+      "consistent_winner": "RouteA_v6_p4_P2v2",
+      "debiased_scores": {
+        "RouteA_v6_p4_P2v2": {
+          "naturalness": 3.5,
+          "timbre_realism": 3.5,
+          "intelligibility_articulation": 4.25,
+          "artifact_freedom": 3.5,
+          "overall": 3.5
+        },
+        "RouteA_v6_p4_P2": {
+          "naturalness": 3.25,
+          "timbre_realism": 3.0,
+          "intelligibility_articulation": 4.25,
+          "artifact_freedom": 3.0,
+          "overall": 3.0
+        }
+      },
+      "ab": {
+        "sub_case_id": "d_f09_short__ab",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2v2",
+          "B": "RouteA_v6_p4_P2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2v2": 1,
+          "RouteA_v6_p4_P2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2v2",
+          "timbre_realism": "RouteA_v6_p4_P2v2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2v2",
+          "artifact_freedom": "RouteA_v6_p4_P2v2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 3.5,
+            "timbre_realism": 3.5,
+            "intelligibility_articulation": 4,
+            "artifact_freedom": 3.5,
+            "overall": 3.5,
+            "brief_note": "At 0.1–0.7 s, “Come back” has slightly clearer vocal definition and more inflection. At 0.7–1.2 s, “soon” has a somewhat sh-like onset and a short, relatively smooth ending."
+          },
+          "RouteA_v6_p4_P2": {
+            "naturalness": 3,
+            "timbre_realism": 3,
+            "intelligibility_articulation": 4,
+            "artifact_freedom": 3,
+            "overall": 3,
+            "brief_note": "At 0.1–0.7 s, “Come back” sounds slightly flatter and less full. At 0.7–1.2 s, the transition into “soon” sounds less distinct, with a faint graininess in the vowel. All three words remain understandable."
+          }
+        },
+        "physical_defect_diagnosis": "The differences are subtle. Both clips have a slightly mechanical cadence and an unusually sh-like consonant entering “soon.” B sounds marginally thinner and grainier through the voiced portions. A retains slightly clearer articulation and smoother vocal continuity.",
+        "verification": {
+          "case_id": "d_f09_short__ab",
+          "attempt": 1,
+          "seconds": 51.2,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      },
+      "ba": {
+        "sub_case_id": "d_f09_short__ba",
+        "mapping": {
+          "A": "RouteA_v6_p4_P2",
+          "B": "RouteA_v6_p4_P2v2"
+        },
+        "ranks": {
+          "RouteA_v6_p4_P2v2": 1,
+          "RouteA_v6_p4_P2": 2
+        },
+        "winners": {
+          "naturalness": "RouteA_v6_p4_P2v2",
+          "timbre_realism": "RouteA_v6_p4_P2v2",
+          "intelligibility_articulation": "RouteA_v6_p4_P2v2",
+          "artifact_freedom": "RouteA_v6_p4_P2v2"
+        },
+        "scores": {
+          "RouteA_v6_p4_P2": {
+            "naturalness": 3.5,
+            "timbre_realism": 3.0,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.0,
+            "overall": 3.0,
+            "brief_note": "0.1–0.6 s: Clear, brisk delivery of “come back.” 0.6–1.2 s: The transition into “soon” sounds slightly fuzzy, with a grainy, uneven quality to the vowel."
+          },
+          "RouteA_v6_p4_P2v2": {
+            "naturalness": 3.5,
+            "timbre_realism": 3.5,
+            "intelligibility_articulation": 4.5,
+            "artifact_freedom": 3.5,
+            "overall": 3.5,
+            "brief_note": "0.1–0.6 s: Clear, closely connected words with a similar quick cadence. 0.6–1.2 s: “Soon” sounds slightly smoother and steadier through the final consonant, although the ending remains rather abrupt."
+          }
+        },
+        "physical_defect_diagnosis": "The differences are subtle. A has a slightly rougher, buzzier vocal texture, most apparent during the vowel in “soon.” B maintains a more even vocal tone through that transition. Both have very similar phrasing, a slightly synthetic vocal quality, and clearly recognizable words.",
+        "verification": {
+          "case_id": "d_f09_short__ba",
+          "attempt": 1,
+          "seconds": 67.6,
+          "video_view_ok": 2,
+          "video_view_err": 0,
+          "files_with_audio": 2
+        }
+      }
+    }
+  ]
+}

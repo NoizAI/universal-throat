@@ -26,6 +26,8 @@ def main() -> None:
     ap.add_argument("--splits", default="dev48")
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--alpha", type=float, default=1.0)
+    ap.add_argument("--alpha-m", type=float, default=None)
+    ap.add_argument("--alpha-f", type=float, default=None)
     ap.add_argument("--device", default="cuda:0")
     ap.add_argument("--jobs", type=int, default=16)
     ap.add_argument("--channels", default="", help="Optional comma-separated channel indices 0..11 to enable")
@@ -46,10 +48,10 @@ def main() -> None:
         for sp in [s.strip() for s in args.splits.split(",") if s.strip()]:
             items = panel[sp]
             pf_map = extract_plan_features_daemon(daemon, items, cfg)
-            tracks = predict_motor_tracks(net, pf_map, device=dev, alpha=args.alpha, channel_mask=cm)
+            tracks = predict_motor_tracks(net, pf_map, device=dev, alpha=args.alpha, channel_mask=cm, alpha_m=args.alpha_m, alpha_f=args.alpha_f)
             sp_dir = args.out_dir / sp
             dt = render_with_motor_daemon(daemon, items, tracks, sp_dir, cfg)
-            print(f"[P2 RENDER] split={sp} n={len(items)} alpha={args.alpha:.2f} dt={dt:.2f}s -> {sp_dir}", flush=True)
+            print(f"[P2 RENDER] split={sp} n={len(items)} alpha={args.alpha:.2f} (M={args.alpha_m}, F={args.alpha_f}) dt={dt:.2f}s -> {sp_dir}", flush=True)
     finally:
         daemon.close()
 
