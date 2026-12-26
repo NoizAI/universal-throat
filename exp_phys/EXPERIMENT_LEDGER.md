@@ -189,3 +189,28 @@ Hard Red Lines: `disable_cavity: true`, ZERO neural networks at or after phonati
 - **Clean 5-Column HTML Gallery (`UV2 + WER` only, zero old `Loss/GAN`)**: `B0_pure_fdtd, RouteA_Iter4_v5, RouteA_v6_p3, RouteA_v6_p4_P2v3, B_ref_chcv0008` live at `https://protest-nuclear-empirical-june.trycloudflare.com`.
 - **Next-Stage Bottleneck (Consistent Across ALL Blind Audits)**: Across every pure-physics arm (`B0, Iter4, v6_p3, P2v1, P2v3`), Astra repeatedly flagged **pre-phonation prosody/rhythm (`prosody-en.chcf` + planner timing: *"segmented/mechanical rhythm, limited melodic variation"*)** and residual synthetic vowel resonance as the dominant gap vs `B_ref` (`UV2 3.495, WER 0.42%`). Recommended next options after user's morning audition: (1) unlock `held64` once for formal final eval, (2) upgrade pre-phonation prosody/rhythm (`prosody-en.chcf` + planner timing/duration/pitch contour modeling, still 100% pure FDTD at/after phonation).
 
+### 2026-12-26 06:35 UTC — Formal `held64` Unlock (6-Arm Objective + 3× AB+BA Blind), `VCTK-48k` Gap Audit, & `dev48` F0/Rate/Flutter Sweep
+- **`held64` Formal 6-Arm Cross-Judge Evaluation (`32M + 32F = 64` completely unseen, `835` words, `disable_cavity=true` on all `RouteA/B0`)**:
+  - `B0_pure_fdtd`: `UV2=2.8077 (M=3.046, F=2.570)`, `WER=6.71% (56/835 | M=6.21%, F=7.25%)`, `z5=-0.6338`, `z4_unseen=-0.5841`, `flut=0.10566`.
+  - `RouteA_Iter4_v5`: `UV2=2.9094 (M=2.878, F=2.941)`, `WER=8.62% (72/835 | M=9.88%, F=7.25%)`, `z5=-0.8747`, `z4_unseen=-0.2947`, `flut=0.09874`.
+  - `RouteA_v6_p3`: `UV2=3.0240 (M=3.101, F=2.947)`, `WER=7.31% (61/835 | M=6.67%, F=8.00%)`, `z5=-0.7316`, `z4_unseen=-0.4516`, `flut=0.10031`.
+  - `RouteA_v6_p4_P2` (`v1`): `UV2=2.9936 (M=3.137, F=2.850)`, `WER=7.19% (60/835 | M=6.90%, F=7.50%)`, `z5=-0.6485`, `z4_unseen=-0.3071`, `flut=0.09877`.
+  - **`RouteA_v6_p4_P2v3`**: **`UV2=3.0492 (M=3.139, F=2.959)` BEST**, `WER=7.66% (64/835 | M=6.44%, F=9.00%)`, `z5=-0.6590 (mpd=-0.82, m24=-0.30, m48=-0.64, ssl=-0.88)`, **`z4_unseen=-0.2948` BEST**, **`flut=0.09842` LOWEST pure-FDTD**.
+  - `B_ref_chcv0008` (red-line ref): `UV2=3.4782 (M=3.508, F=3.448)`, `WER=1.92% (16/835)`, `z5=-0.1288 (mpd=-0.33, m24=-0.56, m48=-0.16, ssl=+0.53)`, `z4_unseen=+0.5036`, **`flut=0.06573`**.
+  - **WER regression root cause on `held64`**: `exclamation` (`7.1% → 1.0%/3.1%`) & `nasals_liquids` (`17.2% → 6.9%/10.3%`) improved, while **`stops_plosives` (`10.3% → 11.1%/13.7%`)** and **`sibilant_dense` (`9.5% → 12.4%`)** regressed (`B_ref 0.9%/1.0%`) due to reduced Female `teethNoiseScale=0.75 / constrictionNoiseScale=0.69 / sheenScale=0.15` plus `P2v3` `d_breath=+0.18, d_sharp=-0.15`.
+- **3× AB+BA Dual-Order `held64` Blind Audits (`8M+8F`, all 9 categories, unprimed)**:
+  - **`held64_s16_v6p3_vs_b0`** (`B-A=+0.094, ties=8/16`): **`4–4` TIE** (`ov 3.03 vs 3.03`) — **Female `4–0` (`ov 2.812 vs 2.656`)**, **Male `0–4` (`ov 3.250 vs 3.406`)**.
+  - **`held64_s16_v6p4v3_vs_b0`** (`B-A=-0.016, ties=6/16`): **`5–5` TIE** (`ov 2.89 vs 2.94`) — **Female `5–0` (`ov 2.750 vs 2.500`)**, **Male `0–5` (`ov 3.031 vs 3.375`)**.
+  - **`held64_s16_v6p4v3_vs_v6p3`** (`B-A=+0.234, ties=10/16`): **`5–1` WIN** (`ov 2.98 vs 2.91`) — **Male `2–1`**, **Female `3–0`**.
+  - **Takeaway**: `v6_p3 / P2v3` Male carried excessive voiced grainy buzz (`sheenScale=1.41, voicedNoiseScale=1.31, zipperWedgeMs=0.28`) compared to smoother `B0` Male. Next calibration MUST anchor Male smoothness on `B0`.
+- **200-Clip `VCTK-48k` Real-vs-FDTD Gap Audit (`100M+100F`, 98 speakers, `exp_phys/runs/prephonation_gap_audit.json`)**:
+  - **MAJOR LEAK FOUND (`crates/chimera-cli/src/render.rs:571`)**: `text_f0()` hardcodes **`M=84.5 Hz, F=168.0 Hz`** (-3.4 to -4.5 st below real `VCTK-48k` **`M=111 Hz, F=204 Hz`** and `B_ref` **`M=111 Hz, F=191 Hz`**; `v6_p3` sat at `91 / 162 Hz`).
+  - **Silent Override Leak**: `has_full_prosody=true` in `conformer.rs` makes `f0Gain`, `postAcGain`, `slopeGain`, `aDurZm`, `aDurSon` exact no-ops (`dev48` probe bit-identical).
+  - **Rate/Dynamics Gap**: `v6_p3/P2v3` duration `0.78× (M) / 0.69× (F)` vs Real VCTK (`pause share 5.7–9.2%` vs `25–26%`), `rms_p90_p10_db` `14.6–15.9 dB` vs Real `18.5 dB`. Notably, on 100 real VCTK Male texts, **`P2v3` Male `WER=2.86%` matched real VCTK Male (`2.86%`)**.
+- **`dev48` Controlled F0/Rate/Burst/`am_flutter` Sweep (`exp_phys/runs/f0_wer_fix_dev48.json`)**:
+  - **`F=204 Hz` (`f0_vctk`)**: `UV2 2.938 → 2.971`, **`z5 -0.729 → -0.394 (+0.335)`**, **`z4 -0.462 → +0.251 (+0.713)`**, `flut 0.0972 → 0.0938`, `WER 4.93% → 5.28%` (note: partially reflects `disc_v5/v4` never seeing `111/204 Hz` pure-FDTD fakes → motivating `disc_v6.pt`!).
+  - **`rate=0.88`**: `stops+sibilant WER 12.2% → 9.5% (-2.7 pp)`, `M WER 6.56% → 5.90%`.
+  - **`am_flutter` ablation**: `all_noise=0` cut flutter `0.1043 → 0.0924` (`M 0.0997 → 0.0838`), remaining excess linked to abrupt segment gating.
+- **Next Active Steps**: Training refreshed 11-era `disc_v6.pt` (`exp_phys/train_disc_v6.py`, incl. `P2v2` flutter negatives + `111/204 Hz` fakes), awaiting Codex `max` full-pipeline leak & 6-equation physics audit (`task-3084`), then launching `chimera_v7` physics upgrades + leak fixes + GPU differentiable FDTD prototype.
+
+
